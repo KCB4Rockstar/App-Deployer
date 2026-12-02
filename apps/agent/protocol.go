@@ -81,6 +81,19 @@ type Inventory struct {
 	NginxError  *string      `json:"nginxError"`
 	Docker      DockerInfo   `json:"docker"`
 	Meilisearch MeiliInfo    `json:"meilisearch"`
+	Setup       []SetupCheck `json:"setup"`
+}
+
+type SetupCheck struct {
+	Step   string  `json:"step"`  // swap | docker | caddy
+	State  string  `json:"state"` // done | missing | blocked
+	Detail *string `json:"detail"`
+}
+
+type CommandOutput struct {
+	Type  string `json:"type"` // "commandOutput"
+	ID    string `json:"id"`
+	Chunk string `json:"chunk"`
 }
 
 type CommandResult struct {
@@ -92,12 +105,19 @@ type CommandResult struct {
 
 // serverMessage is the union of everything the control plane sends; unused fields stay zero.
 type serverMessage struct {
-	Type             string `json:"type"` // "welcome" | "command"
-	ServerID         string `json:"serverId"`
-	HeartbeatSeconds int    `json:"heartbeatSeconds"`
-	InventorySeconds int    `json:"inventorySeconds"`
-	ID               string `json:"id"`
-	Name             string `json:"name"`
+	Type             string      `json:"type"` // "welcome" | "command"
+	ServerID         string      `json:"serverId"`
+	HeartbeatSeconds int         `json:"heartbeatSeconds"`
+	InventorySeconds int         `json:"inventorySeconds"`
+	ID               string      `json:"id"`
+	Name             string      `json:"name"`
+	Args             commandArgs `json:"args"`
+}
+
+type commandArgs struct {
+	Steps   []string `json:"steps"`   // runSetup
+	Version string   `json:"version"` // updateAgent
+	Sha256  string   `json:"sha256"`  // updateAgent
 }
 
 func strPtr(s string) *string {

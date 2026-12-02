@@ -1,0 +1,194 @@
+<script setup lang="ts">
+// Server setup checklist, agent updates, and the tasks they start (with live output).
+import {computed, nextTick, ref, watch} from 'vue'
+import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
+import {ArrowUpCircle, CheckCircle2, CircleDashed, Ban, Wrench} from 'lucide-vue-next'
+import type {SetupCheck, SetupStep} from '@vec/shared'
+import {trpc, errorMessage} from '@/lib/trpc'
+import {ago} from '@/lib/format'
+import Card from '@/components/ui/Card.vue'
+import Badge from '@/components/ui/Badge.vue'
+import Button from '@/components/ui/Button.vue'
+import Modal from '@/components/ui/Modal.vue'
+import CopyBlock from '@/components/ui/CopyBlock.vue'
+
+const props = defineProps<{
+  serverId: string
+  online: boolean
+  setup: SetupCheck[] | undefined
+  agentVersion: string | null
+  latestAgentVersion: string | null
+  agentUpdateAvailable: boolean
+  agentCanSelfUpdate: boolean
+  manualUpdateCommand: string
+}>()
+
+const STEPS: Record<SetupStep, {label: string; about: string}> = {
+  swap: {label: 'Swap file', about: "2 GB, so deploys aren't killed when memory runs short."},
+  docker: {
+    label: 'Docker',
+    about: "Docker Engine and compose from Docker's apt repository, with log rotation, the vec network and /opt/vec.",
+  },
+  caddy: {
+    label: 'Caddy',
+    about: 'Web server on ports 80 and 443 that gets and renews HTTPS certificates for every deployment. Replaces nginx and certbot.',
+  },
+}
+
+const qc = useQueryClient()
+const tasks = useQuery({
+  queryKey: computed(() => ['servers.tasks', props.serverId]),
+  queryFn: () => trpc.servers.tasks.query({id: props.serverId}),
+  refetchInterval: (q) => (q.state.data?.some((t) => t.status === 'running') ? 2000 : 15_000),
+})
+const running = computed(() => tasks.data.value?.find((t) => t.status === 'running') ?? null)
+const pending = computed(() => props.setup?.filter((c) => c.state === 'missing') ?? [])
+
+// When a task finishes, the agent sends a fresh inventory; reload the server to show it.
+watch(running, (now, before) => {
+  if (before && !now) setTimeout(() => qc.invalidateQueries({queryKey: ['servers.get', props.serverId]}), 1500)
+})
+
+const openTaskId = ref<string | null>(null)
+function started(r: {taskId: string}) {
+  openTaskId.value = r.taskId
+  qc.invalidateQueries({queryKey: ['servers.tasks', props.serverId]})
+}
+const runSetup = useMutation({
+  mutationFn: (steps?: SetupStep[]) => trpc.servers.runSetup.mutate({id: props.serverId, steps}),
+  onSuccess: started,
+})
+const updateAgent = useMutation({
+  mutationFn: () => trpc.servers.updateAgent.mutate({id: props.serverId}),
+  onSuccess: started,
+})
+const actionError = computed(() => runSetup.error.value ?? updateAgent.error.value)
+
+// ---- task output
+const task = useQuery({
+  queryKey: computed(() => ['servers.task', openTaskId.value]),
+  queryFn: () => trpc.servers.task.query({taskId: openTaskId.value!}),
+  enabled: computed(() => !!openTaskId.value),
+  refetchInterval: (q) => (q.state.data?.status === 'running' ? 1000 : false),
+})
+const taskOpen = computed({get: () => !!openTaskId.value, set: (v) => !v && (openTaskId.value = null)})
+const outputEl = ref<HTMLElement | null>(null)
+watch(
+  () => task.data.value?.output,
+  async () => {
+    const el = outputEl.value
+    const atBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 40
+    await nextTick()
+    if (atBottom && outputEl.value) outputEl.value.scrollTop = outputEl.value.scrollHeight
+  },
+)
+
+function taskLabel(t: {kind: string; args: {steps?: string[]; version?: string} | null}) {
+  if (t.kind === 'agentUpdate') return `Update agent to ${t.args?.version ?? '?'}`
+  const steps = t.args?.steps ?? []
+  return `Set up ${steps.map((s) => STEPS[s as SetupStep]?.label ?? s).join(', ')}`
+}
+const tone = (s: string) => (s === 'succeeded' ? 'ok' : s === 'failed' ? 'bad' : 'warn')
+</script>
+
+<template>
+  <div class="space-y-6">
+    <!-- agent version -->
+    <div
+      v-if="agentUpdateAvailable"
+      class="flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/8 px-4 py-3 text-sm"
+    >
+      <ArrowUpCircle class="size-4 text-warn" />
+      <span>Agent {{ latestAgentVersion }} is available. This server runs {{ agentVersion }}.</span>
+      <Button
+        v-if="agentCanSelfUpdate"
+        size="sm"
+        class="ml-auto"
+        :disabled="!online || !!running"
+        :loading="updateAgent.isPending.value"
+        @click="updateAgent.mutate()"
+      >
+        Update agent
+      </Button>
+      <div v-else class="w-full">
+        <p class="mb-2 text-fg-muted">
+          This version can't update itself yet. Run this once on the server; later updates are a button here.
+        </p>
+        <CopyBlock :text="manualUpdateCommand" />
+      </div>
+    </div>
+
+    <Card title="Server setup" description="What a server needs before clients can be deployed to it.">
+      <template #actions>
+        <Button
+          v-if="pending.length"
+          size="sm"
+          :disabled="!online || !!running"
+          :loading="runSetup.isPending.value"
+          @click="runSetup.mutate(undefined)"
+        >
+          <Wrench class="size-4" />Set up everything
+        </Button>
+        <Badge v-else-if="setup" tone="ok">ready</Badge>
+      </template>
+
+      <p v-if="!setup" class="text-sm text-fg-muted">
+        This agent ({{ agentVersion ?? 'unknown version' }}) doesn't report setup yet. Update it to 0.2.0 or later.
+      </p>
+      <ul v-else class="divide-y divide-border">
+        <li v-for="c in setup" :key="c.step" class="flex items-start gap-3 py-3">
+          <CheckCircle2 v-if="c.state === 'done'" class="mt-0.5 size-4 shrink-0 text-ok" />
+          <Ban v-else-if="c.state === 'blocked'" class="mt-0.5 size-4 shrink-0 text-fg-muted" />
+          <CircleDashed v-else class="mt-0.5 size-4 shrink-0 text-warn" />
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-medium">{{ STEPS[c.step].label }}</p>
+            <p class="text-xs text-fg-muted">{{ c.state === 'done' ? STEPS[c.step].about : c.detail || STEPS[c.step].about }}</p>
+          </div>
+          <Badge v-if="c.state === 'done'" tone="ok">installed</Badge>
+          <Badge v-else-if="c.state === 'blocked'">not possible yet</Badge>
+          <Button
+            v-else
+            size="sm"
+            variant="secondary"
+            :disabled="!online || !!running"
+            @click="runSetup.mutate([c.step])"
+          >
+            Install
+          </Button>
+        </li>
+      </ul>
+      <p v-if="actionError" class="mt-3 text-sm text-bad">{{ errorMessage(actionError) }}</p>
+      <p v-else-if="!online && setup" class="mt-3 text-xs text-fg-muted">The agent is offline, so nothing can be installed right now.</p>
+    </Card>
+
+    <Card v-if="tasks.data.value?.length" title="Tasks" flush>
+      <ul class="divide-y divide-border">
+        <li
+          v-for="t in tasks.data.value"
+          :key="t.id"
+          class="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-muted/60"
+          @click="openTaskId = t.id"
+        >
+          <Badge :tone="tone(t.status)">{{ t.status }}</Badge>
+          <span class="font-medium">{{ taskLabel(t) }}</span>
+          <span v-if="t.error" class="min-w-0 truncate text-xs text-bad" :title="t.error">{{ t.error }}</span>
+          <span class="ml-auto shrink-0 text-xs text-fg-muted">{{ t.requestedBy }} · {{ ago(t.createdAt) }}</span>
+        </li>
+      </ul>
+    </Card>
+
+    <Modal v-model:open="taskOpen" :title="task.data.value ? taskLabel(task.data.value) : 'Task'" wide>
+      <template v-if="task.data.value">
+        <div class="mb-3 flex items-center gap-2 text-sm">
+          <Badge :tone="tone(task.data.value.status)">{{ task.data.value.status }}</Badge>
+          <span class="text-xs text-fg-muted">started {{ ago(task.data.value.createdAt) }} by {{ task.data.value.requestedBy }}</span>
+        </div>
+        <pre
+          ref="outputEl"
+          class="max-h-[50vh] overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap"
+        >{{ task.data.value.output || (task.data.value.status === 'running' ? 'Waiting for output…' : 'No output.') }}</pre>
+        <p v-if="task.data.value.error" class="mt-3 text-sm text-bad">{{ task.data.value.error }}</p>
+      </template>
+    </Modal>
+  </div>
+</template>

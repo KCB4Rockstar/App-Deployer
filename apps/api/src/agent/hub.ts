@@ -7,8 +7,8 @@ import {env} from '../env.ts'
 import Fastify from 'fastify'
 import websocket from '@fastify/websocket'
 import type {WebSocket} from 'ws'
-import {eq, and, lt} from 'drizzle-orm'
-import {AgentMessage, PROTOCOL_VERSION, type CommandName, type ServerMessage} from '@vec/shared'
+import {eq, and, lt, sql} from 'drizzle-orm'
+import {AgentMessage, PROTOCOL_VERSION, type CommandArgs, type CommandName, type ServerMessage} from '@vec/shared'
 import {db, schema} from '../db/index.ts'
 import {hashToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
@@ -24,16 +24,35 @@ export function isConnected(serverId: string) {
   return connections.has(serverId)
 }
 
-/** Sends one of the agent's typed commands. Returns false if the agent isn't connected. */
-export function sendCommand(serverId: string, name: CommandName): boolean {
+/**
+ * Sends one of the agent's typed commands. Returns false if the agent isn't connected. Long-running commands pass
+ * the id of their server_tasks row, so the output and result the agent sends back land on it.
+ */
+export function sendCommand(serverId: string, name: CommandName, args?: CommandArgs, id: string = randomUUID()): boolean {
   const socket = connections.get(serverId)
   if (!socket) return false
-  send(socket, {type: 'command', id: randomUUID(), name})
+  send(socket, {type: 'command', id, name, ...(args ? {args} : {})})
   return true
 }
 
+/** Task output kept per task; older output is dropped from the front past this. */
+const MAX_TASK_OUTPUT = 1_000_000
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 function send(socket: WebSocket, msg: ServerMessage) {
   socket.send(JSON.stringify(msg))
+}
+
+/**
+ * Tasks can't finish without their agent. Setup keeps running on the server through a dropped connection, so if
+ * the agent comes back and reports, the result replaces this. An agent update ends with the agent restarting, but
+ * it reports success first, so a disconnect without a result really did fail.
+ */
+async function failRunningTasks(serverId: string) {
+  await db
+    .update(schema.serverTasks)
+    .set({status: 'failed', error: 'The agent disconnected before reporting a result.', finishedAt: new Date()})
+    .where(and(eq(schema.serverTasks.serverId, serverId), eq(schema.serverTasks.status, 'running')))
 }
 
 export async function startAgentHub(port: number) {
@@ -89,10 +108,16 @@ export async function startAgentHub(port: number) {
       inventorySeconds: INVENTORY_SECONDS,
     })
 
-    socket.on('message', async (raw) => {
+    // Messages are handled one at a time, in order, so streamed output is appended in the order it was sent.
+    let queue = Promise.resolve()
+    socket.on('message', (raw) => {
+      queue = queue.then(() => handle(raw))
+    })
+
+    async function handle(raw: unknown) {
       let msg: AgentMessage
       try {
-        msg = AgentMessage.parse(JSON.parse(raw.toString()))
+        msg = AgentMessage.parse(JSON.parse(String(raw)))
       } catch (e) {
         log.warn({err: e}, 'dropping invalid agent message')
         return
@@ -128,19 +153,33 @@ export async function startAgentHub(port: number) {
               .where(eq(s.id, server.id))
             break
           }
+          case 'commandOutput':
+            if (!UUID.test(msg.id)) break
+            await db
+              .update(schema.serverTasks)
+              .set({output: sql`right(${schema.serverTasks.output} || ${msg.chunk}, ${MAX_TASK_OUTPUT})`})
+              .where(and(eq(schema.serverTasks.id, msg.id), eq(schema.serverTasks.serverId, server.id)))
+            break
           case 'commandResult':
             if (!msg.ok) log.warn({command: msg.id, error: msg.error}, 'agent command failed')
+            if (!UUID.test(msg.id)) break
+            // Not filtered on status: a setup that outlived a dropped connection reports its real outcome here.
+            await db
+              .update(schema.serverTasks)
+              .set({status: msg.ok ? 'succeeded' : 'failed', error: msg.error, finishedAt: now})
+              .where(and(eq(schema.serverTasks.id, msg.id), eq(schema.serverTasks.serverId, server.id)))
             break
         }
       } catch (e) {
         log.error({err: e}, 'failed to store agent message')
       }
-    })
+    }
 
     socket.on('close', async () => {
       if (connections.get(server.id) === socket) {
         connections.delete(server.id)
         await db.update(schema.servers).set({agentStatus: 'offline'}).where(eq(schema.servers.id, server.id))
+        await failRunningTasks(server.id)
         log.info('agent disconnected')
       }
     })
@@ -157,6 +196,7 @@ export async function startAgentHub(port: number) {
     for (const srv of stale) {
       connections.get(srv.id)?.terminate()
       connections.delete(srv.id)
+      await failRunningTasks(srv.id)
       await audit(null, 'agent.timeout', `server:${srv.id}`, {name: srv.name})
     }
   }, HEARTBEAT_SECONDS * 1000).unref()

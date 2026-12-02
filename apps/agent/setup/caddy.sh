@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Runs Caddy in Docker on ports 80 and 443. It issues and renews a certificate for every hostname a deployment adds,
+# replacing nginx + certbot. The agent configures it through Caddy's admin API on a unix socket, which is never
+# exposed on the network. Safe to run again.
+set -euo pipefail
+
+command -v docker >/dev/null || { echo "Docker isn't installed. Run the Docker step first." >&2; exit 1; }
+
+if [ "$(docker inspect -f '{{.State.Running}}' vec-caddy 2>/dev/null || true)" = "true" ]; then
+  echo "Caddy is already running."
+  exit 0
+fi
+
+for port in 80 443; do
+  if ss -ltnH "sport = :$port" | grep -q .; then
+    echo "Port $port is already in use, so Caddy can't start:" >&2
+    ss -ltnpH "sport = :$port" >&2
+    exit 1
+  fi
+done
+
+install -d -m 0755 /opt/vec/caddy /opt/vec/frontends
+install -d -m 0700 /opt/vec/caddy/run
+if [ ! -f /opt/vec/caddy/caddy.json ]; then
+  echo "==> Writing the starting Caddy config (no sites yet)"
+  cat >/opt/vec/caddy/caddy.json <<'JSON'
+{
+  "admin": {"listen": "unix//run/caddy/admin.sock"},
+  "apps": {"http": {"servers": {"vec": {"listen": [":443"], "routes": []}}}}
+}
+JSON
+fi
+
+echo "==> Pulling caddy:2"
+docker pull -q caddy:2
+docker rm -f vec-caddy >/dev/null 2>&1 || true
+
+echo "==> Starting vec-caddy"
+# --resume: after the first start, Caddy reloads the last config the agent pushed rather than the empty one above.
+docker run -d --name vec-caddy --restart unless-stopped --network vec \
+  -p 80:80 -p 443:443 -p 443:443/udp \
+  -v /opt/vec/caddy/caddy.json:/etc/caddy/caddy.json:ro \
+  -v /opt/vec/caddy/run:/run/caddy \
+  -v /opt/vec/frontends:/srv/frontends:ro \
+  -v vec_caddy_data:/data \
+  -v vec_caddy_config:/config \
+  caddy:2 caddy run --config /etc/caddy/caddy.json --resume
+
+for _ in $(seq 1 15); do
+  [ -S /opt/vec/caddy/run/admin.sock ] && break
+  sleep 1
+done
+docker ps --filter name=vec-caddy --format '{{.Names}}: {{.Status}}'
+if curl -fsS --unix-socket /opt/vec/caddy/run/admin.sock http://localhost/config/ >/dev/null; then
+  echo "Caddy's admin API is reachable."
+else
+  echo "Caddy started, but its admin API didn't answer. Check: docker logs vec-caddy" >&2
+  exit 1
+fi

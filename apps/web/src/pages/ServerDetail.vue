@@ -13,6 +13,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Empty from '@/components/ui/Empty.vue'
 import Modal from '@/components/ui/Modal.vue'
 import CopyBlock from '@/components/ui/CopyBlock.vue'
+import ServerSetup from '@/components/ServerSetup.vue'
 
 const props = defineProps<{id: string}>()
 const router = useRouter()
@@ -92,6 +93,19 @@ const sortedSites = computed(() =>
         <p v-if="!s.heartbeat" class="mt-1 text-lg font-semibold">—</p>
       </div>
     </div>
+
+    <ServerSetup
+      v-if="s.agentStatus !== 'never_connected'"
+      class="mb-6"
+      :server-id="s.id"
+      :online="s.connected"
+      :setup="inv?.setup"
+      :agent-version="s.agentVersion"
+      :latest-agent-version="s.latestAgentVersion"
+      :agent-update-available="s.agentUpdateAvailable"
+      :agent-can-self-update="s.agentCanSelfUpdate"
+      :manual-update-command="s.manualUpdateCommand"
+    />
 
     <Empty
       v-if="!inv"

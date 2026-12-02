@@ -66,6 +66,24 @@ export const NginxSite = z.object({
 })
 export type NginxSite = z.infer<typeof NginxSite>
 
+/**
+ * The standard setup of a server, in the order it runs. The scripts are built into the agent, so the control plane
+ * can only ask for a step by name, never send its own commands.
+ *   swap   a 2 GB swap file, so a deploy on a 2 GB droplet doesn't get killed for memory
+ *   docker Docker Engine + compose from Docker's apt repository, log rotation, the `vec` network and /opt/vec
+ *   caddy  Caddy in Docker on ports 80/443, serving TLS for every deployment (replaces nginx + certbot)
+ */
+export const SetupStep = z.enum(['swap', 'docker', 'caddy'])
+export type SetupStep = z.infer<typeof SetupStep>
+
+export const SetupCheck = z.object({
+  step: SetupStep,
+  /** done: in place. missing: can be installed. blocked: can't be installed yet; `detail` says why. */
+  state: z.enum(['done', 'missing', 'blocked']),
+  detail: z.string().nullable(),
+})
+export type SetupCheck = z.infer<typeof SetupCheck>
+
 export const Inventory = z.object({
   type: z.literal('inventory'),
   collectedAt: z.string(), // ISO time on the agent
@@ -76,8 +94,17 @@ export const Inventory = z.object({
   nginxError: z.string().nullable(),
   docker: z.object({available: z.boolean(), version: z.string().nullable()}),
   meilisearch: z.object({running: z.boolean(), version: z.string().nullable()}),
+  /** How far the server is through the standard setup. Missing from agents older than 0.2.0. */
+  setup: z.array(SetupCheck).optional(),
 })
 export type Inventory = z.infer<typeof Inventory>
+
+/** Output from a running command, sent in chunks as it is produced. */
+export const CommandOutput = z.object({
+  type: z.literal('commandOutput'),
+  id: z.string(),
+  chunk: z.string(),
+})
 
 export const CommandResult = z.object({
   type: z.literal('commandResult'),
@@ -86,7 +113,7 @@ export const CommandResult = z.object({
   error: z.string().nullable(),
 })
 
-export const AgentMessage = z.discriminatedUnion('type', [Hello, Heartbeat, Inventory, CommandResult])
+export const AgentMessage = z.discriminatedUnion('type', [Hello, Heartbeat, Inventory, CommandOutput, CommandResult])
 export type AgentMessage = z.infer<typeof AgentMessage>
 
 // ---- control plane -> agent -------------------------------------------------------------------------------------
@@ -98,14 +125,24 @@ export const Welcome = z.object({
   inventorySeconds: z.number().int(),
 })
 
-/** The complete list of things the agent will do when asked. Phase 1 is read-only. */
-export const CommandName = z.enum(['refreshInventory'])
+/** The complete list of things the agent will do when asked. */
+export const CommandName = z.enum(['refreshInventory', 'runSetup', 'updateAgent'])
 export type CommandName = z.infer<typeof CommandName>
+
+export const CommandArgs = z.object({
+  /** runSetup: the steps to run, in order; it stops at the first failure. */
+  steps: z.array(SetupStep).optional(),
+  /** updateAgent: the agent downloads its binary from its own control plane and checks it against this hash. */
+  version: z.string().optional(),
+  sha256: z.string().optional(),
+})
+export type CommandArgs = z.infer<typeof CommandArgs>
 
 export const Command = z.object({
   type: z.literal('command'),
   id: z.string(),
   name: CommandName,
+  args: CommandArgs.optional(),
 })
 
 export const ServerMessage = z.discriminatedUnion('type', [Welcome, Command])

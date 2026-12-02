@@ -310,6 +310,42 @@
               "version"
             ],
             "additionalProperties": false
+          },
+          "setup": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "enum": [
+                    "swap",
+                    "docker",
+                    "caddy"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "done",
+                    "missing",
+                    "blocked"
+                  ]
+                },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "step",
+                "state",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -321,6 +357,27 @@
           "nginxError",
           "docker",
           "meilisearch"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "commandOutput"
+          },
+          "id": {
+            "type": "string"
+          },
+          "chunk": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "chunk"
         ],
         "additionalProperties": false
       },
@@ -399,8 +456,33 @@
           "name": {
             "type": "string",
             "enum": [
-              "refreshInventory"
+              "refreshInventory",
+              "runSetup",
+              "updateAgent"
             ]
+          },
+          "args": {
+            "type": "object",
+            "properties": {
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "swap",
+                    "docker",
+                    "caddy"
+                  ]
+                }
+              },
+              "version": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [

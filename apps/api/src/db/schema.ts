@@ -14,7 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
-import type {HostFacts, Heartbeat, Inventory} from '@vec/shared'
+import type {CommandArgs, HostFacts, Heartbeat, Inventory} from '@vec/shared'
 
 const id = () => uuid('id').primaryKey().defaultRandom()
 const createdAt = () => timestamp('created_at', {withTimezone: true}).notNull().defaultNow()
@@ -172,4 +172,25 @@ export const auditLog = pgTable('audit_log', {
   details: jsonb('details').$type<Record<string, unknown>>(), // never contains secret values
   ip: text('ip'),
   at: timestamp('at', {withTimezone: true}).notNull().defaultNow(),
+})
+
+export const taskStatus = pgEnum('task_status', ['running', 'succeeded', 'failed'])
+
+/**
+ * Something the dashboard asked a server's agent to do that takes a while (setup steps, agent update), with its
+ * output as it streams in. The task id is the command id sent to the agent.
+ */
+export const serverTasks = pgTable('server_tasks', {
+  id: id(),
+  serverId: uuid('server_id')
+    .notNull()
+    .references(() => servers.id, {onDelete: 'cascade'}),
+  kind: text('kind').notNull(), // setup | agentUpdate
+  args: jsonb('args').$type<CommandArgs>(),
+  status: taskStatus('status').notNull().default('running'),
+  output: text('output').notNull().default(''),
+  error: text('error'),
+  requestedBy: text('requested_by'),
+  createdAt: createdAt(),
+  finishedAt: timestamp('finished_at', {withTimezone: true}),
 })

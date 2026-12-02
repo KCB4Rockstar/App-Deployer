@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Everything here only reads. The agent never starts, stops or edits pm2 processes or nginx sites in Phase 1.
+// Everything here only reads. The agent never starts, stops or edits pm2 processes or nginx sites.
 
 func run(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -373,5 +373,6 @@ func collectInventory(ctx context.Context) Inventory {
 		NginxError:  nginxErr,
 		Docker:      collectDocker(ctx),
 		Meilisearch: collectMeili(ctx),
+		Setup:       collectSetup(ctx),
 	}
 }

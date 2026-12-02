@@ -28,7 +28,9 @@ esac
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 curl -fsSL "$CONTROL_PLANE/agent/download/$ARCH" -o "$tmp"
-install -m 0755 "$tmp" /usr/local/bin/vec-agent
+# Swap the binary with a rename, which works while the old one is running.
+install -m 0755 "$tmp" /usr/local/bin/.vec-agent.new
+mv -f /usr/local/bin/.vec-agent.new /usr/local/bin/vec-agent
 
 WS_URL="$(printf '%s' "$CONTROL_PLANE" | sed 's#^http#ws#')/agent/ws"
 if [ -n "$TOKEN" ]; then
@@ -47,10 +49,9 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/vec-agent run
 Restart=always
 RestartSec=5
-# Root is needed to read every user's pm2 list and the nginx config. Phase 1 only reads.
+# Root, unsandboxed: the agent reads every user's pm2 list and the nginx config, runs the setup steps built into it
+# (apt, Docker, Caddy) and replaces its own binary when updated from the dashboard. It only runs its typed commands.
 User=root
-NoNewPrivileges=true
-ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target

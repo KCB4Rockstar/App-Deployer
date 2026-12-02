@@ -55,7 +55,11 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
           class="cursor-pointer border-b border-border last:border-0 hover:bg-muted/60"
           @click="$router.push({name: 'server', params: {id: s.id}})"
         >
-          <td class="px-4 py-2.5 font-medium">{{ s.name }}</td>
+          <td class="px-4 py-2.5">
+            <span class="font-medium">{{ s.name }}</span>
+            <Badge v-if="s.setupPending" tone="warn" class="ml-2">needs setup</Badge>
+            <Badge v-if="s.agentUpdateAvailable" class="ml-2">agent update</Badge>
+          </td>
           <td class="px-4 py-2.5"><AgentStatus :status="s.agentStatus" /></td>
           <td class="px-4 py-2.5 font-mono text-xs">{{ s.publicIp ?? '—' }}</td>
           <td class="px-4 py-2.5 text-fg-muted">{{ s.facts?.os ?? '—' }}</td>

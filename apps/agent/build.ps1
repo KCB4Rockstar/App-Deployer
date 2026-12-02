@@ -1,6 +1,6 @@
 # Builds vec-agent for Linux servers from Windows (same as `make` on Linux/macOS).
 #   .\build.ps1            -> bin\vec-agent-linux-amd64, bin\vec-agent-linux-arm64
-param([string]$Version = "0.1.1")
+param([string]$Version = "0.2.0")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 go mod tidy
@@ -13,4 +13,6 @@ foreach ($arch in "amd64", "arm64") {
   if ($LASTEXITCODE -ne 0) { throw "build failed for $arch" }
 }
 Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
+# The control plane reads this to offer "Update agent" on servers running an older version.
+[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot "bin/version.txt"), $Version)
 Write-Host "Built agent $Version in apps/agent/bin"

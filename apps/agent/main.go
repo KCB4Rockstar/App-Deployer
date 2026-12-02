@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -98,6 +99,7 @@ func runAgent() {
 	for ctx.Err() == nil {
 		started := time.Now()
 		err := session(ctx, cfg, log)
+		liveSend.Store(nil)
 		if ctx.Err() != nil {
 			break
 		}
@@ -151,6 +153,8 @@ func session(ctx context.Context, cfg config, log *slog.Logger) error {
 		return conn.Write(wctx, websocket.MessageText, b)
 	}
 
+	liveSend.Store(&send)
+
 	if err := send(Hello{Type: "hello", Protocol: protocolVersion, AgentVersion: version, Facts: collectFacts(ctx)}); err != nil {
 		return err
 	}
@@ -179,12 +183,7 @@ func session(ctx context.Context, cfg config, log *slog.Logger) error {
 				default:
 				}
 			case "command":
-				if m.Name == "refreshInventory" {
-					refresh <- m.ID
-				} else {
-					msg := "unknown command " + m.Name
-					_ = send(CommandResult{Type: "commandResult", ID: m.ID, OK: false, Error: &msg})
-				}
+				handleCommand(ctx, cfg, log, m, refresh)
 			}
 		}
 	}()
@@ -230,5 +229,33 @@ func session(ctx context.Context, cfg config, log *slog.Logger) error {
 			_ = send(CommandResult{Type: "commandResult", ID: id, OK: true})
 			inv.Reset(invEvery)
 		}
+	}
+}
+
+// handleCommand runs one of the typed commands. Anything else is refused.
+func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMessage, refresh chan<- string) {
+	switch m.Name {
+	case "refreshInventory":
+		refresh <- m.ID
+	case "runSetup":
+		log.Info("running setup", "steps", m.Args.Steps)
+		startTask(m.ID, log, func(out io.Writer) error { return runSetup(ctx, m.Args.Steps, out) }, func(error) {
+			// Report the new state straight away rather than at the next inventory.
+			sendLive(collectInventory(ctx))
+		})
+	case "updateAgent":
+		log.Info("updating agent", "to", m.Args.Version)
+		startTask(m.ID, log, func(out io.Writer) error {
+			return selfUpdate(ctx, cfg, m.Args.Version, m.Args.Sha256, out)
+		}, func(err error) {
+			if err == nil {
+				// Give the result a moment to leave, then exit; systemd starts the new binary.
+				time.Sleep(time.Second)
+				log.Info("restarting on the new version", "version", m.Args.Version)
+				os.Exit(0)
+			}
+		})
+	default:
+		sendLive(result(m.ID, fmt.Errorf("unknown command %s", m.Name)))
 	}
 }
