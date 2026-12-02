@@ -30,9 +30,9 @@ if (!email || !name) {
   process.exit(1)
 }
 
-const password = await askHidden('Password (min 12 chars): ')
-if (password.length < 12) {
-  console.error('Password must be at least 12 characters.')
+const password = await askHidden('Password (min 8 chars): ')
+if (password.length < 8) {
+  console.error('Password must be at least 8 characters.')
   process.exit(1)
 }
 if ((await askHidden('Repeat password: ')) !== password) {

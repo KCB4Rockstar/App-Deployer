@@ -17,7 +17,7 @@ export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   trustedOrigins: [env.WEB_ORIGIN],
   database: drizzleAdapter(db, {provider: 'pg', schema: authSchema}),
-  emailAndPassword: {enabled: true, disableSignUp: true, minPasswordLength: 12},
+  emailAndPassword: {enabled: true, disableSignUp: true, minPasswordLength: 8},
   session: {expiresIn: 60 * 60 * 12, updateAge: 60 * 60},
   rateLimit: {enabled: true, window: 60, max: 30},
   advanced: {useSecureCookies: webOrigin.protocol === 'https:'},

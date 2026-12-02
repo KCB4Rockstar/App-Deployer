@@ -24,6 +24,32 @@ async function unwrap<T>(p: Promise<{data: T | null; error: {message?: string} |
   return data as T
 }
 
+// ---- password
+const pw = ref({current: '', next: '', repeat: ''})
+const pwError = ref<string | null>(null)
+const pwSaved = ref(false)
+const changePassword = useMutation({
+  mutationFn: () =>
+    unwrap(
+      authClient.changePassword({
+        currentPassword: pw.value.current,
+        newPassword: pw.value.next,
+        revokeOtherSessions: true, // anyone signed in elsewhere with the old password is signed out
+      }),
+    ),
+  onSuccess: () => {
+    pw.value = {current: '', next: '', repeat: ''}
+    pwSaved.value = true
+  },
+})
+function submitPassword() {
+  pwError.value = null
+  pwSaved.value = false
+  if (pw.value.next.length < 8) return void (pwError.value = 'Use at least 8 characters.')
+  if (pw.value.next !== pw.value.repeat) return void (pwError.value = "The new passwords don't match.")
+  changePassword.mutate()
+}
+
 // ---- passkeys
 const passkeys = useQuery({queryKey: ['passkeys'], queryFn: () => unwrap(authClient.passkey.listUserPasskeys())})
 const addPasskey = useMutation({
@@ -87,6 +113,17 @@ function openTotp() {
 
 <template>
   <div class="max-w-3xl space-y-6">
+    <Card title="Password" description="Changing it signs you out everywhere else.">
+      <form class="grid max-w-md gap-3" @submit.prevent="submitPassword">
+        <Field label="Current password"><Input v-model="pw.current" type="password" autocomplete="current-password" /></Field>
+        <Field label="New password" hint="At least 8 characters."><Input v-model="pw.next" type="password" autocomplete="new-password" /></Field>
+        <Field label="Repeat new password"><Input v-model="pw.repeat" type="password" autocomplete="new-password" /></Field>
+        <p v-if="pwError || changePassword.error.value" class="text-sm text-bad">{{ pwError ?? changePassword.error.value?.message }}</p>
+        <p v-else-if="pwSaved" class="text-sm text-ok">Password changed.</p>
+        <div><Button type="submit" :loading="changePassword.isPending.value">Change password</Button></div>
+      </form>
+    </Card>
+
     <Card title="Passkeys" description="Sign in with Touch ID, Windows Hello or a security key. This dashboard holds credentials for every client, so use one.">
       <template #actions><Button size="sm" :loading="addPasskey.isPending.value" @click="addPasskey.mutate()"><Plus class="size-4" />Add passkey</Button></template>
       <p v-if="addPasskey.error.value" class="mb-2 text-sm text-bad">{{ addPasskey.error.value.message }}</p>
