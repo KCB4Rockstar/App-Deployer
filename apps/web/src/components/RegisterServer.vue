@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import {computed, ref, watch} from 'vue'
+import {useMutation, useQuery} from '@tanstack/vue-query'
+import {trpc, errorMessage} from '@/lib/trpc'
+import Modal from '@/components/ui/Modal.vue'
+import Button from '@/components/ui/Button.vue'
+import Input from '@/components/ui/Input.vue'
+import Field from '@/components/ui/Field.vue'
+import CopyBlock from '@/components/ui/CopyBlock.vue'
+import Badge from '@/components/ui/Badge.vue'
+
+const open = defineModel<boolean>('open', {required: true})
+const emit = defineEmits<{registered: []}>()
+
+const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query(), enabled: open})
+const doProvider = computed(() => providers.data.value?.find((p) => p.kind === 'digitalocean' && p.hasToken))
+const droplets = useQuery({
+  queryKey: computed(() => ['providers.droplets', doProvider.value?.id]),
+  queryFn: () => trpc.providers.droplets.query({id: doProvider.value!.id}),
+  enabled: computed(() => open.value && !!doProvider.value),
+})
+
+const form = ref({name: '', publicIp: '', externalId: '', region: ''})
+const result = ref<{installCommand: string} | null>(null)
+
+watch(open, (v) => {
+  if (v) {
+    form.value = {name: '', publicIp: '', externalId: '', region: ''}
+    result.value = null
+    register.reset()
+  }
+})
+
+function pick(d: {id: string; name: string; publicIp: string | null; region: string}) {
+  form.value = {name: d.name, publicIp: d.publicIp ?? '', externalId: d.id, region: d.region}
+}
+
+const register = useMutation({
+  mutationFn: () =>
+    trpc.servers.register.mutate({
+      name: form.value.name.trim(),
+      publicIp: form.value.publicIp.trim(),
+      ...(form.value.externalId ? {externalId: form.value.externalId, providerId: doProvider.value?.id} : {}),
+      ...(form.value.region ? {region: form.value.region} : {}),
+    }),
+  onSuccess: (r) => {
+    result.value = r
+    emit('registered')
+  },
+})
+</script>
+
+<template>
+  <Modal v-model:open="open" :title="result ? 'Install the agent' : 'Register a server'" wide>
+    <div v-if="result" class="space-y-3">
+      <p class="text-sm">Run this on the server as a user with sudo. The token is shown only once.</p>
+      <CopyBlock :text="result.installCommand" />
+      <p class="text-xs text-fg-muted">
+        The agent runs as a systemd service, connects out to this dashboard, and only reads: system stats,
+        <code class="font-mono">pm2 jlist</code> and <code class="font-mono">/etc/nginx/sites-enabled</code>. It doesn't change pm2, nginx or anything else.
+      </p>
+      <div class="flex justify-end"><Button @click="open = false">Done</Button></div>
+    </div>
+
+    <form v-else class="space-y-4" @submit.prevent="register.mutate()">
+      <div v-if="droplets.data.value?.length" class="space-y-1.5">
+        <p class="text-xs font-medium text-fg-muted">Pick a droplet from {{ doProvider?.name }}</p>
+        <div class="max-h-48 overflow-y-auto rounded-md border border-border">
+          <button
+            v-for="d in droplets.data.value"
+            :key="d.id"
+            type="button"
+            :disabled="d.registered"
+            :class="[
+              'flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2 text-left text-sm last:border-0',
+              d.registered ? 'opacity-50' : 'hover:bg-muted',
+              form.externalId === d.id && 'bg-muted',
+            ]"
+            @click="pick(d)"
+          >
+            <span class="font-medium">{{ d.name }}</span>
+            <span class="flex items-center gap-2 text-xs text-fg-muted">
+              <span class="font-mono">{{ d.publicIp }}</span>{{ d.region }}
+              <Badge v-if="d.registered">registered</Badge>
+            </span>
+          </button>
+        </div>
+      </div>
+      <p v-else-if="droplets.isLoading.value" class="text-xs text-fg-muted">Loading droplets…</p>
+
+      <Field label="Name" hint="Shown everywhere in the dashboard, e.g. VEC-Realm-1."><Input v-model="form.name" /></Field>
+      <Field label="Public IP" hint="Optional. The agent reports it when it connects. Used to match DNS records to this server.">
+        <Input v-model="form.publicIp" mono placeholder="203.0.113.10" />
+      </Field>
+      <p v-if="register.error.value" class="text-sm text-bad">{{ errorMessage(register.error.value) }}</p>
+      <div class="flex justify-end gap-2">
+        <Button variant="secondary" @click="open = false">Cancel</Button>
+        <Button type="submit" :loading="register.isPending.value" :disabled="!form.name.trim()">Register</Button>
+      </div>
+    </form>
+  </Modal>
+</template>

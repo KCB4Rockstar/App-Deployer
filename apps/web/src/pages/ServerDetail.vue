@@ -1,0 +1,182 @@
+<script setup lang="ts">
+import {computed, ref} from 'vue'
+import {useRouter} from 'vue-router'
+import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
+import {RefreshCw, KeyRound, Trash2} from 'lucide-vue-next'
+import {trpc, errorMessage} from '@/lib/trpc'
+import {ago, bytes, duration, pct} from '@/lib/format'
+import PageHeader from '@/components/PageHeader.vue'
+import AgentStatus from '@/components/AgentStatus.vue'
+import Button from '@/components/ui/Button.vue'
+import Card from '@/components/ui/Card.vue'
+import Badge from '@/components/ui/Badge.vue'
+import Empty from '@/components/ui/Empty.vue'
+import Modal from '@/components/ui/Modal.vue'
+import CopyBlock from '@/components/ui/CopyBlock.vue'
+
+const props = defineProps<{id: string}>()
+const router = useRouter()
+const qc = useQueryClient()
+const server = useQuery({
+  queryKey: computed(() => ['servers.get', props.id]),
+  queryFn: () => trpc.servers.get.query({id: props.id}),
+  refetchInterval: 10_000,
+})
+const s = computed(() => server.data.value)
+const inv = computed(() => s.value?.inventory ?? null)
+
+const refresh = useMutation({
+  mutationFn: () => trpc.servers.refreshInventory.mutate({id: props.id}),
+  onSuccess: () => setTimeout(() => qc.invalidateQueries({queryKey: ['servers.get', props.id]}), 3000),
+})
+
+const newToken = ref<string | null>(null)
+const rotate = useMutation({
+  mutationFn: () => trpc.servers.rotateToken.mutate({id: props.id}),
+  onSuccess: (r) => (newToken.value = r.installCommand),
+})
+const tokenOpen = computed({get: () => !!newToken.value, set: (v) => !v && (newToken.value = null)})
+
+const confirmRemove = ref(false)
+const remove = useMutation({
+  mutationFn: () => trpc.servers.remove.mutate({id: props.id}),
+  onSuccess: () => {
+    qc.invalidateQueries({queryKey: ['servers.list']})
+    router.push({name: 'servers'})
+  },
+})
+
+const sortedPm2 = computed(() => [...(inv.value?.pm2 ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
+const sortedSites = computed(() =>
+  [...(inv.value?.nginx ?? [])].sort((a, b) => (a.serverNames[0] ?? '').localeCompare(b.serverNames[0] ?? '')),
+)
+</script>
+
+<template>
+  <template v-if="s">
+    <PageHeader :title="s.name" :description="s.facts ? `${s.facts.os} · ${s.facts.cpus} vCPU · ${bytes(s.facts.memTotalBytes)} RAM` : undefined">
+      <template #crumbs><RouterLink to="/servers" class="text-xs text-fg-muted hover:text-fg">Servers /</RouterLink></template>
+      <Button variant="secondary" :loading="refresh.isPending.value" :disabled="s.agentStatus !== 'online'" @click="refresh.mutate()">
+        <RefreshCw class="size-4" />Refresh inventory
+      </Button>
+      <Button variant="secondary" :loading="rotate.isPending.value" @click="rotate.mutate()"><KeyRound class="size-4" />New agent token</Button>
+      <Button variant="danger" size="icon" aria-label="Remove server" title="Remove server" @click="confirmRemove = true"><Trash2 class="size-4" /></Button>
+    </PageHeader>
+    <p v-if="refresh.error.value" class="mb-4 text-sm text-bad">{{ errorMessage(refresh.error.value) }}</p>
+
+    <div class="mb-6 grid grid-cols-4 gap-4">
+      <div class="rounded-lg border border-border bg-panel p-4">
+        <p class="text-xs text-fg-muted">Agent</p>
+        <div class="mt-1.5"><AgentStatus :status="s.agentStatus" /></div>
+        <p class="mt-1.5 text-xs text-fg-muted">{{ s.agentVersion ? `v${s.agentVersion} · ` : '' }}seen {{ ago(s.lastSeenAt) }}</p>
+      </div>
+      <div class="rounded-lg border border-border bg-panel p-4">
+        <p class="text-xs text-fg-muted">Load / uptime</p>
+        <p class="tabular mt-1 text-lg font-semibold">{{ s.heartbeat?.load1.toFixed(2) ?? '—' }}</p>
+        <p class="text-xs text-fg-muted">up {{ duration(s.heartbeat?.uptimeSeconds) }}</p>
+      </div>
+      <div class="rounded-lg border border-border bg-panel p-4">
+        <p class="text-xs text-fg-muted">Memory</p>
+        <p class="tabular mt-1 text-lg font-semibold">
+          {{ s.heartbeat && s.facts ? pct(s.heartbeat.memUsedBytes, s.facts.memTotalBytes) + '%' : '—' }}
+        </p>
+        <p class="text-xs text-fg-muted">{{ bytes(s.heartbeat?.memUsedBytes) }} used</p>
+      </div>
+      <div class="rounded-lg border border-border bg-panel p-4">
+        <p class="text-xs text-fg-muted">Disks</p>
+        <p v-for="d in s.heartbeat?.disks ?? []" :key="d.mount" class="tabular mt-1 text-sm">
+          <span class="font-mono text-xs text-fg-muted">{{ d.mount }}</span>
+          <span :class="['ml-2 font-medium', pct(d.usedBytes, d.totalBytes) > 85 && 'text-bad']">{{ pct(d.usedBytes, d.totalBytes) }}%</span>
+          <span class="text-xs text-fg-muted"> of {{ bytes(d.totalBytes) }}</span>
+        </p>
+        <p v-if="!s.heartbeat" class="mt-1 text-lg font-semibold">—</p>
+      </div>
+    </div>
+
+    <Empty
+      v-if="!inv"
+      title="No inventory yet"
+      :body="s.agentStatus === 'never_connected' ? 'Install the agent on this server. If you lost the install command, issue a new agent token.' : 'Waiting for the agent to report.'"
+    />
+    <div v-else class="space-y-6">
+      <div class="flex flex-wrap gap-2 text-xs">
+        <Badge :tone="inv.docker.available ? 'ok' : 'neutral'">Docker {{ inv.docker.available ? inv.docker.version : 'not installed' }}</Badge>
+        <Badge :tone="inv.meilisearch.running ? 'ok' : 'warn'">Meilisearch {{ inv.meilisearch.running ? inv.meilisearch.version ?? 'running' : 'not running' }}</Badge>
+        <Badge>inventory {{ ago(s.inventoryAt) }}</Badge>
+      </div>
+
+      <Card title="pm2 processes" :description="`${sortedPm2.length} processes`" flush>
+        <p v-if="inv.pm2Error" class="p-4 text-sm text-warn">Couldn't read pm2: {{ inv.pm2Error }}</p>
+        <table v-else class="w-full text-sm">
+          <thead class="border-b border-border text-left text-xs text-fg-muted">
+            <tr>
+              <th class="px-4 py-2 font-medium">Name</th>
+              <th class="px-4 py-2 font-medium">Status</th>
+              <th class="px-4 py-2 font-medium">Port</th>
+              <th class="px-4 py-2 font-medium">Node</th>
+              <th class="px-4 py-2 text-right font-medium">Memory</th>
+              <th class="px-4 py-2 text-right font-medium">CPU</th>
+              <th class="px-4 py-2 text-right font-medium">Restarts</th>
+              <th class="px-4 py-2 text-right font-medium">Uptime</th>
+              <th class="px-4 py-2 font-medium">Folder</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="p in sortedPm2" :key="p.pmId" class="border-b border-border last:border-0">
+              <td class="px-4 py-2 font-medium">{{ p.name }}</td>
+              <td class="px-4 py-2"><Badge :tone="p.status === 'online' ? 'ok' : 'bad'">{{ p.status }}</Badge></td>
+              <td class="tabular px-4 py-2 font-mono text-xs">{{ p.port ?? '—' }}</td>
+              <td class="px-4 py-2 font-mono text-xs text-fg-muted">{{ p.nodeVersion ?? '—' }}</td>
+              <td class="tabular px-4 py-2 text-right">{{ bytes(p.memoryBytes) }}</td>
+              <td class="tabular px-4 py-2 text-right">{{ p.cpuPercent }}%</td>
+              <td :class="['tabular px-4 py-2 text-right', p.restarts > 20 && 'text-warn']">{{ p.restarts }}</td>
+              <td class="tabular px-4 py-2 text-right text-fg-muted">{{ duration(p.uptimeSeconds) }}</td>
+              <td class="max-w-64 truncate px-4 py-2 font-mono text-xs text-fg-muted" :title="p.cwd ?? ''">{{ p.cwd ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </Card>
+
+      <Card title="nginx sites" :description="`${sortedSites.length} server blocks in sites-enabled`" flush>
+        <p v-if="inv.nginxError" class="p-4 text-sm text-warn">Couldn't read nginx: {{ inv.nginxError }}</p>
+        <table v-else class="w-full text-sm">
+          <thead class="border-b border-border text-left text-xs text-fg-muted">
+            <tr>
+              <th class="px-4 py-2 font-medium">Hostnames</th>
+              <th class="px-4 py-2 font-medium">Serves</th>
+              <th class="px-4 py-2 font-medium">TLS</th>
+              <th class="px-4 py-2 font-medium">File</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(site, i) in sortedSites" :key="i" class="border-b border-border last:border-0">
+              <td class="px-4 py-2">
+                <div v-for="n in site.serverNames" :key="n" class="font-mono text-xs">{{ n }}</div>
+              </td>
+              <td class="px-4 py-2 font-mono text-xs">
+                <span v-if="site.proxyPass">→ {{ site.proxyPass }}</span>
+                <span v-else-if="site.root" class="text-fg-muted">{{ site.root }}</span>
+                <span v-else class="text-fg-muted">redirect / other</span>
+              </td>
+              <td class="px-4 py-2"><Badge :tone="site.ssl ? 'ok' : 'neutral'">{{ site.ssl ? 'yes' : 'no' }}</Badge></td>
+              <td class="px-4 py-2 font-mono text-xs text-fg-muted">{{ site.file }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </Card>
+    </div>
+
+    <Modal v-model:open="tokenOpen" title="New agent token" description="The previous token no longer works. Reinstall with this command (it updates the agent in place)." wide>
+      <CopyBlock v-if="newToken" :text="newToken" />
+    </Modal>
+
+    <Modal v-model:open="confirmRemove" :title="`Remove ${s.name}?`" description="This only removes it from the dashboard and revokes its agent token. Nothing on the server is touched; uninstall the agent there with: sudo vec-agent uninstall">
+      <p v-if="remove.error.value" class="mb-3 text-sm text-bad">{{ errorMessage(remove.error.value) }}</p>
+      <div class="flex justify-end gap-2">
+        <Button variant="secondary" @click="confirmRemove = false">Cancel</Button>
+        <Button variant="danger" :loading="remove.isPending.value" @click="remove.mutate()">Remove</Button>
+      </div>
+    </Modal>
+  </template>
+  <p v-else-if="server.error.value" class="text-sm text-bad">{{ errorMessage(server.error.value) }}</p>
+</template>

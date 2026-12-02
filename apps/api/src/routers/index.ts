@@ -1,0 +1,52 @@
+import {desc, eq, sql} from 'drizzle-orm'
+import {z} from 'zod'
+import {router, protectedProcedure} from '../trpc.ts'
+import {db, schema, authSchema} from '../db/index.ts'
+import {serversRouter} from './servers.ts'
+import {clustersRouter} from './clusters.ts'
+import {providersRouter} from './providers.ts'
+import {dnsRouter} from './dns.ts'
+import {componentsRouter} from './components.ts'
+
+export const appRouter = router({
+  servers: serversRouter,
+  clusters: clustersRouter,
+  providers: providersRouter,
+  dns: dnsRouter,
+  components: componentsRouter,
+
+  me: protectedProcedure.query(async ({ctx}) => {
+    const [{passkeys}] = (await db
+      .select({passkeys: sql<number>`count(*)::int`})
+      .from(authSchema.passkey)
+      .where(eq(authSchema.passkey.userId, ctx.user.id))) as [{passkeys: number}]
+    return {
+      id: ctx.user.id,
+      email: ctx.user.email,
+      name: ctx.user.name,
+      twoFactorEnabled: !!ctx.user.twoFactorEnabled,
+      passkeys,
+    }
+  }),
+
+  overview: protectedProcedure.query(async () => {
+    const servers = await db
+      .select({status: schema.servers.agentStatus, inventory: schema.servers.inventory})
+      .from(schema.servers)
+    const [clusters] = await db.select({n: sql<number>`count(*)::int`}).from(schema.dbClusters)
+    return {
+      servers: servers.length,
+      online: servers.filter((s) => s.status === 'online').length,
+      neverConnected: servers.filter((s) => s.status === 'never_connected').length,
+      pm2Processes: servers.reduce((n, s) => n + (s.inventory?.pm2.length ?? 0), 0),
+      pm2Unhealthy: servers.reduce((n, s) => n + (s.inventory?.pm2.filter((p) => p.status !== 'online').length ?? 0), 0),
+      clusters: clusters?.n ?? 0,
+    }
+  }),
+
+  audit: protectedProcedure.input(z.object({limit: z.number().int().max(500).default(200)})).query(({input}) =>
+    db.select().from(schema.auditLog).orderBy(desc(schema.auditLog.at)).limit(input.limit),
+  ),
+})
+
+export type AppRouter = typeof appRouter

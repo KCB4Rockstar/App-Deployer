@@ -1,0 +1,415 @@
+{
+  "protocol": 1,
+  "agentMessage": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "hello"
+          },
+          "protocol": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "agentVersion": {
+            "type": "string"
+          },
+          "facts": {
+            "type": "object",
+            "properties": {
+              "hostname": {
+                "type": "string"
+              },
+              "os": {
+                "type": "string"
+              },
+              "kernel": {
+                "type": "string"
+              },
+              "arch": {
+                "type": "string"
+              },
+              "cpus": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "memTotalBytes": {
+                "type": "number"
+              },
+              "publicIp": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "hostname",
+              "os",
+              "kernel",
+              "arch",
+              "cpus",
+              "memTotalBytes",
+              "publicIp"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "type",
+          "protocol",
+          "agentVersion",
+          "facts"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "heartbeat"
+          },
+          "uptimeSeconds": {
+            "type": "number"
+          },
+          "load1": {
+            "type": "number"
+          },
+          "memUsedBytes": {
+            "type": "number"
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "mount": {
+                  "type": "string"
+                },
+                "totalBytes": {
+                  "type": "number"
+                },
+                "usedBytes": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "mount",
+                "totalBytes",
+                "usedBytes"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "type",
+          "uptimeSeconds",
+          "load1",
+          "memUsedBytes",
+          "disks"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "inventory"
+          },
+          "collectedAt": {
+            "type": "string"
+          },
+          "pm2": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "pmId": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "status": {
+                  "type": "string"
+                },
+                "cwd": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "script": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "nodeVersion": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "restarts": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "uptimeSeconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "memoryBytes": {
+                  "type": "number"
+                },
+                "cpuPercent": {
+                  "type": "number"
+                },
+                "port": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "user": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "pmId",
+                "status",
+                "cwd",
+                "script",
+                "nodeVersion",
+                "restarts",
+                "uptimeSeconds",
+                "memoryBytes",
+                "cpuPercent",
+                "port",
+                "user"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "pm2Error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nginx": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "serverNames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "listen": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "ssl": {
+                  "type": "boolean"
+                },
+                "root": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "proxyPass": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "file",
+                "serverNames",
+                "listen",
+                "ssl",
+                "root",
+                "proxyPass"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "nginxError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "docker": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "available",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "meilisearch": {
+            "type": "object",
+            "properties": {
+              "running": {
+                "type": "boolean"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "running",
+              "version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "type",
+          "collectedAt",
+          "pm2",
+          "pm2Error",
+          "nginx",
+          "nginxError",
+          "docker",
+          "meilisearch"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "commandResult"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "ok",
+          "error"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "serverMessage": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "welcome"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "heartbeatSeconds": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "inventorySeconds": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "type",
+          "serverId",
+          "heartbeatSeconds",
+          "inventorySeconds"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "command"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "enum": [
+              "refreshInventory"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  }
+}

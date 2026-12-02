@@ -1,0 +1,159 @@
+<script setup lang="ts">
+import {computed, ref, watch} from 'vue'
+import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
+import {Plus, ChevronRight} from 'lucide-vue-next'
+import {trpc, errorMessage} from '@/lib/trpc'
+import {bytes} from '@/lib/format'
+import PageHeader from '@/components/PageHeader.vue'
+import Button from '@/components/ui/Button.vue'
+import Card from '@/components/ui/Card.vue'
+import Badge from '@/components/ui/Badge.vue'
+import Empty from '@/components/ui/Empty.vue'
+import Modal from '@/components/ui/Modal.vue'
+import Field from '@/components/ui/Field.vue'
+import Input from '@/components/ui/Input.vue'
+
+const qc = useQueryClient()
+const clusters = useQuery({queryKey: ['clusters.list'], queryFn: () => trpc.clusters.list.query()})
+const expanded = ref<string | null>(null)
+const inspect = useQuery({
+  queryKey: computed(() => ['clusters.inspect', expanded.value]),
+  queryFn: () => trpc.clusters.inspect.query({id: expanded.value!}),
+  enabled: computed(() => !!expanded.value),
+  retry: false,
+})
+
+// Add form, optionally pre-filled from a DigitalOcean managed database.
+const adding = ref(false)
+const blank = () => ({name: '', host: '', port: 25060, database: 'defaultdb', adminUser: 'doadmin', password: '', externalId: ''})
+const form = ref(blank())
+watch(adding, (v) => v && (form.value = blank()))
+const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query(), enabled: adding})
+const doProvider = computed(() => providers.data.value?.find((p) => p.kind === 'digitalocean' && p.hasToken))
+const doDbs = useQuery({
+  queryKey: computed(() => ['providers.databases', doProvider.value?.id]),
+  queryFn: () => trpc.providers.databases.query({id: doProvider.value!.id}),
+  enabled: computed(() => adding.value && !!doProvider.value),
+})
+function pick(d: {id: string; name: string; host: string; port: number; user: string; database: string}) {
+  form.value = {...form.value, name: d.name, host: d.host, port: d.port, adminUser: d.user, database: d.database, externalId: d.id}
+}
+
+const create = useMutation({
+  mutationFn: () =>
+    trpc.clusters.create.mutate({
+      name: form.value.name.trim(),
+      host: form.value.host.trim(),
+      port: Number(form.value.port),
+      database: form.value.database.trim(),
+      adminUser: form.value.adminUser.trim(),
+      password: form.value.password,
+      sslMode: 'require',
+      ...(form.value.externalId ? {externalId: form.value.externalId, providerId: doProvider.value?.id} : {}),
+    }),
+  onSuccess: () => {
+    adding.value = false
+    qc.invalidateQueries({queryKey: ['clusters.list']})
+  },
+})
+
+const removing = ref<{id: string; name: string} | null>(null)
+const removeOpen = computed({get: () => !!removing.value, set: (v) => !v && (removing.value = null)})
+const remove = useMutation({
+  mutationFn: (id: string) => trpc.clusters.remove.mutate({id}),
+  onSuccess: () => {
+    removing.value = null
+    qc.invalidateQueries({queryKey: ['clusters.list']})
+  },
+})
+</script>
+
+<template>
+  <PageHeader title="DB clusters" description="Postgres clusters shared by many clients. A client's database can live on any cluster, whichever server runs its backend.">
+    <Button @click="adding = true"><Plus class="size-4" />Add cluster</Button>
+  </PageHeader>
+
+  <Card flush>
+    <Empty v-if="clusters.data.value?.length === 0" title="No clusters yet" body="Add Realm 1 and Realm 2. The admin password is encrypted and only used for read-only inspection in this phase." />
+    <div v-for="c in clusters.data.value" :key="c.id" class="border-b border-border last:border-0">
+      <div class="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-muted/60" @click="expanded = expanded === c.id ? null : c.id">
+        <ChevronRight :class="['size-4 text-fg-muted transition-transform', expanded === c.id && 'rotate-90']" />
+        <span class="font-medium">{{ c.name }}</span>
+        <span class="font-mono text-xs text-fg-muted">{{ c.adminUser }}@{{ c.host }}:{{ c.port }}</span>
+        <Badge class="ml-auto">ssl {{ c.sslMode }}</Badge>
+        <Button size="sm" variant="ghost" @click.stop="removing = c">Remove</Button>
+      </div>
+      <div v-if="expanded === c.id" class="border-t border-border bg-bg/50 px-4 py-3">
+        <p v-if="inspect.isLoading.value" class="text-sm text-fg-muted">Connecting…</p>
+        <p v-else-if="inspect.error.value" class="text-sm text-bad">{{ errorMessage(inspect.error.value) }}</p>
+        <template v-else-if="inspect.data.value">
+          <p class="mb-3 text-xs text-fg-muted">
+            {{ inspect.data.value.version.split(' on ')[0] }} ·
+            <span :class="inspect.data.value.connections.used / inspect.data.value.connections.max > 0.8 && 'font-medium text-bad'">
+              {{ inspect.data.value.connections.used }} / {{ inspect.data.value.connections.max }} connections
+            </span>
+          </p>
+          <table class="w-full text-sm">
+            <thead class="text-left text-xs text-fg-muted">
+              <tr>
+                <th class="py-1 font-medium">Database</th>
+                <th class="py-1 font-medium">Owner</th>
+                <th class="py-1 text-right font-medium">Size</th>
+                <th class="py-1 text-right font-medium">Connections</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="d in inspect.data.value.databases" :key="d.name" class="border-t border-border">
+                <td class="py-1.5 font-mono text-xs">{{ d.name }}</td>
+                <td class="py-1.5 text-xs text-fg-muted">{{ d.owner }}</td>
+                <td class="tabular py-1.5 text-right">{{ bytes(d.sizeBytes) }}</td>
+                <td class="tabular py-1.5 text-right">{{ d.connections }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </template>
+      </div>
+    </div>
+  </Card>
+
+  <Modal v-model:open="adding" title="Add a DB cluster" wide>
+    <form class="space-y-4" @submit.prevent="create.mutate()">
+      <div v-if="doDbs.data.value?.length" class="space-y-1.5">
+        <p class="text-xs font-medium text-fg-muted">Pick a managed database from {{ doProvider?.name }}</p>
+        <div class="rounded-md border border-border">
+          <button
+            v-for="d in doDbs.data.value"
+            :key="d.id"
+            type="button"
+            :disabled="d.registered"
+            :class="['flex w-full justify-between border-b border-border px-3 py-2 text-left text-sm last:border-0', d.registered ? 'opacity-50' : 'hover:bg-muted', form.externalId === d.id && 'bg-muted']"
+            @click="pick(d)"
+          >
+            <span class="font-medium">{{ d.name }}</span>
+            <span class="text-xs text-fg-muted">PG {{ d.version }} · {{ d.region }} · {{ d.nodes }} node(s) <Badge v-if="d.registered">added</Badge></span>
+          </button>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <Field label="Name"><Input v-model="form.name" placeholder="Realm 1" /></Field>
+        <Field label="Maintenance database"><Input v-model="form.database" mono /></Field>
+        <Field label="Host"><Input v-model="form.host" mono /></Field>
+        <Field label="Port"><Input v-model="form.port" type="number" mono /></Field>
+        <Field label="Admin user"><Input v-model="form.adminUser" mono /></Field>
+        <Field label="Admin password" hint="DigitalOcean only shows it in the cluster's connection details."><Input v-model="form.password" type="password" autocomplete="off" /></Field>
+      </div>
+      <p v-if="create.error.value" class="text-sm text-bad">{{ errorMessage(create.error.value) }}</p>
+      <div class="flex justify-end gap-2">
+        <Button variant="secondary" @click="adding = false">Cancel</Button>
+        <Button type="submit" :loading="create.isPending.value">Add cluster</Button>
+      </div>
+    </form>
+  </Modal>
+
+  <Modal v-model:open="removeOpen" :title="`Remove ${removing?.name}?`" description="Removes it from the dashboard and deletes the stored password. The cluster and its databases are not touched.">
+    <div class="flex justify-end gap-2">
+      <Button variant="secondary" @click="removing = null">Cancel</Button>
+      <Button variant="danger" :loading="remove.isPending.value" @click="removing && remove.mutate(removing.id)">Remove</Button>
+    </div>
+  </Modal>
+</template>

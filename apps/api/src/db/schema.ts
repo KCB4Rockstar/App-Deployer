@@ -1,0 +1,175 @@
+// Control-plane tables. Phase 1 (read-only fleet view) uses providers, servers, db_clusters, dns_zones, components
+// and audit_log. clients / deployments / deployment_components are created now so import (Phase 3) has a home;
+// releases, jobs and rollouts arrive with the deploy pipeline in Phase 2.
+import {sql} from 'drizzle-orm'
+import {
+  boolean,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core'
+import type {HostFacts, Heartbeat, Inventory} from '@vec/shared'
+
+const id = () => uuid('id').primaryKey().defaultRandom()
+const createdAt = () => timestamp('created_at', {withTimezone: true}).notNull().defaultNow()
+
+export const providerKind = pgEnum('provider_kind', ['digitalocean', 'aws', 'manual'])
+
+/** A cloud or DNS account. `credentials_enc` holds the API token, encrypted. */
+export const providers = pgTable('providers', {
+  id: id(),
+  kind: providerKind('kind').notNull(),
+  name: text('name').notNull(),
+  credentialsEnc: text('credentials_enc'),
+  createdAt: createdAt(),
+})
+
+export const agentStatus = pgEnum('agent_status', ['never_connected', 'online', 'offline'])
+
+export const servers = pgTable(
+  'servers',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    providerId: uuid('provider_id').references(() => providers.id, {onDelete: 'set null'}),
+    externalId: text('external_id'), // droplet id etc.
+    region: text('region'),
+    publicIp: text('public_ip'),
+    agentTokenHash: text('agent_token_hash').notNull(),
+    agentStatus: agentStatus('agent_status').notNull().default('never_connected'),
+    agentVersion: text('agent_version'),
+    facts: jsonb('facts').$type<HostFacts>(),
+    heartbeat: jsonb('heartbeat').$type<Omit<Heartbeat, 'type'>>(),
+    inventory: jsonb('inventory').$type<Omit<Inventory, 'type'>>(),
+    inventoryAt: timestamp('inventory_at', {withTimezone: true}),
+    lastSeenAt: timestamp('last_seen_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('servers_name').on(t.name), uniqueIndex('servers_agent_token_hash').on(t.agentTokenHash)],
+)
+
+/** A Postgres cluster shared by many clients (Realm 1, Realm 2). Independent of which server a client runs on. */
+export const dbClusters = pgTable(
+  'db_clusters',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    providerId: uuid('provider_id').references(() => providers.id, {onDelete: 'set null'}),
+    externalId: text('external_id'),
+    host: text('host').notNull(),
+    port: integer('port').notNull().default(25060),
+    database: text('database').notNull().default('defaultdb'),
+    adminUser: text('admin_user').notNull(),
+    adminPasswordEnc: text('admin_password_enc').notNull(),
+    sslMode: text('ssl_mode', {enum: ['require', 'verify-full', 'disable']}).notNull().default('require'),
+    caCert: text('ca_cert'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('db_clusters_name').on(t.name)],
+)
+
+/** DNS zones the dashboard may read and write. `role = base` is varion.one; `custom` is a client's own domain. */
+export const dnsZones = pgTable(
+  'dns_zones',
+  {
+    id: id(),
+    domain: text('domain').notNull(),
+    role: text('role', {enum: ['base', 'custom']}).notNull(),
+    providerId: uuid('provider_id')
+      .notNull()
+      .references(() => providers.id, {onDelete: 'restrict'}),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('dns_zones_domain').on(t.domain)],
+)
+
+/** vec-core repos the dashboard can deploy. backend and admin are required; the rest are optional per deployment. */
+export const components = pgTable(
+  'components',
+  {
+    id: id(),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    repo: text('repo').notNull(),
+    kind: text('kind', {enum: ['api', 'spa']}).notNull(),
+    defaultPrefix: text('default_prefix').notNull(),
+    required: boolean('required').notNull().default(false),
+    sort: integer('sort').notNull().default(100),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('components_key').on(t.key)],
+)
+
+export const clients = pgTable(
+  'clients',
+  {
+    id: id(),
+    codename: text('codename').notNull(),
+    displayName: text('display_name').notNull(),
+    notes: text('notes'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('clients_codename').on(t.codename)],
+)
+
+export const deploymentStatus = pgEnum('deployment_status', [
+  'legacy', // still run by pm2/nginx, discovered but not imported
+  'provisioning',
+  'healthy',
+  'degraded',
+  'deploying',
+  'failed',
+  'stopped',
+])
+
+export const deployments = pgTable(
+  'deployments',
+  {
+    id: id(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, {onDelete: 'cascade'}),
+    name: text('name').notNull().default('prod'),
+    serverId: uuid('server_id').references(() => servers.id, {onDelete: 'restrict'}),
+    dbClusterId: uuid('db_cluster_id').references(() => dbClusters.id, {onDelete: 'restrict'}),
+    databaseName: text('database_name'),
+    status: deploymentStatus('status').notNull().default('legacy'),
+    pinned: boolean('pinned').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('deployments_client_name').on(t.clientId, t.name)],
+)
+
+export const deploymentComponents = pgTable(
+  'deployment_components',
+  {
+    deploymentId: uuid('deployment_id')
+      .notNull()
+      .references(() => deployments.id, {onDelete: 'cascade'}),
+    componentId: uuid('component_id')
+      .notNull()
+      .references(() => components.id, {onDelete: 'restrict'}),
+    hostnames: text('hostnames')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+  },
+  (t) => [primaryKey({columns: [t.deploymentId, t.componentId]})],
+)
+
+export const auditLog = pgTable('audit_log', {
+  id: id(),
+  actorId: text('actor_id'), // user id, or null for the system
+  actorLabel: text('actor_label').notNull(),
+  action: text('action').notNull(), // e.g. server.register
+  target: text('target'), // e.g. server:<id>
+  details: jsonb('details').$type<Record<string, unknown>>(), // never contains secret values
+  ip: text('ip'),
+  at: timestamp('at', {withTimezone: true}).notNull().defaultNow(),
+})

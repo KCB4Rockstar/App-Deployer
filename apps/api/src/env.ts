@@ -1,0 +1,22 @@
+import {z} from 'zod'
+
+const Env = z.object({
+  DATABASE_URL: z.string().url(),
+  MASTER_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded'),
+  BETTER_AUTH_SECRET: z.string().min(32, 'use at least 32 random characters'),
+  WEB_ORIGIN: z.string().url(),
+  PORT: z.coerce.number().int().default(4000),
+  AGENT_PORT: z.coerce.number().int().default(4001),
+  AGENT_PUBLIC_URL: z.string().url(),
+})
+
+const parsed = Env.safeParse(process.env)
+if (!parsed.success) {
+  console.error('Invalid environment. Fix apps/api/.env (see .env.example):')
+  for (const issue of parsed.error.issues) console.error(`  ${issue.path.join('.')}: ${issue.message}`)
+  process.exit(1)
+}
+
+export const env = parsed.data

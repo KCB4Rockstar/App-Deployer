@@ -1,0 +1,166 @@
+// The agent endpoint. Each server's agent dials in over one WebSocket with its own bearer token, then sends
+// hello → heartbeats → inventories. This listener runs on its own port (AGENT_PORT), so it can be public while the
+// dashboard API stays on Tailscale.
+import {randomUUID} from 'node:crypto'
+import {readFile} from 'node:fs/promises'
+import {env} from '../env.ts'
+import Fastify from 'fastify'
+import websocket from '@fastify/websocket'
+import type {WebSocket} from 'ws'
+import {eq, and, lt} from 'drizzle-orm'
+import {AgentMessage, PROTOCOL_VERSION, type CommandName, type ServerMessage} from '@vec/shared'
+import {db, schema} from '../db/index.ts'
+import {hashToken} from '../crypto.ts'
+import {audit} from '../audit.ts'
+
+const HEARTBEAT_SECONDS = 15
+const INVENTORY_SECONDS = 120
+/** An agent that misses this many heartbeats is shown offline even if its socket hasn't closed yet. */
+const OFFLINE_AFTER_MS = HEARTBEAT_SECONDS * 4 * 1000
+
+const connections = new Map<string, WebSocket>()
+
+export function isConnected(serverId: string) {
+  return connections.has(serverId)
+}
+
+/** Sends one of the agent's typed commands. Returns false if the agent isn't connected. */
+export function sendCommand(serverId: string, name: CommandName): boolean {
+  const socket = connections.get(serverId)
+  if (!socket) return false
+  send(socket, {type: 'command', id: randomUUID(), name})
+  return true
+}
+
+function send(socket: WebSocket, msg: ServerMessage) {
+  socket.send(JSON.stringify(msg))
+}
+
+export async function startAgentHub(port: number) {
+  const app = Fastify({logger: {level: 'info'}, trustProxy: true})
+  await app.register(websocket, {options: {maxPayload: 4 * 1024 * 1024}})
+
+  app.get('/healthz', async () => ({ok: true}))
+
+  // Install script and agent binaries, so `curl … | sudo bash` on a new server only needs this one host.
+  const agentDir = new URL('../../../agent/', import.meta.url)
+  app.get('/agent/install.sh', async (_req, reply) => {
+    const script = await readFile(new URL('install.sh', agentDir), 'utf8')
+    const base = env.AGENT_PUBLIC_URL.replace(/^ws/, 'http').replace(/\/agent\/ws$/, '')
+    reply.type('text/x-shellscript').send(script.replaceAll('__CONTROL_PLANE__', base))
+  })
+  app.get<{Params: {arch: string}}>('/agent/download/:arch', async (req, reply) => {
+    if (!['amd64', 'arm64'].includes(req.params.arch)) return reply.code(404).send()
+    try {
+      const bin = await readFile(new URL(`bin/vec-agent-linux-${req.params.arch}`, agentDir))
+      reply.type('application/octet-stream').send(bin)
+    } catch {
+      reply.code(404).send({error: 'agent binary not built; run `make` in apps/agent'})
+    }
+  })
+
+  app.get('/agent/ws', {
+    websocket: true,
+    preValidation: async (req, reply) => {
+      const header = req.headers.authorization ?? ''
+      const token = header.startsWith('Bearer ') ? header.slice(7) : ''
+      const [server] = token
+        ? await db
+            .select({id: schema.servers.id, name: schema.servers.name})
+            .from(schema.servers)
+            .where(eq(schema.servers.agentTokenHash, hashToken(token)))
+        : []
+      if (!server) return reply.code(401).send({error: 'invalid agent token'})
+      ;(req as typeof req & {server_: typeof server}).server_ = server
+    },
+  }, (socket, req) => {
+    const server = (req as typeof req & {server_: {id: string; name: string}}).server_
+    const log = req.log.child({server: server.name})
+
+    // One live connection per server: a reconnecting agent replaces its stale socket.
+    connections.get(server.id)?.close(4000, 'replaced by a newer connection')
+    connections.set(server.id, socket)
+    log.info('agent connected')
+
+    send(socket, {
+      type: 'welcome',
+      serverId: server.id,
+      heartbeatSeconds: HEARTBEAT_SECONDS,
+      inventorySeconds: INVENTORY_SECONDS,
+    })
+
+    socket.on('message', async (raw) => {
+      let msg: AgentMessage
+      try {
+        msg = AgentMessage.parse(JSON.parse(raw.toString()))
+      } catch (e) {
+        log.warn({err: e}, 'dropping invalid agent message')
+        return
+      }
+      const now = new Date()
+      const s = schema.servers
+      try {
+        switch (msg.type) {
+          case 'hello':
+            if (msg.protocol !== PROTOCOL_VERSION) log.warn({protocol: msg.protocol}, 'agent protocol differs')
+            await db
+              .update(s)
+              .set({
+                agentStatus: 'online',
+                agentVersion: msg.agentVersion,
+                facts: msg.facts,
+                lastSeenAt: now,
+                // The agent's own view of its public IP wins over what was typed at registration.
+                ...(msg.facts.publicIp ? {publicIp: msg.facts.publicIp} : {}),
+              })
+              .where(eq(s.id, server.id))
+            break
+          case 'heartbeat': {
+            const {type: _t, ...heartbeat} = msg
+            await db.update(s).set({heartbeat, agentStatus: 'online', lastSeenAt: now}).where(eq(s.id, server.id))
+            break
+          }
+          case 'inventory': {
+            const {type: _t, ...inventory} = msg
+            await db
+              .update(s)
+              .set({inventory, inventoryAt: now, agentStatus: 'online', lastSeenAt: now})
+              .where(eq(s.id, server.id))
+            break
+          }
+          case 'commandResult':
+            if (!msg.ok) log.warn({command: msg.id, error: msg.error}, 'agent command failed')
+            break
+        }
+      } catch (e) {
+        log.error({err: e}, 'failed to store agent message')
+      }
+    })
+
+    socket.on('close', async () => {
+      if (connections.get(server.id) === socket) {
+        connections.delete(server.id)
+        await db.update(schema.servers).set({agentStatus: 'offline'}).where(eq(schema.servers.id, server.id))
+        log.info('agent disconnected')
+      }
+    })
+  })
+
+  // Sockets can die silently (NAT timeouts). Anything quiet for too long is marked offline.
+  setInterval(async () => {
+    const cutoff = new Date(Date.now() - OFFLINE_AFTER_MS)
+    const stale = await db
+      .update(schema.servers)
+      .set({agentStatus: 'offline'})
+      .where(and(eq(schema.servers.agentStatus, 'online'), lt(schema.servers.lastSeenAt, cutoff)))
+      .returning({id: schema.servers.id, name: schema.servers.name})
+    for (const srv of stale) {
+      connections.get(srv.id)?.terminate()
+      connections.delete(srv.id)
+      await audit(null, 'agent.timeout', `server:${srv.id}`, {name: srv.name})
+    }
+  }, HEARTBEAT_SECONDS * 1000).unref()
+
+  await app.listen({port, host: '0.0.0.0'})
+  return app
+}

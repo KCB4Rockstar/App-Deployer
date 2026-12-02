@@ -1,0 +1,29 @@
+import {createRouter, createWebHistory} from 'vue-router'
+import {authClient} from '@/lib/auth'
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {path: '/login', name: 'login', component: () => import('@/pages/Login.vue'), meta: {public: true}},
+    {
+      path: '/',
+      component: () => import('@/components/AppShell.vue'),
+      children: [
+        {path: '', name: 'overview', component: () => import('@/pages/Overview.vue')},
+        {path: 'clients', name: 'clients', component: () => import('@/pages/Clients.vue')},
+        {path: 'servers', name: 'servers', component: () => import('@/pages/Servers.vue')},
+        {path: 'servers/:id', name: 'server', component: () => import('@/pages/ServerDetail.vue'), props: true},
+        {path: 'clusters', name: 'clusters', component: () => import('@/pages/Clusters.vue')},
+        {path: 'settings/:tab?', name: 'settings', component: () => import('@/pages/Settings.vue'), props: true},
+        {path: 'audit', name: 'audit', component: () => import('@/pages/Audit.vue')},
+      ],
+    },
+    {path: '/:pathMatch(.*)*', redirect: '/'},
+  ],
+})
+
+router.beforeEach(async (to) => {
+  if (to.meta.public) return true
+  const {data} = await authClient.getSession()
+  return data ? true : {name: 'login', query: {next: to.fullPath}}
+})
