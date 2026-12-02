@@ -15,7 +15,7 @@ export const auth = betterAuth({
   baseURL: env.WEB_ORIGIN, // the web app proxies /api/auth to this server, so cookies stay first-party
   basePath: '/api/auth',
   secret: env.BETTER_AUTH_SECRET,
-  trustedOrigins: [env.WEB_ORIGIN],
+  trustedOrigins: [env.WEB_ORIGIN, ...env.EXTRA_ORIGINS],
   database: drizzleAdapter(db, {provider: 'pg', schema: authSchema}),
   emailAndPassword: {enabled: true, disableSignUp: true, minPasswordLength: 8},
   session: {expiresIn: 60 * 60 * 12, updateAge: 60 * 60},

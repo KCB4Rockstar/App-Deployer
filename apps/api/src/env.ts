@@ -7,6 +7,12 @@ const Env = z.object({
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded'),
   BETTER_AUTH_SECRET: z.string().min(32, 'use at least 32 random characters'),
   WEB_ORIGIN: z.string().url(),
+  /** Other origins allowed to sign in, comma-separated (e.g. http://localhost:4000 while WEB_ORIGIN is a tunnel). */
+  EXTRA_ORIGINS: z
+    .string()
+    .default('')
+    .transform((v) => v.split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean))
+    .pipe(z.array(z.string().url())),
   PORT: z.coerce.number().int().default(4000),
   AGENT_PORT: z.coerce.number().int().default(4001),
   AGENT_PUBLIC_URL: z.string().url(),

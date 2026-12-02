@@ -19,6 +19,7 @@
   "dependencies": {
     "@better-auth/passkey": "^1.7.29",
     "@fastify/cors": "^11.4.3",
+    "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.7",
     "@trpc/server": "^11.35.1",
     "@vec/shared": "workspace:*",

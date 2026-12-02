@@ -59,3 +59,16 @@ pnpm typecheck
 pnpm --filter @vec/api test
 pnpm --filter @vec/shared protocol:schema   # after changing the agent protocol; keep apps/agent/protocol.go in sync
 ```
+
+## Testing through the remote.varion.one tunnel
+
+For testing before the dashboard has its own droplet, it can be published through the existing frp tunnel:
+
+1. In `apps/api/.env` set `WEB_ORIGIN=https://vecdeploy.remote.varion.one`,
+   `EXTRA_ORIGINS=http://localhost:4000,http://localhost:5173` and
+   `AGENT_PUBLIC_URL=wss://vecdeployapi.remote.varion.one/agent/ws`.
+2. `pnpm start` builds the web app and serves it from the API on port 4000.
+3. Put the shared tunnel token in `tunnel/.token` (gitignored), then run `.\tunnel\tunnel.ps1` and leave it open.
+
+The dashboard is then at https://vecdeploy.remote.varion.one and agents dial `vecdeployapi`. Passkeys are tied to
+`WEB_ORIGIN`, so add them while signed in through the tunnel address.
