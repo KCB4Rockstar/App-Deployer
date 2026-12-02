@@ -60,6 +60,57 @@ func listeningPorts(ctx context.Context) map[int][]int {
 	return ports
 }
 
+// childrenByPid maps each pid to its direct children, from /proc/<pid>/stat.
+func childrenByPid() map[int][]int {
+	kids := map[int][]int{}
+	dirs, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, f := range dirs {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		// "pid (comm) state ppid ..."; comm may contain spaces or parentheses, so split after the last ')'.
+		s := string(b)
+		i := strings.LastIndex(s, ")")
+		if i < 0 {
+			continue
+		}
+		fields := strings.Fields(s[i+1:])
+		if len(fields) < 2 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(strings.Fields(s)[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 == nil && err2 == nil {
+			kids[ppid] = append(kids[ppid], pid)
+		}
+	}
+	return kids
+}
+
+// descendants returns pid and every process under it. pm2 apps started through `npm start` have pm2's pid on
+// npm, while the node process that listens on the port and holds the memory is a child of it.
+func descendants(pid int, kids map[int][]int) []int {
+	out := []int{pid}
+	for i := 0; i < len(out) && len(out) < 256; i++ {
+		out = append(out, kids[out[i]]...)
+	}
+	return out
+}
+
+// rssBytes reads a process's resident memory from /proc/<pid>/statm.
+func rssBytes(pid int) uint64 {
+	f := strings.Fields(readFirstLine(fmt.Sprintf("/proc/%d/statm", pid)))
+	if len(f) < 2 {
+		return 0
+	}
+	pages, err := strconv.ParseUint(f[1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return pages * uint64(os.Getpagesize())
+}
+
 func containsInt(xs []int, x int) bool {
 	for _, v := range xs {
 		if v == x {
@@ -119,6 +170,7 @@ func collectPm2(ctx context.Context) ([]Pm2Process, *string) {
 		return procs, &msg
 	}
 	ports := listeningPorts(ctx)
+	kids := childrenByPid()
 	var errs []string
 	for _, user := range users {
 		// A login shell, so pm2 installed through nvm is on PATH.
@@ -155,9 +207,25 @@ func collectPm2(ctx context.Context) ([]Pm2Process, *string) {
 				up := time.Since(time.UnixMilli(e.Env.Uptime)).Seconds()
 				p.UptimeSeconds = &up
 			}
-			if ps := ports[e.PID]; len(ps) > 0 {
-				port := ps[0]
-				p.Port = &port
+			if e.PID > 0 {
+				tree := descendants(e.PID, kids)
+				for _, pid := range tree {
+					if ps := ports[pid]; len(ps) > 0 {
+						port := ps[0]
+						p.Port = &port
+						break
+					}
+				}
+				// pm2 only measures its own child (npm); count the whole tree so the figure is the app's real usage.
+				if len(tree) > 1 {
+					var total uint64
+					for _, pid := range tree {
+						total += rssBytes(pid)
+					}
+					if total > p.MemoryBytes {
+						p.MemoryBytes = total
+					}
+				}
 			}
 			procs = append(procs, p)
 		}

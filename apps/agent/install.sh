@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs or updates vec-agent as a systemd service. Served by the control plane, which fills in its own URL.
 #   curl -fsSL __CONTROL_PLANE__/agent/install.sh | sudo bash -s -- --token <token>
+#   curl -fsSL __CONTROL_PLANE__/agent/install.sh | sudo bash          (update an installed agent)
 set -euo pipefail
 
 CONTROL_PLANE="__CONTROL_PLANE__"
@@ -11,8 +12,11 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$TOKEN" ] || { echo "missing --token" >&2; exit 2; }
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+# Without --token this updates an installed agent and keeps its existing config.
+if [ -z "$TOKEN" ] && [ ! -f /etc/vec-agent/config.json ]; then
+  echo "missing --token (needed for a first install)" >&2; exit 2
+fi
 command -v systemctl >/dev/null || { echo "systemd is required" >&2; exit 1; }
 
 case "$(uname -m)" in
@@ -27,9 +31,11 @@ curl -fsSL "$CONTROL_PLANE/agent/download/$ARCH" -o "$tmp"
 install -m 0755 "$tmp" /usr/local/bin/vec-agent
 
 WS_URL="$(printf '%s' "$CONTROL_PLANE" | sed 's#^http#ws#')/agent/ws"
-install -d -m 0700 /etc/vec-agent
-umask 077
-printf '{"url":"%s","token":"%s"}\n' "$WS_URL" "$TOKEN" > /etc/vec-agent/config.json
+if [ -n "$TOKEN" ]; then
+  install -d -m 0700 /etc/vec-agent
+  umask 077
+  printf '{"url":"%s","token":"%s"}\n' "$WS_URL" "$TOKEN" > /etc/vec-agent/config.json
+fi
 
 cat > /etc/systemd/system/vec-agent.service <<'UNIT'
 [Unit]
