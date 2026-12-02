@@ -48,10 +48,58 @@ export const providersRouter = router({
       return row!
     }),
 
-  remove: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
-    await db.delete(schema.providers).where(eq(schema.providers.id, input.id))
-    await audit(ctx.user, 'provider.remove', `provider:${input.id}`, null, ctx.ip)
+  /** Replaces an account's API token (e.g. with one that has more scopes) after checking DigitalOcean accepts it. */
+  setToken: protectedProcedure
+    .input(z.object({id: z.string().uuid(), token: z.string().min(10).max(500)}))
+    .mutation(async ({ctx, input}) => {
+      const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, input.id))
+      if (!p) throw new TRPCError({code: 'NOT_FOUND'})
+      if (p.kind !== 'digitalocean') throw new TRPCError({code: 'BAD_REQUEST', message: 'Only DigitalOcean accounts have tokens'})
+      await digitalocean.account(input.token).catch((e: Error) => {
+        throw new TRPCError({code: 'BAD_REQUEST', message: `Token rejected: ${e.message}`})
+      })
+      await db.update(schema.providers).set({credentialsEnc: encryptSecret(input.token)}).where(eq(schema.providers.id, input.id))
+      await audit(ctx.user, 'provider.set_token', `provider:${input.id}`, {name: p.name}, ctx.ip)
+    }),
+
+  /** What still points at an account, so the UI can say what moving or removing it affects. */
+  usage: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
+    const [zones, servers, clusters] = await Promise.all([
+      db.select({name: schema.dnsZones.domain}).from(schema.dnsZones).where(eq(schema.dnsZones.providerId, input.id)),
+      db.select({name: schema.servers.name}).from(schema.servers).where(eq(schema.servers.providerId, input.id)),
+      db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.providerId, input.id)),
+    ])
+    return {zones: zones.map((z) => z.name), servers: servers.map((s) => s.name), clusters: clusters.map((c) => c.name)}
   }),
+
+  /**
+   * Removes an account. Its DNS zones, servers and clusters move to `moveTo` first; a DNS zone can't be left
+   * without an account, so removing one that has zones needs `moveTo`.
+   */
+  remove: protectedProcedure
+    .input(z.object({id: z.string().uuid(), moveTo: z.string().uuid().optional()}))
+    .mutation(async ({ctx, input}) => {
+      if (input.moveTo === input.id) throw new TRPCError({code: 'BAD_REQUEST', message: "Can't move to the same account"})
+      const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, input.id))
+      if (!p) throw new TRPCError({code: 'NOT_FOUND'})
+      let target: typeof p | undefined
+      if (input.moveTo) {
+        ;[target] = await db.select().from(schema.providers).where(eq(schema.providers.id, input.moveTo))
+        if (!target) throw new TRPCError({code: 'NOT_FOUND', message: 'The account to move to was not found'})
+      }
+      const zones = await db.select({domain: schema.dnsZones.domain}).from(schema.dnsZones).where(eq(schema.dnsZones.providerId, input.id))
+      if (zones.length && !target)
+        throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${zones.map((z) => z.domain).join(', ')} still uses ${p.name}. Pick an account to move it to.`})
+      await db.transaction(async (tx) => {
+        if (target) {
+          await tx.update(schema.dnsZones).set({providerId: target.id}).where(eq(schema.dnsZones.providerId, input.id))
+          await tx.update(schema.servers).set({providerId: target.id}).where(eq(schema.servers.providerId, input.id))
+          await tx.update(schema.dbClusters).set({providerId: target.id}).where(eq(schema.dbClusters.providerId, input.id))
+        }
+        await tx.delete(schema.providers).where(eq(schema.providers.id, input.id))
+      })
+      await audit(ctx.user, 'provider.remove', `provider:${input.id}`, {name: p.name, movedTo: target?.name ?? null}, ctx.ip)
+    }),
 
   test: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({input}) => {
     const {token} = await providerToken(input.id)

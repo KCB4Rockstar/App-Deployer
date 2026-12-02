@@ -6,6 +6,7 @@ import {ArrowUpCircle, CheckCircle2, CircleDashed, Ban, Wrench} from 'lucide-vue
 import type {SetupCheck, SetupStep} from '@vec/shared'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago} from '@/lib/format'
+import {taskLabel, taskTone} from '@/lib/tasks'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
@@ -32,6 +33,10 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
   caddy: {
     label: 'Caddy',
     about: 'Web server on ports 80 and 443 that gets and renews HTTPS certificates for every deployment. Replaces nginx and certbot.',
+  },
+  meilisearch: {
+    label: 'Meilisearch',
+    about: "Search engine shared by this server's deployments. Each one gets its own key that only reaches its own index.",
   },
 }
 
@@ -83,12 +88,7 @@ watch(
   },
 )
 
-function taskLabel(t: {kind: string; args: {steps?: string[]; version?: string} | null}) {
-  if (t.kind === 'agentUpdate') return `Update agent to ${t.args?.version ?? '?'}`
-  const steps = t.args?.steps ?? []
-  return `Set up ${steps.map((s) => STEPS[s as SetupStep]?.label ?? s).join(', ')}`
-}
-const tone = (s: string) => (s === 'succeeded' ? 'ok' : s === 'failed' ? 'bad' : 'warn')
+const tone = taskTone
 </script>
 
 <template>

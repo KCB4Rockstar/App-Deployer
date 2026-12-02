@@ -9,10 +9,12 @@ import {auth} from './auth.ts'
 import {appRouter, type AppRouter} from './routers/index.ts'
 import {createContext} from './trpc.ts'
 import {startAgentHub} from './agent/hub.ts'
+import {failOrphanedJobs} from './deploy/jobs.ts'
 import {seed} from './seed.ts'
 import {pool} from './db/index.ts'
 
 await seed()
+await failOrphanedJobs()
 
 const app = Fastify({logger: {level: 'info'}, trustProxy: true})
 await app.register(cors, {origin: [env.WEB_ORIGIN, ...env.EXTRA_ORIGINS], credentials: true})

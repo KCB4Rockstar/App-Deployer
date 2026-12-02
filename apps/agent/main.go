@@ -255,7 +255,31 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 				os.Exit(0)
 			}
 		})
+	case "deploy", "componentAction", "removeDeployment":
+		fn, err := deployCommand(ctx, m)
+		if err != nil {
+			sendLive(result(m.ID, err))
+			return
+		}
+		log.Info("running", "command", m.Name)
+		startTask(m.ID, log, fn, func(error) { sendLive(collectInventory(ctx)) })
 	default:
 		sendLive(result(m.ID, fmt.Errorf("unknown command %s", m.Name)))
 	}
+}
+
+// deployCommand picks the function for a deployment command, refusing one whose spec is missing.
+func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error, error) {
+	switch {
+	case m.Name == "deploy" && m.Args.Deploy != nil:
+		s := *m.Args.Deploy
+		return func(out io.Writer) error { return deploy(ctx, s, out) }, nil
+	case m.Name == "componentAction" && m.Args.ComponentAction != nil:
+		a := *m.Args.ComponentAction
+		return func(out io.Writer) error { return doComponentAction(ctx, a, out) }, nil
+	case m.Name == "removeDeployment" && m.Args.RemoveDeployment != nil:
+		r := *m.Args.RemoveDeployment
+		return func(out io.Writer) error { return removeDeploymentFiles(ctx, r, out) }, nil
+	}
+	return nil, fmt.Errorf("%s without its arguments", m.Name)
 }

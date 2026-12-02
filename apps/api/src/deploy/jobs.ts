@@ -1,0 +1,93 @@
+// Jobs: work the control plane does itself (create a database, add DNS, ask the agent to deploy), recorded as one
+// server_tasks row whose output reads as a single log. Agent commands run inside a job stream into that same row.
+import {and, eq, inArray} from 'drizzle-orm'
+import type {CommandArgs, CommandName} from '@vec/shared'
+import {db, schema} from '../db/index.ts'
+import {appendTaskOutput, isConnected, JOB_KINDS, runCommand} from '../agent/hub.ts'
+import {serverBusy} from '../agent/tasks.ts'
+import {TRPCError} from '@trpc/server'
+
+export type Job = {
+  taskId: string
+  serverId: string
+  log: (line: string) => Promise<void>
+  /** Runs an agent command and throws if it fails. */
+  agent: (name: CommandName, args: CommandArgs, timeoutMs: number) => Promise<void>
+}
+
+export class JobError extends Error {}
+
+/**
+ * Starts a job and returns its task id straight away; the work continues in the background. One task per server
+ * at a time, same as agent tasks. `run` throws to fail the job; `onEnd` runs after the outcome is stored.
+ */
+export async function startJob(
+  opts: {
+    serverId: string
+    deploymentId: string | null
+    kind: (typeof JOB_KINDS)[number]
+    args: CommandArgs
+    requestedBy: string
+    needsAgent?: boolean
+  },
+  run: (job: Job) => Promise<void>,
+  onEnd?: (ok: boolean, error: string | null) => Promise<void>,
+) {
+  if (opts.needsAgent !== false && !isConnected(opts.serverId))
+    throw new TRPCError({code: 'PRECONDITION_FAILED', message: "The server's agent is not connected"})
+  if (await serverBusy(opts.serverId))
+    throw new TRPCError({code: 'CONFLICT', message: 'Another task is still running on this server'})
+  const [task] = await db
+    .insert(schema.serverTasks)
+    .values({
+      serverId: opts.serverId,
+      deploymentId: opts.deploymentId,
+      kind: opts.kind,
+      args: opts.args,
+      requestedBy: opts.requestedBy,
+    })
+    .returning({id: schema.serverTasks.id})
+  const taskId = task!.id
+
+  const log = (line: string) => appendTaskOutput(taskId, line.endsWith('\n') ? line : line + '\n')
+  const job: Job = {
+    taskId,
+    serverId: opts.serverId,
+    log,
+    async agent(name, args, timeoutMs) {
+      const r = await runCommand(opts.serverId, taskId, name, args, timeoutMs)
+      if (!r.ok) throw new JobError(r.error ?? `${name} failed`)
+    },
+  }
+
+  void (async () => {
+    let error: string | null = null
+    try {
+      await run(job)
+    } catch (e) {
+      error = (e as Error).message || String(e)
+      await log(`\n✗ ${error}`).catch(() => {})
+    }
+    await db
+      .update(schema.serverTasks)
+      .set({status: error ? 'failed' : 'succeeded', error, finishedAt: new Date()})
+      .where(eq(schema.serverTasks.id, taskId))
+    await onEnd?.(!error, error).catch((e) => console.error('job onEnd failed', e))
+  })()
+
+  return {taskId}
+}
+
+/**
+ * A restart of the control plane loses the jobs it was running. Their tasks are marked failed, and deployments
+ * left mid-change get a status that doesn't claim work is still happening.
+ */
+export async function failOrphanedJobs() {
+  await db
+    .update(schema.serverTasks)
+    .set({status: 'failed', error: 'The control plane restarted while this was running.', finishedAt: new Date()})
+    .where(and(eq(schema.serverTasks.status, 'running'), inArray(schema.serverTasks.kind, [...JOB_KINDS])))
+  await db.update(schema.deployments).set({status: 'failed'}).where(eq(schema.deployments.status, 'provisioning'))
+  // A deploy only moves traffic once the new version is healthy, so the old one may well still be serving.
+  await db.update(schema.deployments).set({status: 'degraded'}).where(eq(schema.deployments.status, 'deploying'))
+}

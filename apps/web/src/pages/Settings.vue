@@ -2,12 +2,14 @@
 import {computed} from 'vue'
 import PageHeader from '@/components/PageHeader.vue'
 import ComponentsTab from './settings/ComponentsTab.vue'
+import DeployTab from './settings/DeployTab.vue'
 import ProvidersTab from './settings/ProvidersTab.vue'
 import SecurityTab from './settings/SecurityTab.vue'
 
 const props = defineProps<{tab?: string}>()
 const tabs = [
   {key: 'components', label: 'Components', view: ComponentsTab},
+  {key: 'deploy', label: 'Deploy', view: DeployTab},
   {key: 'providers', label: 'Providers & DNS', view: ProvidersTab},
   {key: 'security', label: 'Security', view: SecurityTab},
 ]

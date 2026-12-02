@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import {useQuery, useQueryClient} from '@tanstack/vue-query'
-import {RefreshCw, AlertTriangle} from 'lucide-vue-next'
+import {RefreshCw, AlertTriangle, Plus} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, bytes} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
@@ -10,6 +10,7 @@ import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Empty from '@/components/ui/Empty.vue'
 import Input from '@/components/ui/Input.vue'
+import NewClient from '@/components/NewClient.vue'
 
 const qc = useQueryClient()
 const fresh = ref(false)
@@ -40,11 +41,41 @@ const clients = computed(() =>
 const issueCount = computed(
   () => (data.value?.result?.clients ?? []).filter((c) => c.hostnames.some((h) => h.issues.length)).length,
 )
+
+// Clients the dashboard deploys (as opposed to the pm2/nginx ones discovered below).
+const managed = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), refetchInterval: 30_000})
+const newOpen = ref(false)
+const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'bad' : s === 'stopped' ? 'neutral' : 'warn')
 </script>
 
 <template>
+  <PageHeader title="Clients">
+    <Button @click="newOpen = true"><Plus class="size-4" />New client</Button>
+  </PageHeader>
+  <NewClient v-model:open="newOpen" />
+
+  <Card title="Deployed from the dashboard" class="mb-8" flush>
+    <p v-if="managed.error.value" class="px-4 py-3 text-sm text-bad">{{ errorMessage(managed.error.value) }}</p>
+    <p v-else-if="managed.data.value && !managed.data.value.length" class="px-4 py-3 text-sm text-fg-muted">None yet.</p>
+    <table v-else class="w-full text-sm">
+      <tbody>
+        <tr v-for="m in managed.data.value" :key="m.id" class="border-b border-border last:border-0 hover:bg-muted/60">
+          <td class="px-4 py-2.5">
+            <RouterLink :to="{name: 'client', params: {codename: m.codename}}" class="font-medium hover:underline">{{ m.displayName }}</RouterLink>
+            <span class="ml-2 font-mono text-xs text-fg-muted">{{ m.codename }}</span>
+          </td>
+          <td class="px-4 py-2.5"><Badge :tone="statusTone(m.status)">{{ m.status }}</Badge></td>
+          <td class="px-4 py-2.5 text-xs">
+            <span v-for="c in m.components" :key="c.key" class="mr-3">{{ c.name }} <span class="font-mono text-fg-muted">{{ c.version ?? '—' }}</span></span>
+          </td>
+          <td class="px-4 py-2.5 text-right text-xs text-fg-muted">{{ m.serverName }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </Card>
+
   <PageHeader
-    title="Clients"
+    title="Found on servers"
     :description="data?.zone ? `Built from ${data.zone} DNS records, each server's nginx sites and pm2 processes. Nothing is changed.` : undefined"
   >
     <span v-if="data?.fetchedAt" class="text-xs text-fg-muted">DNS read {{ ago(data.fetchedAt) }}</span>

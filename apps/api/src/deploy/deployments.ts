@@ -1,0 +1,293 @@
+// Creating, deploying and removing a client's deployment. Each runs as a job (see jobs.ts) on the deployment's
+// server, so its whole log is in one task.
+import {randomBytes} from 'node:crypto'
+import {and, eq} from 'drizzle-orm'
+import type {CommandArgs, DeploySpec} from '@vec/shared'
+import {db, schema} from '../db/index.ts'
+import {decryptSecret, encryptSecret} from '../crypto.ts'
+import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'
+import {providerToken} from '../routers/providers.ts'
+import {compareVersions} from '../agent/release.ts'
+import {type Job, JobError} from './jobs.ts'
+import {ensureTenantDatabase, dropTenantDatabase} from './postgres.ts'
+import {MANAGED_KEYS, registryCredentials, sharedEnv} from './settings.ts'
+
+/** Agents that know the deploy commands. */
+export const DEPLOY_AGENT_SINCE = '0.3.0'
+
+export const databaseNameFor = (codename: string) => `vec_${codename.replace(/-/g, '_')}`
+
+export async function baseZone() {
+  const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
+  if (!zone) throw new JobError('No base DNS zone is set up (Settings → Providers & DNS)')
+  return zone
+}
+
+// ---- per-deployment settings
+
+export async function deploymentEnv(deploymentId: string): Promise<Record<string, string>> {
+  const rows = await db
+    .select()
+    .from(schema.deploymentSettings)
+    .where(eq(schema.deploymentSettings.deploymentId, deploymentId))
+  const own = Object.fromEntries(rows.map((r) => [r.key, decryptSecret(r.valueEnc)]))
+  const shared = Object.fromEntries(Object.entries(await sharedEnv()).filter(([k]) => !MANAGED_KEYS.has(k)))
+  return {...shared, ...own}
+}
+
+export async function setDeploymentSetting(deploymentId: string, key: string, value: string, secret: boolean, by: string) {
+  const values = {deploymentId, key, valueEnc: encryptSecret(value), secret, updatedBy: by, updatedAt: new Date()}
+  await db
+    .insert(schema.deploymentSettings)
+    .values(values)
+    .onConflictDoUpdate({target: [schema.deploymentSettings.deploymentId, schema.deploymentSettings.key], set: values})
+}
+
+/** The values the dashboard generates for a new backend: its database login, token secret and names. */
+export async function initialSettings(
+  deploymentId: string,
+  codename: string,
+  cluster: {host: string; port: number},
+  adminHostname: string | null,
+  by: string,
+) {
+  const dbName = databaseNameFor(codename)
+  const values: [string, string, boolean][] = [
+    ['DB2_HOST', cluster.host, false],
+    ['DB2_PORT', String(cluster.port), false],
+    ['DB2_DATABASE', dbName, false],
+    ['DB2_USERNAME', dbName, false],
+    ['DB2_PASSWORD', randomBytes(24).toString('base64url'), true],
+    ['DB2_SSL', 'true', false],
+    ['ACCESS_TOKEN_SECRET', randomBytes(48).toString('base64url'), true],
+    ['SEARCH_INDEX_NAME', codename.replace(/-/g, '_'), false],
+  ]
+  if (adminHostname) values.push(['ADMIN_URI', adminHostname, false])
+  for (const [k, v, secret] of values) await setDeploymentSetting(deploymentId, k, v, secret, by)
+}
+
+// ---- loading
+
+export async function loadDeployment(deploymentId: string) {
+  const [row] = await db
+    .select({deployment: schema.deployments, client: schema.clients, server: schema.servers})
+    .from(schema.deployments)
+    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+    .leftJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
+    .where(eq(schema.deployments.id, deploymentId))
+  if (!row) throw new JobError('Deployment not found')
+  if (!row.server) throw new JobError('This deployment has no server')
+  const components = await db
+    .select({link: schema.deploymentComponents, component: schema.components})
+    .from(schema.deploymentComponents)
+    .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
+    .where(eq(schema.deploymentComponents.deploymentId, deploymentId))
+  return {...row, server: row.server, components}
+}
+
+/** Why a server can't take deployments yet, or null when it can. */
+export function serverNotReady(server: {agentVersion: string | null; inventory: typeof schema.servers.$inferSelect.inventory}) {
+  if (!server.agentVersion || compareVersions(server.agentVersion, DEPLOY_AGENT_SINCE) < 0)
+    return `The server's agent is ${server.agentVersion ?? 'unknown'}; deploying needs ${DEPLOY_AGENT_SINCE} or later. Update it on the server's page.`
+  const setup = server.inventory?.setup ?? []
+  const missing = ['docker', 'caddy', 'meilisearch'].filter((s) => setup.find((c) => c.step === s)?.state !== 'done')
+  if (missing.length) return `The server still needs setup: ${missing.join(', ')}. Run it on the server's page.`
+  return null
+}
+
+const setStatus = (id: string, status: typeof schema.deployments.$inferSelect.status) =>
+  db.update(schema.deployments).set({status}).where(eq(schema.deployments.id, id))
+
+// ---- provisioning: database, trusted sources, DNS
+
+/** Turns a 403 from DigitalOcean (a token without write scope) into a message that says what to do. */
+const forbidden = (message: string) => (e: Error) => {
+  throw / 403 /.test(e.message) ? new JobError(message) : e
+}
+
+async function allowServerOnCluster(job: Job, clusterId: string, server: {externalId: string | null; publicIp: string | null; name: string}) {
+  const [cluster] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
+  if (!cluster) throw new JobError('Cluster not found')
+  let providerId = cluster.providerId
+  if (!providerId) {
+    const [p] = await db.select().from(schema.providers).where(eq(schema.providers.kind, 'digitalocean'))
+    providerId = p?.id ?? null
+  }
+  if (!providerId) {
+    await job.log(`! No DigitalOcean account linked to ${cluster.name}; make sure ${server.name} is in its trusted sources`)
+    return
+  }
+  const {token} = await providerToken(providerId)
+  const dbs = await digitalocean.databases(token)
+  const match = dbs.find((d) => d.connection.host === cluster.host || d.private_connection?.host === cluster.host)
+  if (!match) {
+    await job.log(`! ${cluster.name} isn't in the DigitalOcean account; make sure ${server.name} is in its trusted sources`)
+    return
+  }
+  const rules = await digitaloceanWrite.firewall(token, match.id)
+  if (rules.length === 0) {
+    // An empty list means "open to all"; adding one rule would lock everyone else out.
+    await job.log(`${cluster.name} has no trusted sources (open to all); leaving it as it is`)
+    return
+  }
+  const has = rules.some(
+    (r) => (r.type === 'droplet' && server.externalId && r.value === server.externalId) || (r.type === 'ip_addr' && r.value === server.publicIp),
+  )
+  if (has) {
+    await job.log(`${server.name} is already a trusted source of ${cluster.name}`)
+    return
+  }
+  const rule = server.externalId
+    ? ({type: 'droplet', value: server.externalId} as const)
+    : server.publicIp
+      ? ({type: 'ip_addr', value: server.publicIp} as const)
+      : null
+  if (!rule) throw new JobError(`${server.name} has neither a droplet id nor a public IP to add to ${cluster.name}'s trusted sources`)
+  await digitaloceanWrite.setFirewall(token, match.id, [...rules, rule]).catch(forbidden(
+    `The DigitalOcean token can only read, so it can't add ${server.name} to ${cluster.name}'s trusted sources. Either add it there yourself in DigitalOcean, or replace the token in Settings → Providers & DNS with one that has database write access. Then run setup again.`,
+  ))
+  await job.log(`Added ${server.name} to ${cluster.name}'s trusted sources (${rules.length} → ${rules.length + 1} rules)`)
+}
+
+async function ensureDns(job: Job, hostnames: string[], ip: string) {
+  const zone = await baseZone()
+  const {token} = await providerToken(zone.providerId)
+  const records = await digitalocean.records(token, zone.domain)
+  for (const host of hostnames) {
+    if (!host.endsWith('.' + zone.domain)) {
+      await job.log(`! ${host} isn't under ${zone.domain}; add its DNS record yourself (A → ${ip})`)
+      continue
+    }
+    const name = host.slice(0, -(zone.domain.length + 1))
+    const same = records.filter((r) => r.name === name && ['A', 'AAAA', 'CNAME'].includes(r.type))
+    if (same.some((r) => r.type === 'A' && r.data === ip) && same.length === 1) {
+      await job.log(`DNS ${host} → ${ip} already exists`)
+      continue
+    }
+    if (same.length) {
+      throw new JobError(`DNS ${host} already points to ${same.map((r) => `${r.type} ${r.data}`).join(', ')}; not changing it`)
+    }
+    await digitaloceanWrite.createRecord(token, zone.domain, {type: 'A', name, data: ip, ttl: 300}).catch(forbidden(
+      `The DigitalOcean token can't create DNS records. Replace it in Settings → Providers & DNS with one that has domain write access, or add ${host} → ${ip} yourself, then run setup again.`,
+    ))
+    await job.log(`Created DNS ${host} → ${ip}`)
+  }
+}
+
+/** Everything a new deployment needs outside its server, then the first deploy of each component. */
+export async function provision(job: Job, deploymentId: string, versions: Record<string, string>, by: string) {
+  const d = await loadDeployment(deploymentId)
+  const {deployment, server} = d
+  await setStatus(deploymentId, 'provisioning')
+  await job.log(`## Provisioning ${d.client.codename} on ${server.name}`)
+
+  try {
+    if (!deployment.dbClusterId || !deployment.databaseName) throw new JobError('No database cluster chosen')
+    const env = await deploymentEnv(deploymentId)
+    if (!env.DB2_PASSWORD) throw new JobError('The database password is missing from the deployment settings')
+    await job.log('\n### Database')
+    await ensureTenantDatabase(deployment.dbClusterId, deployment.databaseName, env.DB2_PASSWORD, job.log)
+    await allowServerOnCluster(job, deployment.dbClusterId, server)
+
+    await job.log('\n### DNS')
+    if (!server.publicIp) throw new JobError(`${server.name} has no public IP`)
+    await ensureDns(job, d.components.flatMap((c) => c.link.hostnames), server.publicIp)
+  } catch (e) {
+    await setStatus(deploymentId, d.components.some((c) => c.link.version) ? 'degraded' : 'failed')
+    throw e
+  }
+
+  for (const c of d.components) {
+    const version = versions[c.component.key]
+    if (!version) continue
+    await deployComponent(job, deploymentId, c.component.key, version, by)
+  }
+}
+
+// ---- deploy
+
+export async function deployComponent(job: Job, deploymentId: string, componentKey: string, version: string, _by: string) {
+  const d = await loadDeployment(deploymentId)
+  const c = d.components.find((x) => x.component.key === componentKey)
+  if (!c) throw new JobError(`${componentKey} isn't part of this deployment`)
+  if (!c.component.image) throw new JobError(`${c.component.name} can't be deployed from the dashboard yet`)
+  const registry = await registryCredentials()
+  if (!registry) throw new JobError('No GHCR pull token. Add one in Settings → Deploy.')
+
+  const previous = c.link.version
+  await setStatus(deploymentId, 'deploying')
+  await job.log(`\n## Deploying ${c.component.name} ${version}${previous ? ` (was ${previous})` : ''}`)
+  const env = await deploymentEnv(deploymentId)
+  const spec: DeploySpec = {
+    code: d.client.codename,
+    component: c.component.key,
+    image: c.component.image,
+    version,
+    hostnames: c.link.hostnames,
+    env,
+    registry: {server: 'ghcr.io', ...registry},
+    searchIndex: c.component.kind === 'api' ? (env.SEARCH_INDEX_NAME ?? null) : null,
+    migrate: c.component.kind === 'api',
+    drainSeconds: previous ? 30 : 0,
+  }
+  try {
+    await job.agent('deploy', {deploy: spec}, 25 * 60_000)
+  } catch (e) {
+    // Traffic only moves once the new version is healthy, so a failed deploy leaves the old one serving.
+    await setStatus(deploymentId, previous ? 'healthy' : 'failed')
+    throw e
+  }
+  await db
+    .update(schema.deploymentComponents)
+    .set({version, deployedAt: new Date()})
+    .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, c.component.id)))
+  await setStatus(deploymentId, 'healthy')
+  await job.log(`✓ ${c.component.name} ${version} is live on https://${c.link.hostnames[0]}`)
+}
+
+/** What's kept in a deploy's task row: which component and version, never the env or registry password. */
+export function deploySummary(code: string, component: string, version: string): CommandArgs {
+  return {deploy: {code, component, version}} as unknown as CommandArgs
+}
+
+export async function componentAction(job: Job, deploymentId: string, componentKey: string, action: 'restart' | 'stop' | 'start') {
+  const d = await loadDeployment(deploymentId)
+  await job.log(`## ${action} ${componentKey}`)
+  await job.agent('componentAction', {componentAction: {code: d.client.codename, component: componentKey, action}}, 3 * 60_000)
+  await setStatus(deploymentId, action === 'stop' ? 'stopped' : 'healthy')
+  await job.log('✓ done')
+}
+
+// ---- removal
+
+/**
+ * Removes a deployment for good: containers, Caddy routes, search key and index, its folder on the server, DNS
+ * records pointing at the server, then the database and role. The client row goes last.
+ */
+export async function removeDeployment(job: Job, deploymentId: string) {
+  const d = await loadDeployment(deploymentId)
+  const {deployment, server, client} = d
+  await job.log(`## Removing ${client.codename} from ${server.name}`)
+  await job.agent('removeDeployment', {removeDeployment: {code: client.codename, deleteFiles: true}}, 5 * 60_000)
+
+  await job.log('\n### DNS')
+  const zone = await baseZone()
+  const {token} = await providerToken(zone.providerId)
+  const records = await digitalocean.records(token, zone.domain)
+  for (const host of d.components.flatMap((c) => c.link.hostnames)) {
+    if (!host.endsWith('.' + zone.domain)) continue
+    const name = host.slice(0, -(zone.domain.length + 1))
+    for (const r of records.filter((r) => r.name === name && r.type === 'A' && r.data === server.publicIp)) {
+      await digitaloceanWrite.deleteRecord(token, zone.domain, r.id)
+      await job.log(`Deleted DNS ${host} → ${r.data}`)
+    }
+  }
+
+  if (deployment.dbClusterId && deployment.databaseName) {
+    await job.log('\n### Database')
+    await dropTenantDatabase(deployment.dbClusterId, deployment.databaseName, job.log)
+  }
+  await job.log(`\nThe server stays in the cluster's trusted sources; other deployments on it may need it.`)
+  await db.delete(schema.clients).where(eq(schema.clients.id, client.id))
+  await job.log(`✓ ${client.codename} removed`)
+}

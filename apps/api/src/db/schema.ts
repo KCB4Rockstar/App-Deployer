@@ -99,6 +99,8 @@ export const components = pgTable(
     repo: text('repo').notNull(),
     kind: text('kind', {enum: ['api', 'spa']}).notNull(),
     defaultPrefix: text('default_prefix').notNull(),
+    /** Container image without the tag, for components that ship as one (the backend today). */
+    image: text('image'),
     required: boolean('required').notNull().default(false),
     sort: integer('sort').notNull().default(100),
     createdAt: createdAt(),
@@ -159,8 +161,47 @@ export const deploymentComponents = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /** The version running now, set when a deploy succeeds. */
+    version: text('version'),
+    deployedAt: timestamp('deployed_at', {withTimezone: true}),
   },
   (t) => [primaryKey({columns: [t.deploymentId, t.componentId]})],
+)
+
+/**
+ * Settings shared by every deployment, typed in on the Settings page. scope `env` values are added to each backend's
+ * environment (IMAGE_CDN_*, OPENAI_API_KEY, DEV1_PWD...); scope `registry` holds the GHCR pull credentials.
+ */
+export const sharedSettings = pgTable(
+  'shared_settings',
+  {
+    scope: text('scope', {enum: ['env', 'registry']}).notNull(),
+    key: text('key').notNull(),
+    valueEnc: text('value_enc').notNull(),
+    secret: boolean('secret').notNull().default(true),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at', {withTimezone: true}).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({columns: [t.scope, t.key]})],
+)
+
+/**
+ * One deployment's own environment values (database password, token secret, overrides of shared values). Encrypted;
+ * shown masked, and reading a secret is audited.
+ */
+export const deploymentSettings = pgTable(
+  'deployment_settings',
+  {
+    deploymentId: uuid('deployment_id')
+      .notNull()
+      .references(() => deployments.id, {onDelete: 'cascade'}),
+    key: text('key').notNull(),
+    valueEnc: text('value_enc').notNull(),
+    secret: boolean('secret').notNull().default(true),
+    updatedBy: text('updated_by'),
+    updatedAt: timestamp('updated_at', {withTimezone: true}).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({columns: [t.deploymentId, t.key]})],
 )
 
 export const auditLog = pgTable('audit_log', {
@@ -185,7 +226,10 @@ export const serverTasks = pgTable('server_tasks', {
   serverId: uuid('server_id')
     .notNull()
     .references(() => servers.id, {onDelete: 'cascade'}),
-  kind: text('kind').notNull(), // setup | agentUpdate
+  /** Set for tasks that belong to a deployment (provision, deploy, restart...). */
+  deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
+  kind: text('kind').notNull(), // setup | agentUpdate | provision | deploy | componentAction | removeDeployment
+  /** What was asked, with secret values removed. */
   args: jsonb('args').$type<CommandArgs>(),
   status: taskStatus('status').notNull().default('running'),
   output: text('output').notNull().default(''),

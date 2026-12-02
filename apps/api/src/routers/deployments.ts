@@ -1,0 +1,376 @@
+import {z} from 'zod'
+import {and, desc, eq, inArray} from 'drizzle-orm'
+import {TRPCError} from '@trpc/server'
+import {Codename, type DeployedContainer} from '@vec/shared'
+import {router, protectedProcedure} from '../trpc.ts'
+import {db, schema} from '../db/index.ts'
+import {decryptSecret} from '../crypto.ts'
+import {audit} from '../audit.ts'
+import {isConnected} from '../agent/hub.ts'
+import {startJob} from '../deploy/jobs.ts'
+import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, registryCredentials, sharedEnv} from '../deploy/settings.ts'
+import {
+  componentAction,
+  databaseNameFor,
+  deployComponent,
+  initialSettings,
+  loadDeployment,
+  provision,
+  deploySummary,
+  removeDeployment,
+  serverNotReady,
+  setDeploymentSetting,
+} from '../deploy/deployments.ts'
+
+/** Components the dashboard can deploy in this milestone. The form takes a list so more can be added. */
+const DEPLOYABLE = new Set(['backend'])
+
+type Ctx = {user: {id: string; email: string}; ip: string}
+
+async function deploymentOrThrow(id: string) {
+  try {
+    return await loadDeployment(id)
+  } catch (e) {
+    throw new TRPCError({code: 'NOT_FOUND', message: (e as Error).message})
+  }
+}
+
+/** Live containers for one deployment, from its server's last inventory. */
+function containersFor(inventory: typeof schema.servers.$inferSelect.inventory, code: string): DeployedContainer[] {
+  return inventory?.deployments?.filter((c) => c.code === code) ?? []
+}
+
+async function startDeploy(ctx: Ctx, deploymentId: string, component: string, version: string) {
+  const d = await deploymentOrThrow(deploymentId)
+  const notReady = serverNotReady(d.server)
+  if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
+  const r = await startJob(
+    {
+      serverId: d.server.id,
+      deploymentId,
+      kind: 'deploy',
+      args: deploySummary(d.client.codename, component, version),
+      requestedBy: ctx.user.email,
+    },
+    (job) => deployComponent(job, deploymentId, component, version, ctx.user.email),
+  )
+  await audit(ctx.user, 'deployment.deploy', `deployment:${deploymentId}`, {component, version, task: r.taskId}, ctx.ip)
+  return r
+}
+
+export const deploymentsRouter = router({
+  /** Everything the new-client form offers. */
+  formOptions: protectedProcedure.query(async () => {
+    const [servers, clusters, components, zones] = await Promise.all([
+      db.select().from(schema.servers).orderBy(schema.servers.name),
+      db.select({id: schema.dbClusters.id, name: schema.dbClusters.name}).from(schema.dbClusters).orderBy(schema.dbClusters.name),
+      db.select().from(schema.components).orderBy(schema.components.sort),
+      db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base')),
+    ])
+    const deployments = await db
+      .select({serverId: schema.deployments.serverId})
+      .from(schema.deployments)
+      .where(inArray(schema.deployments.status, ['provisioning', 'healthy', 'degraded', 'deploying', 'failed', 'stopped']))
+    const shared = await sharedEnv()
+    const missingShared = KNOWN_SHARED.filter((k) => k.key.startsWith('DEV') && !shared[k.key]).map((k) => k.key)
+    return {
+      baseDomain: zones[0]?.domain ?? null,
+      registryReady: !!(await registryCredentials()),
+      missingShared,
+      servers: servers.map((s) => ({
+        id: s.id,
+        name: s.name,
+        online: isConnected(s.id),
+        memTotalBytes: s.facts?.memTotalBytes ?? null,
+        memUsedBytes: s.heartbeat?.memUsedBytes ?? null,
+        pm2Count: s.inventory?.pm2.length ?? 0,
+        deployments: deployments.filter((d) => d.serverId === s.id).length,
+        notReady: serverNotReady(s),
+      })),
+      clusters,
+      components: components.map((c) => ({
+        key: c.key,
+        name: c.name,
+        kind: c.kind,
+        defaultPrefix: c.defaultPrefix,
+        required: c.required,
+        deployable: DEPLOYABLE.has(c.key) && !!c.image,
+      })),
+    }
+  }),
+
+  list: protectedProcedure.query(async () => {
+    const rows = await db
+      .select({
+        id: schema.deployments.id,
+        status: schema.deployments.status,
+        codename: schema.clients.codename,
+        displayName: schema.clients.displayName,
+        serverId: schema.servers.id,
+        serverName: schema.servers.name,
+        inventory: schema.servers.inventory,
+        createdAt: schema.deployments.createdAt,
+      })
+      .from(schema.deployments)
+      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+      .leftJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
+      .orderBy(schema.clients.codename)
+    const comps = rows.length
+      ? await db
+          .select({
+            deploymentId: schema.deploymentComponents.deploymentId,
+            key: schema.components.key,
+            name: schema.components.name,
+            version: schema.deploymentComponents.version,
+            hostnames: schema.deploymentComponents.hostnames,
+          })
+          .from(schema.deploymentComponents)
+          .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
+          .where(inArray(schema.deploymentComponents.deploymentId, rows.map((r) => r.id)))
+      : []
+    return rows.map(({inventory, ...r}) => ({
+      ...r,
+      components: comps.filter((c) => c.deploymentId === r.id),
+      containers: containersFor(inventory, r.codename),
+    }))
+  }),
+
+  get: protectedProcedure.input(z.object({codename: z.string()})).query(async ({input}) => {
+    const [row] = await db
+      .select({id: schema.deployments.id})
+      .from(schema.deployments)
+      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+      .where(eq(schema.clients.codename, input.codename))
+    if (!row) throw new TRPCError({code: 'NOT_FOUND'})
+    const d = await deploymentOrThrow(row.id)
+    const [cluster] = d.deployment.dbClusterId
+      ? await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, d.deployment.dbClusterId))
+      : []
+    return {
+      id: d.deployment.id,
+      status: d.deployment.status,
+      createdAt: d.deployment.createdAt,
+      databaseName: d.deployment.databaseName,
+      clusterName: cluster?.name ?? null,
+      client: d.client,
+      server: {
+        id: d.server.id,
+        name: d.server.name,
+        publicIp: d.server.publicIp,
+        online: isConnected(d.server.id),
+        notReady: serverNotReady(d.server),
+      },
+      components: d.components.map((c) => ({
+        key: c.component.key,
+        name: c.component.name,
+        kind: c.component.kind,
+        deployable: DEPLOYABLE.has(c.component.key) && !!c.component.image,
+        version: c.link.version,
+        deployedAt: c.link.deployedAt,
+        hostnames: c.link.hostnames,
+      })),
+      containers: containersFor(d.server.inventory, d.client.codename),
+    }
+  }),
+
+  /** Health of a deployment's API, fetched from its public address. */
+  health: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
+    const d = await deploymentOrThrow(input.id)
+    const api = d.components.find((c) => c.component.kind === 'api')
+    const host = api?.link.hostnames[0]
+    if (!host || !api?.link.version) return null
+    try {
+      const res = await fetch(`https://${host}/healthz`, {signal: AbortSignal.timeout(8000)})
+      const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
+      return {ok: res.ok, status: res.status, body, checkedAt: new Date().toISOString()}
+    } catch (e) {
+      return {ok: false, status: 0, body: null, error: (e as Error).message, checkedAt: new Date().toISOString()}
+    }
+  }),
+
+  create: protectedProcedure
+    .input(
+      z.object({
+        codename: Codename,
+        displayName: z.string().min(1).max(100),
+        serverId: z.string().uuid(),
+        clusterId: z.string().uuid(),
+        components: z.array(z.object({key: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)})).min(1),
+      }),
+    )
+    .mutation(async ({ctx, input}) => {
+      for (const c of input.components)
+        if (!DEPLOYABLE.has(c.key))
+          throw new TRPCError({code: 'BAD_REQUEST', message: `${c.key} can't be deployed from the dashboard yet`})
+      const [server] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId))
+      if (!server) throw new TRPCError({code: 'NOT_FOUND', message: 'Server not found'})
+      const notReady = serverNotReady(server)
+      if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
+      if (!isConnected(server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${server.name}'s agent isn't connected`})
+      const [cluster] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, input.clusterId))
+      if (!cluster) throw new TRPCError({code: 'NOT_FOUND', message: 'Cluster not found'})
+      if (!(await registryCredentials()))
+        throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Add a GHCR pull token in Settings → Deploy first'})
+      const shared = await sharedEnv()
+      const missing = ['DEV1_PWD', 'DEV2_PWD'].filter((k) => !shared[k])
+      if (missing.length)
+        throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Set ${missing.join(' and ')} in Settings → Deploy first; the seeders need them`})
+      const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
+      if (!zone) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set a base DNS zone in Settings first'})
+      const [exists] = await db.select().from(schema.clients).where(eq(schema.clients.codename, input.codename))
+      if (exists) throw new TRPCError({code: 'CONFLICT', message: `${input.codename} already exists`})
+
+      const allComponents = await db.select().from(schema.components)
+      const hostFor = (key: string) => {
+        const c = allComponents.find((x) => x.key === key)
+        return c ? `${c.defaultPrefix}.${input.codename}.${zone.domain}` : null
+      }
+
+      const deploymentId = await db.transaction(async (tx) => {
+        const [client] = await tx
+          .insert(schema.clients)
+          .values({codename: input.codename, displayName: input.displayName})
+          .returning({id: schema.clients.id})
+        const [dep] = await tx
+          .insert(schema.deployments)
+          .values({
+            clientId: client!.id,
+            serverId: server.id,
+            dbClusterId: cluster.id,
+            databaseName: databaseNameFor(input.codename),
+            status: 'provisioning',
+          })
+          .returning({id: schema.deployments.id})
+        for (const c of input.components) {
+          const comp = allComponents.find((x) => x.key === c.key)!
+          await tx.insert(schema.deploymentComponents).values({deploymentId: dep!.id, componentId: comp.id, hostnames: [hostFor(c.key)!]})
+        }
+        return dep!.id
+      })
+      await initialSettings(deploymentId, input.codename, cluster, hostFor('admin'), ctx.user.email)
+
+      const versions = Object.fromEntries(input.components.map((c) => [c.key, c.version]))
+      const r = await startJob(
+        {serverId: server.id, deploymentId, kind: 'provision', args: {}, requestedBy: ctx.user.email},
+        (job) => provision(job, deploymentId, versions, ctx.user.email),
+      )
+      await audit(ctx.user, 'client.create', `deployment:${deploymentId}`, {codename: input.codename, server: server.name, cluster: cluster.name, versions}, ctx.ip)
+      return {deploymentId, taskId: r.taskId}
+    }),
+
+  /** Runs provisioning again (after a failure part-way). Every step is safe to repeat. */
+  reprovision: protectedProcedure
+    .input(z.object({id: z.string().uuid(), versions: z.record(z.string(), z.string())}))
+    .mutation(async ({ctx, input}) => {
+      const d = await deploymentOrThrow(input.id)
+      const notReady = serverNotReady(d.server)
+      if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
+      const r = await startJob(
+        {serverId: d.server.id, deploymentId: input.id, kind: 'provision', args: {}, requestedBy: ctx.user.email},
+        (job) => provision(job, input.id, input.versions, ctx.user.email),
+      )
+      await audit(ctx.user, 'deployment.reprovision', `deployment:${input.id}`, {versions: input.versions, task: r.taskId}, ctx.ip)
+      return r
+    }),
+
+  deploy: protectedProcedure
+    .input(z.object({id: z.string().uuid(), component: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)}))
+    .mutation(({ctx, input}) => startDeploy(ctx, input.id, input.component, input.version)),
+
+  action: protectedProcedure
+    .input(z.object({id: z.string().uuid(), component: z.string(), action: z.enum(['restart', 'stop', 'start'])}))
+    .mutation(async ({ctx, input}) => {
+      const d = await deploymentOrThrow(input.id)
+      const r = await startJob(
+        {
+          serverId: d.server.id,
+          deploymentId: input.id,
+          kind: 'componentAction',
+          args: {componentAction: {code: d.client.codename, component: input.component, action: input.action}},
+          requestedBy: ctx.user.email,
+        },
+        (job) => componentAction(job, input.id, input.component, input.action),
+      )
+      await audit(ctx.user, `deployment.${input.action}`, `deployment:${input.id}`, {component: input.component, task: r.taskId}, ctx.ip)
+      return r
+    }),
+
+  /** Deletes the deployment and its database for good. The codename must be typed to confirm. */
+  remove: protectedProcedure
+    .input(z.object({id: z.string().uuid(), confirm: z.string()}))
+    .mutation(async ({ctx, input}) => {
+      const d = await deploymentOrThrow(input.id)
+      if (input.confirm !== d.client.codename)
+        throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
+      const r = await startJob(
+        {
+          serverId: d.server.id,
+          deploymentId: input.id,
+          kind: 'removeDeployment',
+          args: {removeDeployment: {code: d.client.codename, deleteFiles: true}},
+          requestedBy: ctx.user.email,
+        },
+        (job) => removeDeployment(job, input.id),
+      )
+      await audit(ctx.user, 'client.remove', `deployment:${input.id}`, {codename: d.client.codename, database: d.deployment.databaseName, task: r.taskId}, ctx.ip)
+      return r
+    }),
+
+  tasks: protectedProcedure.input(z.object({id: z.string().uuid()})).query(({input}) => {
+    const t = schema.serverTasks
+    return db
+      .select({id: t.id, kind: t.kind, args: t.args, status: t.status, error: t.error, requestedBy: t.requestedBy, createdAt: t.createdAt, finishedAt: t.finishedAt})
+      .from(t)
+      .where(eq(t.deploymentId, input.id))
+      .orderBy(desc(t.createdAt))
+      .limit(30)
+  }),
+
+  /** This deployment's own values plus the shared ones it inherits. Secrets are masked. */
+  settings: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
+    const own = await db.select().from(schema.deploymentSettings).where(eq(schema.deploymentSettings.deploymentId, input.id))
+    const shared = await db.select().from(schema.sharedSettings).where(eq(schema.sharedSettings.scope, 'env'))
+    const rows = [
+      ...own.map((r) => ({key: r.key, source: 'deployment' as const, secret: r.secret, managed: MANAGED_KEYS.has(r.key), valueEnc: r.valueEnc, updatedAt: r.updatedAt, updatedBy: r.updatedBy})),
+      ...shared
+        .filter((s) => !MANAGED_KEYS.has(s.key) && !own.some((o) => o.key === s.key))
+        .map((r) => ({key: r.key, source: 'shared' as const, secret: r.secret, managed: false, valueEnc: r.valueEnc, updatedAt: r.updatedAt, updatedBy: r.updatedBy})),
+    ]
+    return rows
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map(({valueEnc, ...r}) => ({...r, value: r.secret ? null : decryptSecret(valueEnc)}))
+  }),
+
+  revealSetting: protectedProcedure
+    .input(z.object({id: z.string().uuid(), key: z.string()}))
+    .mutation(async ({ctx, input}) => {
+      const [row] = await db
+        .select()
+        .from(schema.deploymentSettings)
+        .where(and(eq(schema.deploymentSettings.deploymentId, input.id), eq(schema.deploymentSettings.key, input.key)))
+      if (!row) throw new TRPCError({code: 'NOT_FOUND', message: 'Shared values are revealed on the Settings page'})
+      await audit(ctx.user, 'deployment.setting_reveal', `deployment:${input.id}`, {key: input.key}, ctx.ip)
+      return {value: decryptSecret(row.valueEnc)}
+    }),
+
+  /** Sets a value for this deployment only (overriding a shared one). Applies at the next deploy or restart. */
+  setSetting: protectedProcedure
+    .input(z.object({id: z.string().uuid(), key: z.string().regex(ENV_KEY), value: z.string().max(10_000), secret: z.boolean()}))
+    .mutation(async ({ctx, input}) => {
+      if (MANAGED_KEYS.has(input.key))
+        throw new TRPCError({code: 'BAD_REQUEST', message: `${input.key} is managed by the dashboard`})
+      await setDeploymentSetting(input.id, input.key, input.value, input.secret, ctx.user.email)
+      await audit(ctx.user, 'deployment.setting_set', `deployment:${input.id}`, {key: input.key, secret: input.secret}, ctx.ip)
+    }),
+
+  removeSetting: protectedProcedure
+    .input(z.object({id: z.string().uuid(), key: z.string()}))
+    .mutation(async ({ctx, input}) => {
+      if (MANAGED_KEYS.has(input.key))
+        throw new TRPCError({code: 'BAD_REQUEST', message: `${input.key} is managed by the dashboard`})
+      await db
+        .delete(schema.deploymentSettings)
+        .where(and(eq(schema.deploymentSettings.deploymentId, input.id), eq(schema.deploymentSettings.key, input.key)))
+      await audit(ctx.user, 'deployment.setting_remove', `deployment:${input.id}`, {key: input.key}, ctx.ip)
+    }),
+})

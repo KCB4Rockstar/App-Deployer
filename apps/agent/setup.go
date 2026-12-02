@@ -20,7 +20,7 @@ import (
 var setupScripts embed.FS
 
 // setupOrder is the order steps run in when several are asked for at once.
-var setupOrder = []string{"swap", "docker", "caddy"}
+var setupOrder = []string{"swap", "docker", "caddy", "meilisearch"}
 
 func isSetupStep(name string) bool {
 	for _, s := range setupOrder {
@@ -34,7 +34,18 @@ func isSetupStep(name string) bool {
 // ---- checks, reported with every inventory
 
 func collectSetup(ctx context.Context) []SetupCheck {
-	return []SetupCheck{checkSwap(), checkDocker(ctx), checkCaddy(ctx)}
+	return []SetupCheck{checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx)}
+}
+
+func checkMeili(ctx context.Context) SetupCheck {
+	out, err := run(ctx, 10*time.Second, "docker", "inspect", "-f", "{{.State.Running}}", "vec-meili")
+	if err == nil && strings.TrimSpace(string(out)) == "true" {
+		return check("meilisearch", "done", "")
+	}
+	if err != nil && strings.Contains(err.Error(), "executable file not found") {
+		return check("meilisearch", "missing", "Needs Docker first.")
+	}
+	return check("meilisearch", "missing", "")
 }
 
 func check(step, state string, detail string) SetupCheck {

@@ -73,19 +73,32 @@ type MeiliInfo struct {
 }
 
 type Inventory struct {
-	Type        string       `json:"type"` // "inventory"
-	CollectedAt string       `json:"collectedAt"`
-	Pm2         []Pm2Process `json:"pm2"`
-	Pm2Error    *string      `json:"pm2Error"`
-	Nginx       []NginxSite  `json:"nginx"`
-	NginxError  *string      `json:"nginxError"`
-	Docker      DockerInfo   `json:"docker"`
-	Meilisearch MeiliInfo    `json:"meilisearch"`
-	Setup       []SetupCheck `json:"setup"`
+	Type        string              `json:"type"` // "inventory"
+	CollectedAt string              `json:"collectedAt"`
+	Pm2         []Pm2Process        `json:"pm2"`
+	Pm2Error    *string             `json:"pm2Error"`
+	Nginx       []NginxSite         `json:"nginx"`
+	NginxError  *string             `json:"nginxError"`
+	Docker      DockerInfo          `json:"docker"`
+	Meilisearch MeiliInfo           `json:"meilisearch"`
+	Setup       []SetupCheck        `json:"setup"`
+	Deployments []DeployedContainer `json:"deployments"`
+}
+
+type DeployedContainer struct {
+	Code      string  `json:"code"`
+	Component string  `json:"component"`
+	Container string  `json:"container"`
+	Image     string  `json:"image"`
+	Version   string  `json:"version"`
+	State     string  `json:"state"`
+	Health    *string `json:"health"`
+	StartedAt *string `json:"startedAt"`
+	Live      bool    `json:"live"`
 }
 
 type SetupCheck struct {
-	Step   string  `json:"step"`  // swap | docker | caddy
+	Step   string  `json:"step"`  // swap | docker | caddy | meilisearch
 	State  string  `json:"state"` // done | missing | blocked
 	Detail *string `json:"detail"`
 }
@@ -118,6 +131,10 @@ type commandArgs struct {
 	Steps   []string `json:"steps"`   // runSetup
 	Version string   `json:"version"` // updateAgent
 	Sha256  string   `json:"sha256"`  // updateAgent
+
+	Deploy           *deploySpec          `json:"deploy"`
+	ComponentAction  *componentActionSpec `json:"componentAction"`
+	RemoveDeployment *removeSpec          `json:"removeDeployment"`
 }
 
 func strPtr(s string) *string {

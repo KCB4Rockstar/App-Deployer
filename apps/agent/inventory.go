@@ -374,5 +374,6 @@ func collectInventory(ctx context.Context) Inventory {
 		Docker:      collectDocker(ctx),
 		Meilisearch: collectMeili(ctx),
 		Setup:       collectSetup(ctx),
+		Deployments: collectDeployments(ctx),
 	}
 }

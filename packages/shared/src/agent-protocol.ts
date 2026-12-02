@@ -72,8 +72,10 @@ export type NginxSite = z.infer<typeof NginxSite>
  *   swap   a 2 GB swap file, so a deploy on a 2 GB droplet doesn't get killed for memory
  *   docker Docker Engine + compose from Docker's apt repository, log rotation, the `vec` network and /opt/vec
  *   caddy  Caddy in Docker on ports 80/443, serving TLS for every deployment (replaces nginx + certbot)
+ *   meilisearch  one Meilisearch container (vec-meili) shared by the server's deployments. Each deployment gets its
+ *          own key that only reaches its own index. The master key is generated on the server and never leaves it.
  */
-export const SetupStep = z.enum(['swap', 'docker', 'caddy'])
+export const SetupStep = z.enum(['swap', 'docker', 'caddy', 'meilisearch'])
 export type SetupStep = z.infer<typeof SetupStep>
 
 export const SetupCheck = z.object({
@@ -83,6 +85,22 @@ export const SetupCheck = z.object({
   detail: z.string().nullable(),
 })
 export type SetupCheck = z.infer<typeof SetupCheck>
+
+/** One container the agent started for a deployment, found by its labels. */
+export const DeployedContainer = z.object({
+  code: z.string(), // deployment codename
+  component: z.string(), // component key, e.g. backend
+  container: z.string(),
+  image: z.string(),
+  version: z.string(),
+  state: z.string(), // docker state: running | exited | created | ...
+  /** docker health: healthy | unhealthy | starting, or null without a health check. */
+  health: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  /** The container Caddy sends this component's traffic to. Older ones are kept stopped for a rollback. */
+  live: z.boolean(),
+})
+export type DeployedContainer = z.infer<typeof DeployedContainer>
 
 export const Inventory = z.object({
   type: z.literal('inventory'),
@@ -96,6 +114,8 @@ export const Inventory = z.object({
   meilisearch: z.object({running: z.boolean(), version: z.string().nullable()}),
   /** How far the server is through the standard setup. Missing from agents older than 0.2.0. */
   setup: z.array(SetupCheck).optional(),
+  /** Containers of deployments run by the agent. Missing from agents older than 0.3.0. */
+  deployments: z.array(DeployedContainer).optional(),
 })
 export type Inventory = z.infer<typeof Inventory>
 
@@ -126,8 +146,54 @@ export const Welcome = z.object({
 })
 
 /** The complete list of things the agent will do when asked. */
-export const CommandName = z.enum(['refreshInventory', 'runSetup', 'updateAgent'])
+export const CommandName = z.enum([
+  'refreshInventory',
+  'runSetup',
+  'updateAgent',
+  'deploy',
+  'componentAction',
+  'removeDeployment',
+])
 export type CommandName = z.infer<typeof CommandName>
+
+export const Codename = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/, 'lowercase letters, digits and dashes, starting with a letter')
+const ComponentKey = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
+
+/**
+ * deploy: run one component of a deployment at a version. For an API component the agent pulls the image, writes the
+ * env file (mode 600), runs migrations and seeders in one-off containers, starts the new container next to the old
+ * one, waits for /healthz to report the expected version, points Caddy at it, and stops the old one after the drain
+ * time. The old container is kept, stopped, for a rollback.
+ */
+export const DeploySpec = z.object({
+  code: Codename,
+  component: ComponentKey,
+  /** Image without the tag. Only Varion's GHCR images are accepted. */
+  image: z.string().regex(/^ghcr\.io\/varion-technologies\/[a-z0-9._-]+$/),
+  version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+  hostnames: z.array(z.string().regex(/^[a-z0-9.-]+$/)).min(1),
+  /** The container's environment. Values travel only over the agent's TLS connection and land in a 600 file. */
+  env: z.record(z.string(), z.string()),
+  /** Pull credentials, used for this pull only and not kept on the server. */
+  registry: z.object({server: z.literal('ghcr.io'), username: z.string(), password: z.string()}).nullable(),
+  /** When set, the agent creates (or reuses) a Meilisearch key limited to this index and sets MEILI_HOST/SEARCHKEY. */
+  searchIndex: z.string().regex(/^[a-z0-9_-]+$/).nullable(),
+  migrate: z.boolean(),
+  /** How long the old container keeps serving open connections after traffic moves. */
+  drainSeconds: z.number().int().min(0).max(600),
+})
+export type DeploySpec = z.infer<typeof DeploySpec>
+
+export const ComponentAction = z.object({
+  code: Codename,
+  component: ComponentKey,
+  action: z.enum(['restart', 'stop', 'start']),
+})
+export type ComponentAction = z.infer<typeof ComponentAction>
+
+/** Stops and removes a deployment's containers, Caddy routes and search key; deleteFiles also drops its index and folder. */
+export const RemoveDeployment = z.object({code: Codename, deleteFiles: z.boolean()})
+export type RemoveDeployment = z.infer<typeof RemoveDeployment>
 
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
@@ -135,6 +201,9 @@ export const CommandArgs = z.object({
   /** updateAgent: the agent downloads its binary from its own control plane and checks it against this hash. */
   version: z.string().optional(),
   sha256: z.string().optional(),
+  deploy: DeploySpec.optional(),
+  componentAction: ComponentAction.optional(),
+  removeDeployment: RemoveDeployment.optional(),
 })
 export type CommandArgs = z.infer<typeof CommandArgs>
 

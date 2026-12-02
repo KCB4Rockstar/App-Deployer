@@ -8,6 +8,7 @@ import {hashToken, newAgentToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {env} from '../env.ts'
 import {isConnected, sendCommand} from '../agent/hub.ts'
+import {startAgentTask} from '../agent/tasks.ts'
 import {agentRelease, compareVersions} from '../agent/release.ts'
 
 /** Missing setup steps that can run now. Null when the agent is too old to report setup. */
@@ -32,26 +33,9 @@ async function startTask(
   command: CommandName,
   args: CommandArgs,
 ) {
-  if (!isConnected(serverId)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The agent is not connected'})
-  const [busy] = await db
-    .select({id: schema.serverTasks.id})
-    .from(schema.serverTasks)
-    .where(and(eq(schema.serverTasks.serverId, serverId), eq(schema.serverTasks.status, 'running')))
-    .limit(1)
-  if (busy) throw new TRPCError({code: 'CONFLICT', message: 'Another task is still running on this server'})
-  const [task] = await db
-    .insert(schema.serverTasks)
-    .values({serverId, kind, args, requestedBy: ctx.user.email})
-    .returning({id: schema.serverTasks.id})
-  if (!sendCommand(serverId, command, args, task!.id)) {
-    await db
-      .update(schema.serverTasks)
-      .set({status: 'failed', error: 'The agent disconnected before the task was sent.', finishedAt: new Date()})
-      .where(eq(schema.serverTasks.id, task!.id))
-    throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The agent is not connected'})
-  }
-  await audit(ctx.user, `server.${kind === 'setup' ? 'setup' : 'agent_update'}`, `server:${serverId}`, {task: task!.id, ...args, sha256: undefined}, ctx.ip)
-  return {taskId: task!.id}
+  const {taskId} = await startAgentTask({serverId, kind, command, args, requestedBy: ctx.user.email})
+  await audit(ctx.user, `server.${kind === 'setup' ? 'setup' : 'agent_update'}`, `server:${serverId}`, {task: taskId, ...args, sha256: undefined}, ctx.ip)
+  return {taskId}
 }
 
 /** What to paste on the server. The token is shown once and only its hash is stored. */

@@ -7,7 +7,7 @@ import {env} from '../env.ts'
 import Fastify from 'fastify'
 import websocket from '@fastify/websocket'
 import type {WebSocket} from 'ws'
-import {eq, and, lt, sql} from 'drizzle-orm'
+import {eq, and, lt, notInArray, sql} from 'drizzle-orm'
 import {AgentMessage, PROTOCOL_VERSION, type CommandArgs, type CommandName, type ServerMessage} from '@vec/shared'
 import {db, schema} from '../db/index.ts'
 import {hashToken} from '../crypto.ts'
@@ -19,6 +19,45 @@ const INVENTORY_SECONDS = 120
 const OFFLINE_AFTER_MS = HEARTBEAT_SECONDS * 4 * 1000
 
 const connections = new Map<string, WebSocket>()
+
+/**
+ * Commands a control-plane job is waiting on (see runCommand). Keyed by command id; their output is appended to the
+ * job's task row. Kept across reconnects: the agent finishes a command through a dropped connection and reports it
+ * on the next one.
+ */
+const pending = new Map<string, {taskId: string; resolve: (r: {ok: boolean; error: string | null}) => void}>()
+
+/** Task kinds run by the control plane itself (they call agent commands along the way). */
+export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment'] as const
+
+/**
+ * Runs an agent command as one step of a job and waits for its result. The command's output goes into the job's
+ * task row. Gives up after `timeoutMs` (the agent may have restarted and lost the command).
+ */
+export function runCommand(
+  serverId: string,
+  taskId: string,
+  name: CommandName,
+  args: CommandArgs,
+  timeoutMs: number,
+): Promise<{ok: boolean; error: string | null}> {
+  const id = randomUUID()
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pending.delete(id)
+      resolve({ok: false, error: `No result from the agent after ${Math.round(timeoutMs / 60_000)} minutes.`})
+    }, timeoutMs)
+    pending.set(id, {
+      taskId,
+      resolve: (r) => {
+        clearTimeout(timer)
+        pending.delete(id)
+        resolve(r)
+      },
+    })
+    if (!sendCommand(serverId, name, args, id)) pending.get(id)!.resolve({ok: false, error: 'The agent is not connected.'})
+  })
+}
 
 export function isConnected(serverId: string) {
   return connections.has(serverId)
@@ -39,6 +78,15 @@ export function sendCommand(serverId: string, name: CommandName, args?: CommandA
 const MAX_TASK_OUTPUT = 1_000_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** Appends to a task's output, keeping the last MAX_TASK_OUTPUT characters. */
+export async function appendTaskOutput(taskId: string, chunk: string, serverId?: string) {
+  const t = schema.serverTasks
+  await db
+    .update(t)
+    .set({output: sql`right(${t.output} || ${chunk}, ${MAX_TASK_OUTPUT})`})
+    .where(serverId ? and(eq(t.id, taskId), eq(t.serverId, serverId)) : eq(t.id, taskId))
+}
+
 function send(socket: WebSocket, msg: ServerMessage) {
   socket.send(JSON.stringify(msg))
 }
@@ -49,10 +97,17 @@ function send(socket: WebSocket, msg: ServerMessage) {
  * it reports success first, so a disconnect without a result really did fail.
  */
 async function failRunningTasks(serverId: string) {
+  // Jobs run by the control plane wait for their command's result themselves (runCommand), so they're left alone.
   await db
     .update(schema.serverTasks)
     .set({status: 'failed', error: 'The agent disconnected before reporting a result.', finishedAt: new Date()})
-    .where(and(eq(schema.serverTasks.serverId, serverId), eq(schema.serverTasks.status, 'running')))
+    .where(
+      and(
+        eq(schema.serverTasks.serverId, serverId),
+        eq(schema.serverTasks.status, 'running'),
+        notInArray(schema.serverTasks.kind, [...JOB_KINDS]),
+      ),
+    )
 }
 
 export async function startAgentHub(port: number) {
@@ -153,15 +208,19 @@ export async function startAgentHub(port: number) {
               .where(eq(s.id, server.id))
             break
           }
-          case 'commandOutput':
+          case 'commandOutput': {
             if (!UUID.test(msg.id)) break
-            await db
-              .update(schema.serverTasks)
-              .set({output: sql`right(${schema.serverTasks.output} || ${msg.chunk}, ${MAX_TASK_OUTPUT})`})
-              .where(and(eq(schema.serverTasks.id, msg.id), eq(schema.serverTasks.serverId, server.id)))
+            const taskId = pending.get(msg.id)?.taskId ?? msg.id
+            await appendTaskOutput(taskId, msg.chunk, server.id)
             break
-          case 'commandResult':
+          }
+          case 'commandResult': {
             if (!msg.ok) log.warn({command: msg.id, error: msg.error}, 'agent command failed')
+            const job = pending.get(msg.id)
+            if (job) {
+              job.resolve({ok: msg.ok, error: msg.error})
+              break
+            }
             if (!UUID.test(msg.id)) break
             // Not filtered on status: a setup that outlived a dropped connection reports its real outcome here.
             await db
@@ -169,6 +228,7 @@ export async function startAgentHub(port: number) {
               .set({status: msg.ok ? 'succeeded' : 'failed', error: msg.error, finishedAt: now})
               .where(and(eq(schema.serverTasks.id, msg.id), eq(schema.serverTasks.serverId, server.id)))
             break
+          }
         }
       } catch (e) {
         log.error({err: e}, 'failed to store agent message')

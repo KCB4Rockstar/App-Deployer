@@ -321,7 +321,8 @@
                   "enum": [
                     "swap",
                     "docker",
-                    "caddy"
+                    "caddy",
+                    "meilisearch"
                   ]
                 },
                 "state": {
@@ -343,6 +344,59 @@
                 "step",
                 "state",
                 "detail"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "deployments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "component": {
+                  "type": "string"
+                },
+                "container": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "health": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "live": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "code",
+                "component",
+                "container",
+                "image",
+                "version",
+                "state",
+                "health",
+                "startedAt",
+                "live"
               ],
               "additionalProperties": false
             }
@@ -458,7 +512,10 @@
             "enum": [
               "refreshInventory",
               "runSetup",
-              "updateAgent"
+              "updateAgent",
+              "deploy",
+              "componentAction",
+              "removeDeployment"
             ]
           },
           "args": {
@@ -471,7 +528,8 @@
                   "enum": [
                     "swap",
                     "docker",
-                    "caddy"
+                    "caddy",
+                    "meilisearch"
                   ]
                 }
               },
@@ -480,6 +538,148 @@
               },
               "sha256": {
                 "type": "string"
+              },
+              "deploy": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "image": {
+                    "type": "string",
+                    "pattern": "^ghcr\\.io\\/varion-technologies\\/[a-z0-9._-]+$"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,64}$"
+                  },
+                  "hostnames": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9.-]+$"
+                    }
+                  },
+                  "env": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "registry": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "server": {
+                            "type": "string",
+                            "const": "ghcr.io"
+                          },
+                          "username": {
+                            "type": "string"
+                          },
+                          "password": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "server",
+                          "username",
+                          "password"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "searchIndex": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z0-9_-]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "migrate": {
+                    "type": "boolean"
+                  },
+                  "drainSeconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 600
+                  }
+                },
+                "required": [
+                  "code",
+                  "component",
+                  "image",
+                  "version",
+                  "hostnames",
+                  "env",
+                  "registry",
+                  "searchIndex",
+                  "migrate",
+                  "drainSeconds"
+                ],
+                "additionalProperties": false
+              },
+              "componentAction": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "restart",
+                      "stop",
+                      "start"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "component",
+                  "action"
+                ],
+                "additionalProperties": false
+              },
+              "removeDeployment": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "deleteFiles": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "code",
+                  "deleteFiles"
+                ],
+                "additionalProperties": false
               }
             },
             "additionalProperties": false

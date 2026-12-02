@@ -33,13 +33,14 @@ const publicColumns = {
   createdAt: schema.dbClusters.createdAt,
 }
 
-async function connect(clusterId: string) {
+/** Connects to a cluster as its admin user, to its default database or the one given. */
+export async function connect(clusterId: string, database?: string) {
   const [c] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
   if (!c) throw new TRPCError({code: 'NOT_FOUND'})
   const client = new pg.Client({
     host: c.host,
     port: c.port,
-    database: c.database,
+    database: database ?? c.database,
     user: c.adminUser,
     password: decryptSecret(c.adminPasswordEnc),
     ssl:

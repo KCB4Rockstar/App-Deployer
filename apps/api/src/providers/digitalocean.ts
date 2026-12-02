@@ -64,3 +64,24 @@ export const digitalocean = {
 export function publicIpv4(d: DoDroplet): string | null {
   return d.networks.v4.find((n) => n.type === 'public')?.ip_address ?? null
 }
+
+export type DoFirewallRule = {type: 'ip_addr' | 'droplet' | 'k8s' | 'tag' | 'app'; value: string; uuid?: string; cluster_uuid?: string}
+
+/** Writes. Kept apart from the read-only calls above so they're easy to find and review. */
+export const digitaloceanWrite = {
+  /** A database cluster's trusted sources. PUT replaces the whole list, so callers always send the full set. */
+  firewall: (token: string, dbId: string) =>
+    call<{rules: DoFirewallRule[]}>(token, `/databases/${encodeURIComponent(dbId)}/firewall`).then((r) => r.rules ?? []),
+  setFirewall: (token: string, dbId: string, rules: DoFirewallRule[]) =>
+    call<void>(token, `/databases/${encodeURIComponent(dbId)}/firewall`, {
+      method: 'PUT',
+      body: JSON.stringify({rules: rules.map(({type, value}) => ({type, value}))}),
+    }),
+  createRecord: (token: string, domain: string, record: {type: 'A'; name: string; data: string; ttl: number}) =>
+    call<{domain_record: DoRecord}>(token, `/domains/${encodeURIComponent(domain)}/records`, {
+      method: 'POST',
+      body: JSON.stringify(record),
+    }).then((r) => r.domain_record),
+  deleteRecord: (token: string, domain: string, id: number) =>
+    call<void>(token, `/domains/${encodeURIComponent(domain)}/records/${id}`, {method: 'DELETE'}),
+}
