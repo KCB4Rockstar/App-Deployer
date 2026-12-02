@@ -14,6 +14,8 @@ import {MANAGED_KEYS, registryCredentials, sharedEnv} from './settings.ts'
 
 /** Agents that know the deploy commands. */
 export const DEPLOY_AGENT_SINCE = '0.3.0'
+/** Agents that can deploy static frontends. */
+export const SPA_AGENT_SINCE = '0.4.0'
 
 export const databaseNameFor = (codename: string) => `vec_${codename.replace(/-/g, '_')}`
 
@@ -82,6 +84,7 @@ export async function loadDeployment(deploymentId: string) {
     .from(schema.deploymentComponents)
     .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
     .where(eq(schema.deploymentComponents.deploymentId, deploymentId))
+    .orderBy(schema.components.sort) // the backend first: frontends point at it
   return {...row, server: row.server, components}
 }
 
@@ -218,23 +221,31 @@ export async function deployComponent(job: Job, deploymentId: string, componentK
   await setStatus(deploymentId, 'deploying')
   await job.log(`\n## Deploying ${c.component.name} ${version}${previous ? ` (was ${previous})` : ''}`)
   const env = await deploymentEnv(deploymentId)
+  const isApi = c.component.kind === 'api'
+  if (!isApi && compareVersions(d.server.agentVersion ?? '0', SPA_AGENT_SINCE) < 0)
+    throw new JobError(`Deploying frontends needs agent ${SPA_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
   const spec: DeploySpec = {
     code: d.client.codename,
     component: c.component.key,
+    kind: c.component.kind,
     image: c.component.image,
     version,
     hostnames: c.link.hostnames,
-    env,
+    // A frontend gets no server environment: everything it needs is public and goes in config.json.
+    env: isApi ? env : {},
     registry: {server: 'ghcr.io', ...registry},
-    searchIndex: c.component.kind === 'api' ? (env.SEARCH_INDEX_NAME ?? null) : null,
-    migrate: c.component.kind === 'api',
+    searchIndex: isApi ? (env.SEARCH_INDEX_NAME ?? null) : null,
+    migrate: isApi,
     drainSeconds: previous ? 30 : 0,
+    siteConfig: isApi ? null : siteConfigFor(d, env),
   }
+  if (spec.siteConfig) await job.log(`API for this frontend: ${spec.siteConfig.apiUrl}`)
   try {
     await job.agent('deploy', {deploy: spec}, 25 * 60_000)
   } catch (e) {
     // Traffic only moves once the new version is healthy, so a failed deploy leaves the old one serving.
-    await setStatus(deploymentId, previous ? 'healthy' : 'failed')
+    const othersLive = d.components.some((x) => x.component.key !== componentKey && x.link.version)
+    await setStatus(deploymentId, previous ? 'healthy' : othersLive ? 'degraded' : 'failed')
     throw e
   }
   await db
@@ -243,6 +254,33 @@ export async function deployComponent(job: Job, deploymentId: string, componentK
     .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, c.component.id)))
   await setStatus(deploymentId, 'healthy')
   await job.log(`✓ ${c.component.name} ${version} is live on https://${c.link.hostnames[0]}`)
+}
+
+/** Adds a component to a running deployment: its DNS record, then its first deploy. Safe to run again. */
+export async function addComponent(job: Job, deploymentId: string, componentKey: string, version: string, by: string) {
+  const d = await loadDeployment(deploymentId)
+  const c = d.components.find((x) => x.component.key === componentKey)
+  if (!c) throw new JobError(`${componentKey} isn't part of this deployment`)
+  if (!d.server.publicIp) throw new JobError(`${d.server.name} has no public IP`)
+  await job.log(`## Adding ${c.component.name} to ${d.client.codename}`)
+  await job.log('\n### DNS')
+  await ensureDns(job, c.link.hostnames, d.server.publicIp)
+  await deployComponent(job, deploymentId, componentKey, version, by)
+}
+
+/**
+ * config.json for a frontend: the deployment's API address and the titles shown before sign-in. Browsers read
+ * this file, so it only ever holds public values.
+ */
+function siteConfigFor(d: Awaited<ReturnType<typeof loadDeployment>>, env: Record<string, string>) {
+  const api = d.components.find((x) => x.component.kind === 'api')
+  const host = api?.link.hostnames[0]
+  if (!host) throw new JobError('This deployment has no backend, so the frontend would have no API to talk to')
+  return {
+    apiUrl: `https://${host}`,
+    adminTitle: env.ADMIN_TITLE || d.client.displayName,
+    loginTitle: env.ADMIN_LOGIN_PAGE_TITLE || d.client.displayName,
+  }
 }
 
 /** What's kept in a deploy's task row: which component and version, never the env or registry password. */

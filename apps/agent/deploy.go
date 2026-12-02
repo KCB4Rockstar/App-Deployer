@@ -56,6 +56,8 @@ type deploySpec struct {
 	SearchIndex *string           `json:"searchIndex"`
 	Migrate     bool              `json:"migrate"`
 	DrainSecs   int               `json:"drainSeconds"`
+	Kind        string            `json:"kind"`       // api (default) | spa
+	SiteConfig  map[string]string `json:"siteConfig"` // spa: written as config.json
 }
 
 type registryAuth struct {
@@ -89,6 +91,15 @@ func (s *deploySpec) validate() error {
 		return errors.New("no hostnames")
 	case s.DrainSecs < 0 || s.DrainSecs > 600:
 		return errors.New("drain time out of range")
+	case s.Kind != "" && s.Kind != "api" && s.Kind != "spa":
+		return fmt.Errorf("unknown kind %q", s.Kind)
+	case len(s.SiteConfig) > 50:
+		return errors.New("site config too large")
+	}
+	for k := range s.SiteConfig {
+		if !reEnvKey.MatchString(k) {
+			return fmt.Errorf("bad site config key %q", k)
+		}
 	}
 	for _, h := range s.Hostnames {
 		if !reHostname.MatchString(h) {
@@ -271,23 +282,7 @@ func pointRoute(ctx context.Context, code, component string, hostnames []string,
 		}},
 		Terminal: true,
 	}
-	_, status, err := caddy(ctx, http.MethodGet, "/id/"+id, nil)
-	if err != nil {
-		return fmt.Errorf("caddy admin API: %w", err)
-	}
-	var b []byte
-	if status == http.StatusOK {
-		b, status, err = caddy(ctx, http.MethodPatch, "/id/"+id, route)
-	} else {
-		b, status, err = caddy(ctx, http.MethodPost, "/config/apps/http/servers/vec/routes", route)
-	}
-	if err != nil {
-		return fmt.Errorf("caddy admin API: %w", err)
-	}
-	if status >= 300 {
-		return fmt.Errorf("caddy refused the route (%d): %s", status, strings.TrimSpace(string(b)))
-	}
-	return nil
+	return putRoute(ctx, route)
 }
 
 // liveUpstreams maps route id -> the container name its traffic goes to.
@@ -477,6 +472,9 @@ func ensureDataDirs(code, component string) error {
 func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 	if err := s.validate(); err != nil {
 		return err
+	}
+	if s.Kind == "spa" {
+		return deploySPA(ctx, s, out)
 	}
 	ref := s.Image + ":" + s.Version
 	fmt.Fprintf(out, "Deploying %s %s for %s\n", s.Component, s.Version, s.Code)
@@ -738,14 +736,19 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 	}
 
 	if r.DeleteFiles {
-		dir := filepath.Join(deploymentsDir, r.Code)
-		if filepath.Dir(dir) != deploymentsDir {
-			return fmt.Errorf("refusing to delete %s", dir)
+		for _, root := range []string{deploymentsDir, frontendsDir} {
+			dir := filepath.Join(root, r.Code)
+			if filepath.Dir(dir) != root {
+				return fmt.Errorf("refusing to delete %s", dir)
+			}
+			if _, err := os.Stat(dir); err != nil {
+				continue
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Deleted %s\n", dir)
 		}
-		if err := os.RemoveAll(dir); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "Deleted %s\n", dir)
 	}
 	return nil
 }
@@ -753,10 +756,7 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 // ---- inventory
 
 func collectDeployments(ctx context.Context) []DeployedContainer {
-	cs, err := managedContainers(ctx, "", "")
-	if err != nil {
-		return nil
-	}
+	cs, _ := managedContainers(ctx, "", "") // none when Docker isn't there; frontends are still listed
 	live := liveUpstreams(ctx)
 	out := make([]DeployedContainer, 0, len(cs))
 	for _, c := range cs {
@@ -773,5 +773,5 @@ func collectDeployments(ctx context.Context) []DeployedContainer {
 			Live:      live[routeID(code, comp)] == c.Name,
 		})
 	}
-	return out
+	return append(out, collectFrontends(ctx)...)
 }

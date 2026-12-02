@@ -86,14 +86,17 @@ export const SetupCheck = z.object({
 })
 export type SetupCheck = z.infer<typeof SetupCheck>
 
-/** One container the agent started for a deployment, found by its labels. */
+/**
+ * One release of a deployment's component on the server: a container the agent started (found by its labels), or
+ * for a static frontend, a release folder (`container` is then the folder name and `state` is "files").
+ */
 export const DeployedContainer = z.object({
   code: z.string(), // deployment codename
   component: z.string(), // component key, e.g. backend
   container: z.string(),
   image: z.string(),
   version: z.string(),
-  state: z.string(), // docker state: running | exited | created | ...
+  state: z.string(), // docker state: running | exited | created | ..., or "files" for a frontend release
   /** docker health: healthy | unhealthy | starting, or null without a health check. */
   health: z.string().nullable(),
   startedAt: z.string().nullable(),
@@ -164,10 +167,15 @@ const ComponentKey = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
  * env file (mode 600), runs migrations and seeders in one-off containers, starts the new container next to the old
  * one, waits for /healthz to report the expected version, points Caddy at it, and stops the old one after the drain
  * time. The old container is kept, stopped, for a rollback.
+ *
+ * For a static frontend (kind `spa`) the image only carries files in /site: the agent copies them to
+ * /opt/vec/frontends/<code>/<component>/<release>/, writes `siteConfig` there as config.json, and points Caddy's
+ * route at the new folder. The previous folder is kept for a rollback.
  */
 export const DeploySpec = z.object({
   code: Codename,
   component: ComponentKey,
+  kind: z.enum(['api', 'spa']),
   /** Image without the tag. Only Varion's GHCR images are accepted. */
   image: z.string().regex(/^ghcr\.io\/varion-technologies\/[a-z0-9._-]+$/),
   version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
@@ -181,6 +189,8 @@ export const DeploySpec = z.object({
   migrate: z.boolean(),
   /** How long the old container keeps serving open connections after traffic moves. */
   drainSeconds: z.number().int().min(0).max(600),
+  /** spa only: written as config.json next to index.html (API address, titles). Not secret: browsers read it. */
+  siteConfig: z.record(z.string(), z.string()).nullable(),
 })
 export type DeploySpec = z.infer<typeof DeploySpec>
 

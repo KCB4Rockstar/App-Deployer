@@ -7,6 +7,7 @@ import {ExternalLink, Eye, EyeOff, Play, RotateCw, Square, Trash2, Rocket} from 
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, duration} from '@/lib/format'
 import {taskLabel, taskTone} from '@/lib/tasks'
+import {useComponentVersions} from '@/lib/versions'
 import PageHeader from '@/components/PageHeader.vue'
 import TaskModal from '@/components/TaskModal.vue'
 import Card from '@/components/ui/Card.vue'
@@ -41,10 +42,11 @@ const health = useQuery({
   enabled: computed(() => !!d.data.value?.components.some((c) => c.version)),
   refetchInterval: 30_000,
 })
-const versions = useQuery({
-  queryKey: ['deploySettings.versions', 'backend'],
-  queryFn: () => trpc.deploySettings.versions.query({component: 'backend'}),
-})
+const versions = useComponentVersions(() => [
+  ...(d.data.value?.components.filter((c) => c.deployable).map((c) => c.key) ?? []),
+  ...(d.data.value?.addable.map((c) => c.key) ?? []),
+])
+const versionsOf = (key: string) => versions.data.value?.[key]?.versions ?? []
 
 function reload() {
   qc.invalidateQueries({queryKey: ['deployments.get', props.codename]})
@@ -73,13 +75,15 @@ function taskFinished() {
 
 // ---- component actions
 const pick = reactive<Record<string, string>>({})
-// A component that never got deployed starts with the newest version picked, ready for "run again".
+// A component that never got deployed, or that can be added, starts with its newest version picked.
 watch(
   () => [d.data.value, versions.data.value] as const,
   ([dep, vs]) => {
-    const newest = vs?.versions[0]
-    if (!dep || !newest) return
-    for (const c of dep.components) if (c.deployable && !c.version && !pick[c.key]) pick[c.key] = newest
+    if (!dep || !vs) return
+    for (const c of [...dep.components.filter((c) => c.deployable && !c.version), ...dep.addable]) {
+      const newest = vs[c.key]?.versions[0]
+      if (newest && !pick[c.key]) pick[c.key] = newest
+    }
   },
   {immediate: true},
 )
@@ -100,7 +104,12 @@ const reprovision = useMutation({
     }),
   onSuccess: started,
 })
-const actionError = computed(() => deploy.error.value ?? action.error.value ?? reprovision.error.value)
+const add = useMutation({
+  mutationFn: (key: string) => trpc.deployments.addComponent.mutate({id: d.data.value!.id, component: key, version: pick[key]!}),
+  onSuccess: started,
+})
+const actionError = computed(() => deploy.error.value ?? action.error.value ?? reprovision.error.value ?? add.error.value)
+const frontendHealth = (key: string) => health.data.value?.frontends.find((f) => f.key === key) ?? null
 const live = (key: string) => d.data.value?.containers.find((c) => c.component === key && c.live) ?? null
 const neverDeployed = computed(() => !!d.data.value && d.data.value.components.every((c) => !c.version))
 
@@ -154,8 +163,10 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 </script>
 
 <template>
-  <p v-if="d.error.value" class="text-sm text-bad">{{ errorMessage(d.error.value) }}</p>
+  <!-- A failed refresh keeps the page as it was; only a first load that fails shows the error. -->
+  <p v-if="d.error.value && !d.data.value" class="text-sm text-bad">{{ errorMessage(d.error.value) }}</p>
   <template v-else-if="d.data.value">
+    <p v-if="d.error.value" class="mb-3 text-xs text-warn">Couldn't refresh: {{ errorMessage(d.error.value) }}. Showing the last loaded state.</p>
     <PageHeader :title="d.data.value.client.displayName" :description="`${d.data.value.client.codename} · created ${ago(d.data.value.createdAt)}`">
       <template #crumbs><RouterLink to="/clients" class="text-xs text-fg-muted hover:text-fg">Clients /</RouterLink></template>
       <Badge :tone="statusTone(d.data.value.status)">{{ d.data.value.status }}</Badge>
@@ -170,7 +181,12 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 <span class="font-medium">{{ c.name }}</span>
                 <Badge v-if="c.version" tone="ok">{{ c.version }}</Badge>
                 <Badge v-else>not deployed</Badge>
-                <template v-if="live(c.key)">
+                <template v-if="c.kind === 'spa'">
+                  <Badge v-if="frontendHealth(c.key)" :tone="frontendHealth(c.key)!.ok && frontendHealth(c.key)!.version === c.version ? 'ok' : 'warn'" :title="frontendHealth(c.key)!.error ?? ''">
+                    {{ frontendHealth(c.key)!.ok ? `serving ${frontendHealth(c.key)!.version ?? '?'}` : frontendHealth(c.key)!.status || 'unreachable' }}
+                  </Badge>
+                </template>
+                <template v-else-if="live(c.key)">
                   <Badge :tone="live(c.key)!.state !== 'running' ? 'bad' : live(c.key)!.health === 'healthy' ? 'ok' : 'warn'">
                     {{ live(c.key)!.state }}{{ live(c.key)!.health ? ` · ${live(c.key)!.health}` : '' }}
                   </Badge>
@@ -178,25 +194,44 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 <span v-if="c.deployedAt" class="text-xs text-fg-muted">deployed {{ ago(c.deployedAt) }}</span>
               </div>
               <div class="flex flex-wrap gap-3">
-                <a v-for="host in c.hostnames" :key="host" :href="`https://${host}/healthz`" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-xs text-fg-muted hover:text-fg">
+                <a v-for="host in c.hostnames" :key="host" :href="c.kind === 'api' ? `https://${host}/healthz` : `https://${host}/`" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-xs text-fg-muted hover:text-fg">
                   {{ host }}<ExternalLink class="size-3" />
                 </a>
               </div>
               <div v-if="c.deployable" class="flex flex-wrap items-center gap-2 pt-1">
                 <select v-model="pick[c.key]" class="h-7 rounded-md border border-border bg-panel px-2 text-xs">
                   <option :value="undefined" disabled>version</option>
-                  <option v-for="v in versions.data.value?.versions ?? []" :key="v" :value="v">{{ v }}{{ v === c.version ? ' (running)' : '' }}</option>
+                  <option v-for="v in versionsOf(c.key)" :key="v" :value="v">{{ v }}{{ v === c.version ? ' (running)' : '' }}</option>
                 </select>
                 <Button v-if="!neverDeployed" size="sm" :disabled="!pick[c.key] || !!running || !d.data.value.server.online" :loading="deploy.isPending.value" @click="deploy.mutate(c)">
                   <Rocket class="size-3.5" />Deploy
                 </Button>
-                <template v-if="live(c.key)">
+                <template v-if="c.kind === 'api' && live(c.key)">
                   <Button size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'restart'})"><RotateCw class="size-3.5" />Restart</Button>
                   <Button v-if="live(c.key)!.state === 'running'" size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'stop'})"><Square class="size-3.5" />Stop</Button>
                   <Button v-else size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'start'})"><Play class="size-3.5" />Start</Button>
                 </template>
               </div>
               <p v-else class="text-xs text-fg-muted">Deploying this component from the dashboard comes next.</p>
+              <p v-if="c.deployable && versions.data.value?.[c.key]?.error" class="text-xs text-bad">{{ versions.data.value[c.key]!.error }}</p>
+            </li>
+            <li v-for="c in d.data.value.addable" :key="c.key" class="space-y-2 px-4 py-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-medium text-fg-muted">{{ c.name }}</span>
+                <Badge>not installed</Badge>
+                <span class="font-mono text-xs text-fg-muted">{{ c.defaultPrefix }}.{{ d.data.value.client.codename }}.…</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 pt-1">
+                <select v-model="pick[c.key]" class="h-7 rounded-md border border-border bg-panel px-2 text-xs">
+                  <option :value="undefined" disabled>version</option>
+                  <option v-for="v in versionsOf(c.key)" :key="v" :value="v">{{ v }}</option>
+                </select>
+                <Button size="sm" :disabled="!pick[c.key] || !!running || !d.data.value.server.online || neverDeployed" :loading="add.isPending.value" @click="add.mutate(c.key)">
+                  <Rocket class="size-3.5" />Add and deploy
+                </Button>
+              </div>
+              <p v-if="versions.data.value?.[c.key]?.error" class="text-xs text-bad">{{ versions.data.value[c.key]!.error }}</p>
+              <p v-else-if="versions.data.value && !versionsOf(c.key).length" class="text-xs text-fg-muted">No release published yet.</p>
             </li>
           </ul>
           <div v-if="neverDeployed && !running" class="flex flex-wrap items-center gap-3 border-t border-border px-4 py-3 text-sm">
@@ -271,7 +306,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       <div class="space-y-6">
         <Card title="Health">
           <template v-if="health.data.value">
-            <div class="mb-2 flex items-center gap-2">
+            <div v-if="health.data.value.api" class="mb-2 flex items-center gap-2">
               <Badge :tone="health.data.value.ok ? 'ok' : 'bad'">{{ health.data.value.ok ? 'ready' : health.data.value.status || 'unreachable' }}</Badge>
               <span class="text-xs text-fg-muted">checked {{ ago(health.data.value.checkedAt) }}</span>
             </div>
@@ -280,7 +315,13 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
               <dt class="text-fg-muted">Up</dt><dd>{{ duration(h.uptimeSeconds ?? null) }}</dd>
               <dt class="text-fg-muted">Migrations</dt><dd>{{ h.migrations?.applied ?? '?' }} applied, {{ h.migrations?.pending ?? '?' }} pending</dd>
             </dl>
-            <p v-else-if="'error' in health.data.value" class="text-xs text-bad">{{ health.data.value.error }}</p>
+            <p v-else-if="health.data.value.api && 'error' in health.data.value" class="text-xs text-bad">{{ health.data.value.error }}</p>
+            <dl v-if="health.data.value.frontends.length" class="mt-3 grid grid-cols-2 gap-y-1 border-t border-border pt-3 text-sm">
+              <template v-for="f in health.data.value.frontends" :key="f.key">
+                <dt class="text-fg-muted capitalize">{{ f.key }}</dt>
+                <dd class="font-mono text-xs" :class="f.ok ? '' : 'text-bad'" :title="f.error ?? ''">{{ f.ok ? (f.version ?? 'no version.json') : f.status || 'unreachable' }}</dd>
+              </template>
+            </dl>
           </template>
           <p v-else class="text-sm text-fg-muted">Nothing deployed yet.</p>
         </Card>
@@ -294,10 +335,10 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
             </dd>
             <dt class="text-fg-muted">Database</dt>
             <dd class="col-span-2 font-mono text-xs">{{ d.data.value.databaseName }} <span class="font-sans text-fg-muted">on {{ d.data.value.clusterName }}</span></dd>
-            <dt class="text-fg-muted">Containers</dt>
+            <dt class="text-fg-muted">Running</dt>
             <dd class="col-span-2 space-y-0.5">
               <div v-for="c in d.data.value.containers" :key="c.container" class="font-mono text-xs">
-                {{ c.container }} <span class="text-fg-muted">{{ c.version }} · {{ c.state }}{{ c.live ? ' · live' : '' }}</span>
+                {{ c.state === 'files' ? `${c.component}/${c.container}` : c.container }} <span class="text-fg-muted">{{ c.state === 'files' ? 'files' : `${c.version} · ${c.state}` }}{{ c.live ? ' · live' : '' }}</span>
               </div>
               <span v-if="!d.data.value.containers.length" class="text-xs text-fg-muted">none</span>
             </dd>

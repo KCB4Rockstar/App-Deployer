@@ -6,6 +6,9 @@ export const trpc = createTRPCClient<AppRouter>({
   links: [
     httpBatchLink({
       url: '/trpc',
+      // The nginx in front of the public tunnel answers 414 to batched GET URLs past roughly 500 characters, so
+      // bigger batches are split into several requests.
+      maxURLLength: 400,
       fetch: async (url, init) => {
         const res = await fetch(url, {...init, credentials: 'include'})
         // Session expired: send the user to sign in, then back here.

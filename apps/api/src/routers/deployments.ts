@@ -10,6 +10,7 @@ import {isConnected} from '../agent/hub.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
+  addComponent,
   componentAction,
   databaseNameFor,
   deployComponent,
@@ -23,7 +24,7 @@ import {
 } from '../deploy/deployments.ts'
 
 /** Components the dashboard can deploy in this milestone. The form takes a list so more can be added. */
-const DEPLOYABLE = new Set(['backend'])
+const DEPLOYABLE = new Set(['backend', 'admin'])
 
 type Ctx = {user: {id: string; email: string}; ip: string}
 
@@ -170,23 +171,78 @@ export const deploymentsRouter = router({
         hostnames: c.link.hostnames,
       })),
       containers: containersFor(d.server.inventory, d.client.codename),
+      /** Components the dashboard could add to this deployment. */
+      addable: (await db.select().from(schema.components).orderBy(schema.components.sort))
+        .filter((c) => DEPLOYABLE.has(c.key) && c.image && !d.components.some((x) => x.component.id === c.id))
+        .map((c) => ({key: c.key, name: c.name, kind: c.kind, defaultPrefix: c.defaultPrefix})),
     }
   }),
 
-  /** Health of a deployment's API, fetched from its public address. */
+  /**
+   * Health of a deployment, fetched from its public addresses: the API's /healthz, and each frontend's
+   * /version.json (which says which build the browser actually gets).
+   */
   health: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
     const d = await deploymentOrThrow(input.id)
-    const api = d.components.find((c) => c.component.kind === 'api')
-    const host = api?.link.hostnames[0]
-    if (!host || !api?.link.version) return null
-    try {
-      const res = await fetch(`https://${host}/healthz`, {signal: AbortSignal.timeout(8000)})
-      const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
-      return {ok: res.ok, status: res.status, body, checkedAt: new Date().toISOString()}
-    } catch (e) {
-      return {ok: false, status: 0, body: null, error: (e as Error).message, checkedAt: new Date().toISOString()}
+    const get = async (url: string) => {
+      try {
+        const res = await fetch(url, {signal: AbortSignal.timeout(8000), headers: {'cache-control': 'no-cache'}})
+        const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
+        return {ok: res.ok, status: res.status, body}
+      } catch (e) {
+        return {ok: false, status: 0, body: null, error: (e as Error).message}
+      }
+    }
+    const live = d.components.filter((c) => c.link.version && c.link.hostnames[0])
+    const api = live.find((c) => c.component.kind === 'api')
+    const [apiHealth, ...frontends] = await Promise.all([
+      api ? get(`https://${api.link.hostnames[0]}/healthz`) : null,
+      ...live
+        .filter((c) => c.component.kind === 'spa')
+        .map(async (c) => {
+          const r = await get(`https://${c.link.hostnames[0]}/version.json`)
+          return {key: c.component.key, ...r, version: typeof r.body?.version === 'string' ? r.body.version : null}
+        }),
+    ])
+    if (!apiHealth && !frontends.length) return null
+    return {
+      ...(apiHealth ?? {ok: false, status: 0, body: null}),
+      api: !!apiHealth,
+      frontends: frontends as {key: string; ok: boolean; status: number; version: string | null; error?: string}[],
+      checkedAt: new Date().toISOString(),
     }
   }),
+
+  /** Adds a component (e.g. the admin) to a deployment that's already running, and deploys it. */
+  addComponent: protectedProcedure
+    .input(z.object({id: z.string().uuid(), component: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)}))
+    .mutation(async ({ctx, input}) => {
+      if (!DEPLOYABLE.has(input.component))
+        throw new TRPCError({code: 'BAD_REQUEST', message: `${input.component} can't be deployed from the dashboard yet`})
+      const d = await deploymentOrThrow(input.id)
+      const notReady = serverNotReady(d.server)
+      if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
+      const existing = d.components.find((c) => c.component.key === input.component)
+      if (existing?.link.version)
+        throw new TRPCError({code: 'CONFLICT', message: `${existing.component.name} is already deployed; deploy a new version instead`})
+      if (!existing) {
+        const [comp] = await db.select().from(schema.components).where(eq(schema.components.key, input.component))
+        if (!comp?.image) throw new TRPCError({code: 'BAD_REQUEST', message: `${input.component} has no image`})
+        const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
+        if (!zone) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set a base DNS zone in Settings first'})
+        await db.insert(schema.deploymentComponents).values({
+          deploymentId: input.id,
+          componentId: comp.id,
+          hostnames: [`${comp.defaultPrefix}.${d.client.codename}.${zone.domain}`],
+        })
+      }
+      const r = await startJob(
+        {serverId: d.server.id, deploymentId: input.id, kind: 'deploy', args: deploySummary(d.client.codename, input.component, input.version), requestedBy: ctx.user.email},
+        (job) => addComponent(job, input.id, input.component, input.version, ctx.user.email),
+      )
+      await audit(ctx.user, 'deployment.add_component', `deployment:${input.id}`, {component: input.component, version: input.version, task: r.taskId}, ctx.ip)
+      return r
+    }),
 
   create: protectedProcedure
     .input(
@@ -281,6 +337,8 @@ export const deploymentsRouter = router({
     .input(z.object({id: z.string().uuid(), component: z.string(), action: z.enum(['restart', 'stop', 'start'])}))
     .mutation(async ({ctx, input}) => {
       const d = await deploymentOrThrow(input.id)
+      if (d.components.find((c) => c.component.key === input.component)?.component.kind !== 'api')
+        throw new TRPCError({code: 'BAD_REQUEST', message: 'Only containers can be restarted, stopped or started; a frontend is static files'})
       const r = await startJob(
         {
           serverId: d.server.id,

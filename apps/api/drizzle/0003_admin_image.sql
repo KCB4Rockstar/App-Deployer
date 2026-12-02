@@ -1,0 +1,1 @@
+UPDATE "components" SET "image" = 'ghcr.io/varion-technologies/vec-admin' WHERE "key" = 'admin' AND "image" IS NULL;

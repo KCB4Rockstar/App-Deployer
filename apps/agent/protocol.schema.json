@@ -550,6 +550,13 @@
                     "type": "string",
                     "pattern": "^[a-z][a-z0-9-]{1,30}$"
                   },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "api",
+                      "spa"
+                    ]
+                  },
                   "image": {
                     "type": "string",
                     "pattern": "^ghcr\\.io\\/varion-technologies\\/[a-z0-9._-]+$"
@@ -621,11 +628,28 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 600
+                  },
+                  "siteConfig": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
                   "code",
                   "component",
+                  "kind",
                   "image",
                   "version",
                   "hostnames",
@@ -633,7 +657,8 @@
                   "registry",
                   "searchIndex",
                   "migrate",
-                  "drainSeconds"
+                  "drainSeconds",
+                  "siteConfig"
                 ],
                 "additionalProperties": false
               },

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-// New client: codename, server, database cluster, and the components to install with their versions. Only the
-// backend can be deployed from here so far; the others are listed so the form keeps its final shape.
+// New client: codename, server, database cluster, and the components to install with their versions. The backend
+// and admin can be deployed from here so far; the others are listed so the form keeps its final shape.
 import {computed, reactive, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useMutation, useQuery} from '@tanstack/vue-query'
 import {AlertTriangle} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {bytes} from '@/lib/format'
+import {useComponentVersions} from '@/lib/versions'
 import Modal from '@/components/ui/Modal.vue'
 import Field from '@/components/ui/Field.vue'
 import Input from '@/components/ui/Input.vue'
@@ -17,11 +18,7 @@ const open = defineModel<boolean>('open', {required: true})
 const router = useRouter()
 
 const opts = useQuery({queryKey: ['deployments.formOptions'], queryFn: () => trpc.deployments.formOptions.query(), enabled: open})
-const versions = useQuery({
-  queryKey: ['deploySettings.versions', 'backend'],
-  queryFn: () => trpc.deploySettings.versions.query({component: 'backend'}),
-  enabled: open,
-})
+const versions = useComponentVersions(() => (opts.data.value?.components ?? []).filter((c) => c.deployable).map((c) => c.key), open)
 
 const form = reactive({codename: '', displayName: '', serverId: '', clusterId: ''})
 const picked = reactive<Record<string, {on: boolean; version: string}>>({})
@@ -35,11 +32,19 @@ watch(
   },
   {immediate: true},
 )
+// Each component starts on its newest release. One with no release yet starts unticked.
 watch(
-  () => versions.data.value?.versions[0],
-  (v) => {
-    if (v && picked.backend && !picked.backend.version) picked.backend.version = v
+  () => versions.data.value,
+  (vs) => {
+    if (!vs) return
+    for (const [key, v] of Object.entries(vs)) {
+      const p = picked[key]
+      if (!p || p.version) continue
+      if (v.versions[0]) p.version = v.versions[0]
+      else p.on = false
+    }
   },
+  {immediate: true},
 )
 
 const codename = computed(() => form.codename.toLowerCase().trim())
@@ -48,6 +53,11 @@ const server = computed(() => opts.data.value?.servers.find((s) => s.id === form
 const chosen = computed(() =>
   (opts.data.value?.components ?? []).filter((c) => c.deployable && picked[c.key]?.on).map((c) => ({key: c.key, version: picked[c.key]!.version})),
 )
+const frontendWithoutApi = computed(() => {
+  const comps = opts.data.value?.components ?? []
+  const on = chosen.value.map((c) => comps.find((x) => x.key === c.key)?.kind)
+  return on.includes('spa') && !on.includes('api')
+})
 const blockers = computed(() => {
   const o = opts.data.value
   if (!o) return []
@@ -67,6 +77,7 @@ const canSubmit = computed(
     form.clusterId &&
     chosen.value.length &&
     chosen.value.every((c) => c.version) &&
+    !frontendWithoutApi.value &&
     !blockers.value.length,
 )
 
@@ -137,13 +148,16 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
                 :disabled="!picked[c.key]!.on"
               >
                 <option value="" disabled>version</option>
-                <option v-for="v in versions.data.value?.versions ?? []" :key="v" :value="v">{{ v }}</option>
+                <option v-for="v in versions.data.value?.[c.key]?.versions ?? []" :key="v" :value="v">{{ v }}</option>
               </select>
             </template>
             <Badge v-else>not yet</Badge>
           </li>
         </ul>
-        <p v-if="versions.data.value?.error" class="mt-1 text-xs text-bad">{{ versions.data.value.error }}</p>
+        <template v-for="c in opts.data.value.components" :key="c.key">
+          <p v-if="versions.data.value?.[c.key]?.error" class="mt-1 text-xs text-bad">{{ c.name }}: {{ versions.data.value[c.key]!.error }}</p>
+        </template>
+        <p v-if="frontendWithoutApi" class="mt-1 text-xs text-warn">A frontend needs the backend: it talks to the backend's API.</p>
       </div>
 
       <div v-if="confirming" class="rounded-md border border-border bg-muted/60 p-3 text-sm">

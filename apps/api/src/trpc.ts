@@ -10,7 +10,8 @@ export async function createContext({req}: CreateFastifyContextOptions) {
 }
 export type Context = Awaited<ReturnType<typeof createContext>>
 
-const t = initTRPC.context<Context>().create()
+// Stack traces stay on the server: tRPC would otherwise send them to the browser whenever NODE_ENV isn't set.
+const t = initTRPC.context<Context>().create({isDev: process.env.NODE_ENV === 'development'})
 
 export const router = t.router
 
