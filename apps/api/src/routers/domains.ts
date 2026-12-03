@@ -8,6 +8,7 @@ import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {baseZone, loadDeployment, serverNotReady} from '../deploy/deployments.ts'
 import {canonicalHost, checkDns, connectAlias, disconnectAlias, HOSTNAME} from '../deploy/domains.ts'
+import {sameSiteApiHost, suggestedApiHost} from '../deploy/helpers.ts'
 
 const fail = (code: 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT' | 'PRECONDITION_FAILED', message: string): never => {
   throw new TRPCError({code, message})
@@ -47,6 +48,12 @@ export const domainsRouter = router({
       .innerJoin(schema.components, eq(schema.components.id, schema.domainAliases.componentId))
       .where(eq(schema.domainAliases.deploymentId, input.deploymentId))
       .orderBy(schema.domainAliases.createdAt)
+    // A page calls the backend on its own domain (the session cookie only goes there), so a frontend's custom domain
+    // needs a backend name beside it. Names added but not yet connected count, so the hint goes once it's added.
+    const apiHosts = [
+      ...(d.components.find((c) => c.component.kind === 'api')?.link.hostnames ?? []),
+      ...rows.filter((r) => r.component.kind === 'api').map((r) => r.alias.hostname),
+    ]
     return {
       serverIp: d.server.publicIp,
       migrating: await migrating(input.deploymentId),
@@ -61,6 +68,9 @@ export const domainsRouter = router({
           lastCheck: alias.lastCheck,
           target: canonicalHost(link?.hostnames ?? [], zone.domain),
           createdAt: alias.createdAt,
+          /** For a frontend's domain: the backend name it would call, or the one to add (missingApi) if there's none. */
+          apiHost: component.kind === 'api' ? null : sameSiteApiHost(alias.hostname, apiHosts),
+          missingApi: component.kind !== 'api' && !sameSiteApiHost(alias.hostname, apiHosts) ? suggestedApiHost(alias.hostname) : null,
         }
       }),
     }

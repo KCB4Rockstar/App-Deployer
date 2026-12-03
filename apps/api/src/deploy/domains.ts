@@ -7,7 +7,7 @@ import {and, eq} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import type {DomainCheck} from '../db/schema.ts'
 import {type Job, JobError} from './jobs.ts'
-import {baseZone, deployComponent, loadDeployment, refreshBackend} from './deployments.ts'
+import {baseZone, deployComponent, loadDeployment, refreshBackend, refreshFrontends} from './deployments.ts'
 import {isCloudflare} from './helpers.ts'
 
 export const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
@@ -86,7 +86,11 @@ async function setHostnames(deploymentId: string, componentId: string, hostnames
     .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, componentId)))
 }
 
-/** Redeploys the component at its version (Caddy then serves the new name list) and, for a frontend, the backend. */
+/**
+ * Redeploys the component at its version (Caddy then serves the new name list). For a frontend, the backend too,
+ * so it accepts calls from the name; for the backend, the frontends too, so their config.json points pages on the
+ * same domain at it (the session cookie only goes to an API on the page's own site).
+ */
 async function redeploy(job: Job, deploymentId: string, componentKey: string, kind: string, hostname: string, by: string) {
   const d = await loadDeployment(deploymentId)
   const c = d.components.find((x) => x.component.key === componentKey)
@@ -96,6 +100,7 @@ async function redeploy(job: Job, deploymentId: string, componentKey: string, ki
   }
   await deployComponent(job, deploymentId, componentKey, c.link.version, by)
   if (kind !== 'api') await refreshBackend(job, deploymentId, `Letting the backend accept calls from ${hostname}`, by)
+  else await refreshFrontends(job, deploymentId, `Pointing the frontends' pages on the same domain at ${hostname}`, by)
 }
 
 /** Checks the alias's DNS once more, then serves it: adds it to the hostnames and redeploys. Undone if that fails. */

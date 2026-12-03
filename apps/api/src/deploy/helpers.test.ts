@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {defaultWave, isCloudflare, lastDue, nextDue} from './helpers.ts'
+import {defaultWave, isCloudflare, lastDue, nextDue, sameSiteApiHost, suggestedApiHost} from './helpers.ts'
 
 test('nightly due times', () => {
   const now = new Date('2026-12-03T08:30:00Z')
@@ -20,4 +20,13 @@ test('default waves put test clients first', () => {
   assert.equal(defaultWave('testdemo'), 1)
   assert.equal(defaultWave('pilot'), 1)
   assert.equal(defaultWave('tyvm'), 2)
+})
+
+test('same-site API host for a frontend', () => {
+  const api = ['api.pilot.varion.one', 'api.fellaguy.in']
+  assert.equal(sameSiteApiHost('admin.pilot.varion.one', api), 'api.pilot.varion.one')
+  assert.equal(sameSiteApiHost('admintest.fellaguy.in', api), 'api.fellaguy.in')
+  assert.equal(sameSiteApiHost('admin.other.com', api), null)
+  assert.equal(sameSiteApiHost('admintest.fellaguy.in', ['api.pilot.varion.one']), null)
+  assert.equal(suggestedApiHost('admintest.fellaguy.in'), 'api.fellaguy.in')
 })

@@ -13,6 +13,7 @@ import {ensureTenantDatabase, dropDatabase, dropTenantDatabase} from './postgres
 import {backupDeployment} from './backups.ts'
 import {backupTarget} from './spaces.ts'
 import {MANAGED_KEYS, registryCredentials, sharedEnv} from './settings.ts'
+import {sameSiteApiHost} from './helpers.ts'
 
 /** Agents that know the deploy commands. */
 export const DEPLOY_AGENT_SINCE = '0.3.0'
@@ -252,9 +253,16 @@ export async function deployComponent(
     searchIndex: isApi ? (env.SEARCH_INDEX_NAME ?? null) : null,
     migrate: isApi && !opts.rollback,
     drainSeconds: previous ? 30 : 0,
-    siteConfig: isApi ? null : siteConfigFor(d, env),
+    siteConfig: isApi ? null : siteConfigFor(d, env, c.link.hostnames),
   }
-  if (spec.siteConfig) await job.log(`API for this frontend: ${spec.siteConfig.apiUrl}`)
+  if (spec.siteConfig) {
+    await job.log(`API for this frontend: ${spec.siteConfig.apiUrl}`)
+    for (const h of c.link.hostnames) {
+      const own = spec.siteConfig[`apiUrl@${h}`]
+      if (own) await job.log(`  opened on ${h}: ${own}`)
+      else if (h !== c.link.hostnames[0]) await job.log(`! ${h} has no backend address on the same domain, so sign-in there won't work. Add api.${h.split('.').slice(1).join('.')} to the Backend under Custom domains.`)
+    }
+  }
   try {
     await job.agent('deploy', {deploy: spec}, 25 * 60_000)
   } catch (e) {
@@ -349,15 +357,33 @@ function frontendOrigins(d: Awaited<ReturnType<typeof loadDeployment>>, env: Rec
  * config.json for a frontend: the deployment's API address and the titles shown before sign-in. Browsers read
  * this file, so it only ever holds public values.
  */
-function siteConfigFor(d: Awaited<ReturnType<typeof loadDeployment>>, env: Record<string, string>) {
+function siteConfigFor(d: Awaited<ReturnType<typeof loadDeployment>>, env: Record<string, string>, frontHosts: string[]) {
   const api = d.components.find((x) => x.component.kind === 'api')
   const host = api?.link.hostnames[0]
   if (!host) throw new JobError('This deployment has no backend, so the frontend would have no API to talk to')
-  return {
+  const cfg: Record<string, string> = {
     apiUrl: `https://${host}`,
     adminTitle: env.ADMIN_TITLE || d.client.displayName,
     loginTitle: env.ADMIN_LOGIN_PAGE_TITLE || d.client.displayName,
   }
+  // The session cookie is SameSite=Lax, so a page must call an API on its own site. For each address the frontend
+  // is served on, "apiUrl@<address>" names the API address on the same site; the frontend prefers it over apiUrl.
+  // Flat keys because agents only accept string values here.
+  for (const f of frontHosts) {
+    const same = sameSiteApiHost(f, api!.link.hostnames)
+    if (same) cfg[`apiUrl@${f}`] = `https://${same}`
+  }
+  return cfg
+}
+
+/** Redeploys a deployment's frontends at their versions, so config.json lists the backend's current addresses. */
+export async function refreshFrontends(job: Job, deploymentId: string, why: string, by: string) {
+  const d = await loadDeployment(deploymentId)
+  const fronts = d.components.filter((x) => x.component.kind !== 'api' && x.link.version && x.component.image)
+  if (!fronts.length) return
+  await job.log(`
+### ${why}`)
+  for (const f of fronts) await deployComponent(job, deploymentId, f.component.key, f.link.version!, by)
 }
 
 /** What's kept in a deploy's task row: which component and version, never the env or registry password. */

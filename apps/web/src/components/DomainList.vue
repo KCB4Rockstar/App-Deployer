@@ -27,8 +27,9 @@ const reload = () => qc.invalidateQueries({queryKey: ['domains.list']})
 
 const adding = ref(false)
 const form = ref({component: '', hostname: ''})
-function openAdd() {
-  form.value = {component: props.components.find((c) => c.kind === 'spa')?.key ?? props.components[0]?.key ?? '', hostname: ''}
+const apiKey = computed(() => props.components.find((c) => c.kind === 'api')?.key ?? null)
+function openAdd(preset?: {component: string; hostname: string}) {
+  form.value = preset ?? {component: props.components.find((c) => c.kind === 'spa')?.key ?? props.components[0]?.key ?? '', hostname: ''}
   add.reset()
   adding.value = true
 }
@@ -61,7 +62,7 @@ const error = computed(() => add.error.value ?? check.error.value ?? connect.err
 <template>
   <Card title="Custom domains" description="The client's own names, served next to the varion.one ones. The varion.one name stays the main one." flush>
     <template #actions>
-      <Button size="sm" variant="secondary" :disabled="list.data.value?.migrating" @click="openAdd">Add domain</Button>
+      <Button size="sm" variant="secondary" :disabled="list.data.value?.migrating" @click="openAdd()">Add domain</Button>
     </template>
     <p v-if="list.data.value?.migrating" class="px-4 py-3 text-sm text-fg-muted">Domains can be added once the migration is live.</p>
     <p v-else-if="list.data.value && !list.data.value.aliases.length" class="px-4 py-3 text-sm text-fg-muted">None yet.</p>
@@ -97,6 +98,14 @@ const error = computed(() => add.error.value ?? check.error.value ?? connect.err
             On Cloudflare, set the record to "DNS only" (grey cloud).
           </p>
         </div>
+        <div v-if="a.missingApi" class="flex flex-wrap items-center gap-2 rounded-md border border-warn/40 bg-warn/10 p-3 text-xs">
+          <p class="flex-1">
+            Sign-in on {{ a.hostname }} needs the backend on the same domain too, e.g. <span class="font-mono">{{ a.missingApi }}</span>:
+            browsers only send the session cookie to an API on the page's own domain.
+          </p>
+          <Button v-if="apiKey" size="sm" variant="secondary" @click="openAdd({component: apiKey, hostname: a.missingApi})">Add {{ a.missingApi }}</Button>
+        </div>
+        <p v-else-if="a.apiHost" class="text-xs text-fg-muted">Calls the backend at <span class="font-mono">{{ a.apiHost }}</span></p>
         <p v-if="a.lastCheck" class="text-xs" :class="a.lastCheck.ok ? 'text-fg-muted' : 'text-warn'">{{ a.lastCheck.message }} · checked {{ ago(a.lastCheck.at) }}</p>
       </li>
     </ul>

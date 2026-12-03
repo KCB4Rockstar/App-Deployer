@@ -31,3 +31,30 @@ export const isCloudflare = (ip: string) => CLOUDFLARE.some((c) => inCidr(ip, c)
 
 /** Which wave a client goes in by default: test and demo clients first. */
 export const defaultWave = (codename: string) => (/demo|test|pilot|staging/.test(codename) ? 1 : 2)
+
+/** How many trailing labels two hostnames share: admin.pilot.varion.one and api.pilot.varion.one share 3. */
+const sharedLabels = (a: string, b: string) => {
+  const x = a.split('.').reverse()
+  const y = b.split('.').reverse()
+  let n = 0
+  while (n < x.length && n < y.length && x[n] === y[n]) n++
+  return n
+}
+
+/**
+ * The API hostname a frontend opened on `front` should call: one on the same site, so the browser sends the
+ * session cookie (it's SameSite=Lax). Of the API's hostnames, the one sharing the most trailing labels with `front`
+ * (at least the domain and its suffix); null if none is on the same site.
+ */
+export function sameSiteApiHost(front: string, apiHosts: string[]) {
+  let best: string | null = null
+  let bestN = 1
+  for (const h of apiHosts) {
+    const n = sharedLabels(front, h)
+    if (n > bestN) [best, bestN] = [h, n]
+  }
+  return best
+}
+
+/** The API name to suggest next to a frontend's custom domain: admin.clientdomain.com → api.clientdomain.com. */
+export const suggestedApiHost = (front: string) => 'api.' + front.split('.').slice(1).join('.')
