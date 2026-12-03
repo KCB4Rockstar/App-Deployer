@@ -24,8 +24,8 @@ import {
 } from '../deploy/deployments.ts'
 import {backupTarget} from '../deploy/spaces.ts'
 
-/** Components the dashboard can deploy in this milestone. The form takes a list so more can be added. */
-const DEPLOYABLE = new Set(['backend', 'admin'])
+/** Components the dashboard can deploy (each also needs an image). csr joins once its repo has a release pipeline. */
+const DEPLOYABLE = new Set(['backend', 'admin', 'inventory-assistant'])
 
 type Ctx = {user: {id: string; email: string}; ip: string}
 
@@ -42,7 +42,7 @@ function containersFor(inventory: typeof schema.servers.$inferSelect.inventory, 
   return inventory?.deployments?.filter((c) => c.code === code) ?? []
 }
 
-async function startDeploy(ctx: Ctx, deploymentId: string, component: string, version: string) {
+async function startDeploy(ctx: Ctx, deploymentId: string, component: string, version: string, rollback = false) {
   const d = await deploymentOrThrow(deploymentId)
   const notReady = serverNotReady(d.server)
   if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
@@ -54,9 +54,9 @@ async function startDeploy(ctx: Ctx, deploymentId: string, component: string, ve
       args: deploySummary(d.client.codename, component, version),
       requestedBy: ctx.user.email,
     },
-    (job) => deployComponent(job, deploymentId, component, version, ctx.user.email),
+    (job) => deployComponent(job, deploymentId, component, version, ctx.user.email, {rollback}),
   )
-  await audit(ctx.user, 'deployment.deploy', `deployment:${deploymentId}`, {component, version, task: r.taskId}, ctx.ip)
+  await audit(ctx.user, rollback ? 'deployment.rollback' : 'deployment.deploy', `deployment:${deploymentId}`, {component, version, task: r.taskId}, ctx.ip)
   return r
 }
 
@@ -151,6 +151,7 @@ export const deploymentsRouter = router({
     return {
       id: d.deployment.id,
       status: d.deployment.status,
+      pinned: d.deployment.pinned,
       createdAt: d.deployment.createdAt,
       databaseName: d.deployment.databaseName,
       clusterName: cluster?.name ?? null,
@@ -168,6 +169,7 @@ export const deploymentsRouter = router({
         kind: c.component.kind,
         deployable: DEPLOYABLE.has(c.component.key) && !!c.component.image,
         version: c.link.version,
+        previousVersion: c.link.previousVersion,
         deployedAt: c.link.deployedAt,
         hostnames: c.link.hostnames,
       })),
@@ -333,6 +335,21 @@ export const deploymentsRouter = router({
   deploy: protectedProcedure
     .input(z.object({id: z.string().uuid(), component: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)}))
     .mutation(({ctx, input}) => startDeploy(ctx, input.id, input.component, input.version)),
+
+  /** A pinned client is left out of rollouts, so it stays on the versions it has until updated by hand. */
+  setPinned: protectedProcedure.input(z.object({id: z.string().uuid(), pinned: z.boolean()})).mutation(async ({ctx, input}) => {
+    await db.update(schema.deployments).set({pinned: input.pinned}).where(eq(schema.deployments.id, input.id))
+    await audit(ctx.user, input.pinned ? 'deployment.pin' : 'deployment.unpin', `deployment:${input.id}`, {}, ctx.ip)
+  }),
+
+  /** Goes back to the version a component ran before its last update, without running database migrations. */
+  rollback: protectedProcedure.input(z.object({id: z.string().uuid(), component: z.string()})).mutation(async ({ctx, input}) => {
+    const d = await deploymentOrThrow(input.id)
+    const c = d.components.find((x) => x.component.key === input.component)
+    if (!c?.link.previousVersion || c.link.previousVersion === c.link.version)
+      throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'There is no earlier version to go back to'})
+    return startDeploy(ctx, input.id, input.component, c.link.previousVersion, true)
+  }),
 
   action: protectedProcedure
     .input(z.object({id: z.string().uuid(), component: z.string(), action: z.enum(['restart', 'stop', 'start'])}))

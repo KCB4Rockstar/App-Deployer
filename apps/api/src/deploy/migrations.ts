@@ -110,6 +110,8 @@ export type LegacyApp = {
   cwd: string | null
   apiHost: string | null
   adminHost: string | null
+  /** The inventory assistant's site (via.<code>...), moved along with the rest. */
+  viaHost: string | null
 }
 
 /** The pm2 apps of a server's inventory that look like client backends, matched to their nginx hostnames. */
@@ -122,9 +124,24 @@ export function legacyApps(inventory: Pick<Inventory, 'pm2' | 'nginx'> | null): 
       const proxied = p.port ? sites.filter((s) => s.proxyPass && new RegExp(`:${p.port}/?$`).test(s.proxyPass)) : []
       const api = proxied.find((s) => s.ssl) ?? proxied[0]
       const apiHost = api?.serverNames[0] ?? null
-      const adminGuess = apiHost?.startsWith('api.') ? 'admin.' + apiHost.slice(4) : null
-      const adminHost = adminGuess && sites.some((s) => s.serverNames.includes(adminGuess)) ? adminGuess : null
-      return {pm2Name: p.name, status: p.status, port: p.port, cwd: p.cwd, apiHost, adminHost}
+      // The frontends sit next to the API: api.nssc.varion.one -> admin.nssc.varion.one, via.nssc.varion.one
+      // (inventory-assistant.<domain> on some clients' own domains).
+      const sibling = (...prefixes: string[]) => {
+        for (const prefix of prefixes) {
+          const guess = apiHost?.startsWith('api.') ? `${prefix}.${apiHost.slice(4)}` : null
+          if (guess && sites.some((s) => s.serverNames.includes(guess))) return guess
+        }
+        return null
+      }
+      return {
+        pm2Name: p.name,
+        status: p.status,
+        port: p.port,
+        cwd: p.cwd,
+        apiHost,
+        adminHost: sibling('admin'),
+        viaHost: sibling('via', 'inventory-assistant'),
+      }
     })
 }
 
@@ -178,10 +195,32 @@ async function useSettings(m: typeof schema.migrations.$inferSelect, side: 'live
   }
 }
 
+/** After a switch, the client's own hostnames are listed as its custom domains, already served. */
+async function recordCustomDomains(m: typeof schema.migrations.$inferSelect, custom: string[], by: string) {
+  const comps = await db.select({id: schema.components.id, key: schema.components.key}).from(schema.components)
+  for (const [key, hosts] of Object.entries(m.liveHostnames)) {
+    const componentId = comps.find((c) => c.key === key)?.id
+    if (!componentId) continue
+    for (const hostname of hosts.filter((h) => custom.includes(h)))
+      await db
+        .insert(schema.domainAliases)
+        .values({deploymentId: m.deploymentId, componentId, hostname, status: 'active', activatedAt: new Date(), createdBy: by})
+        .onConflictDoNothing()
+  }
+}
+
 type DnsChange = {host: string; from?: string; to: string}
 
-/** Points A records at a new address (and/or sets their TTL). Hosts outside the managed zone are listed to do by hand. */
-async function pointDns(job: Job, hosts: string[], change: {from: string | null; to: string | null; ttl: number; strict?: boolean}) {
+/**
+ * Points A records at a new address (and/or sets their TTL). Hosts outside the managed zone are listed to do by hand.
+ * `create`: a host in the zone with no record at all gets one (the varion.one name of a client that had only its
+ * own domain).
+ */
+async function pointDns(
+  job: Job,
+  hosts: string[],
+  change: {from: string | null; to: string | null; ttl: number; strict?: boolean; create?: boolean},
+) {
   const zone = await baseZone()
   const {token} = await providerToken(zone.providerId)
   const records = await digitalocean.records(token, zone.domain)
@@ -193,6 +232,11 @@ async function pointDns(job: Job, hosts: string[], change: {from: string | null;
     }
     const name = host.slice(0, -(zone.domain.length + 1))
     const matching = records.filter((r) => r.name === name && r.type === 'A' && (!change.from || r.data === change.from))
+    if (!matching.length && change.create && change.to && !records.some((r) => r.name === name)) {
+      await digitaloceanWrite.createRecord(token, zone.domain, {type: 'A', name, data: change.to, ttl: change.ttl})
+      await job.log(`Created DNS ${host} → ${change.to} (TTL ${change.ttl}s)`)
+      continue
+    }
     if (!matching.length) {
       if (change.strict) throw new JobError(`${host} has no A record pointing at ${change.from}, so its DNS can't be moved; check it in DigitalOcean`)
       await job.log(`! No A record for ${host}${change.from ? ` pointing at ${change.from}` : ''}; left alone`)
@@ -282,6 +326,8 @@ export async function switchOver(job: Job, migrationId: string, by: string) {
   const [source] = await db.select().from(schema.servers).where(eq(schema.servers.id, m.sourceServerId))
   if (!source?.publicIp || !d.server.publicIp) throw new JobError('Both servers need a public IP')
   const liveHosts = Object.values(m.liveHostnames).flat()
+  const zone = await baseZone()
+  const custom = liveHosts.filter((h) => !h.endsWith('.' + zone.domain))
   await job.log(`## Switching ${d.client.codename} from ${source.name} to ${d.server.name}`)
 
   await job.log(`\n### Stopping the old backend (pm2 app ${m.pm2Name} on ${source.name})`)
@@ -297,7 +343,8 @@ export async function switchOver(job: Job, migrationId: string, by: string) {
 
     await job.log('\n### DNS')
     dnsMoved = true
-    await pointDns(job, liveHosts, {from: source.publicIp, to: d.server.publicIp, ttl: 60, strict: true})
+    // The client's own domains (custom) are theirs to change; they're listed at the end.
+    await pointDns(job, liveHosts.filter((h) => !custom.includes(h)), {from: source.publicIp, to: d.server.publicIp, ttl: 60, strict: true, create: true})
 
     await setHostnames(m.deploymentId, m.liveHostnames)
     for (const c of d.components) {
@@ -314,6 +361,17 @@ export async function switchOver(job: Job, migrationId: string, by: string) {
     throw new JobError(
       `The switch failed, so the old backend was started again and DNS left on ${source.name}: ${(e as Error).message}. Refresh staging before trying again.`,
     )
+  }
+
+  // The client's own names are now served here and shown as custom domains, but their DNS is the client's to change.
+  if (custom.length) {
+    await recordCustomDomains(m, custom, by)
+    await job.log('\n### Your own domains: change these now at their DNS provider')
+    for (const [key, hosts] of Object.entries(m.liveHostnames)) {
+      const target = hosts.find((h) => h.endsWith('.' + zone.domain))
+      for (const h of hosts.filter((x) => custom.includes(x)))
+        await job.log(`! ${h} (${key}): CNAME → ${target ?? d.server.publicIp}, or an A record → ${d.server.publicIp}. Until then it reaches ${source.name}, where the app is stopped.`)
+    }
   }
 
   await job.log('\n### Cleaning up staging')

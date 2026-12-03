@@ -46,6 +46,28 @@ const save = useMutation({
   },
 })
 const configured = computed(() => !!cfg.value?.hasSecret && !!cfg.value.bucket)
+
+// ---- nightly: the hour is stored in UTC and shown in this browser's time
+const toLocal = (hUtc: number) => new Date(Date.UTC(2000, 0, 1, hUtc)).getHours()
+const toUtc = (hLocal: number) => new Date(2000, 0, 1, hLocal).getUTCHours()
+const hourLabel = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const nightly = reactive({enabled: false, hourLocal: 2, keepDays: 14})
+const nightlyEditing = ref(false)
+function editNightly() {
+  const n = cfg.value!.nightly
+  Object.assign(nightly, {enabled: n.enabled || !configured.value ? n.enabled : true, hourLocal: toLocal(n.hourUtc), keepDays: n.keepDays})
+  saveNightly.reset()
+  nightlyEditing.value = true
+}
+const saveNightly = useMutation({
+  mutationFn: () => trpc.deploySettings.setNightly.mutate({enabled: nightly.enabled, hourUtc: toUtc(nightly.hourLocal), keepDays: nightly.keepDays}),
+  onSuccess: () => {
+    nightlyEditing.value = false
+    qc.invalidateQueries({queryKey: ['deploySettings.get']})
+    qc.invalidateQueries({queryKey: ['backups.list']})
+  },
+})
 </script>
 
 <template>
@@ -85,6 +107,44 @@ const configured = computed(() => !!cfg.value?.hasSecret && !!cfg.value.bucket)
         <p v-if="save.error.value" class="col-span-2 text-sm text-bad">{{ errorMessage(save.error.value) }}</p>
       </form>
     </template>
+  </Card>
+
+  <Card
+    v-if="q.data.value && configured"
+    title="Nightly backups"
+    description="Every client with a database is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted; other backups are only deleted by hand."
+  >
+    <div v-if="!nightlyEditing" class="flex flex-wrap items-center gap-3 text-sm">
+      <template v-if="cfg!.nightly.enabled">
+        <Badge tone="ok">on</Badge>
+        <span>From {{ hourLabel(toLocal(cfg!.nightly.hourUtc)) }} <span class="text-fg-muted">({{ zone }})</span>, kept {{ cfg!.nightly.keepDays }} days</span>
+        <span v-if="cfg!.nightly.next" class="text-xs text-fg-muted">next {{ new Date(cfg!.nightly.next).toLocaleString() }}</span>
+      </template>
+      <template v-else>
+        <Badge tone="warn">off</Badge>
+        <span class="text-fg-muted">Clients are only backed up before updates, restores, deletes and migrations, or by hand.</span>
+      </template>
+      <Button size="sm" variant="secondary" class="ml-auto" @click="editNightly">Change</Button>
+    </div>
+    <form v-else class="flex flex-wrap items-end gap-4 text-sm" @submit.prevent="saveNightly.mutate()">
+      <label class="flex items-center gap-2 pb-2"><input v-model="nightly.enabled" type="checkbox" />Back up every night</label>
+      <Field label="Starting at" :hint="zone">
+        <select v-model.number="nightly.hourLocal" class="h-9 rounded-md border border-border bg-panel px-2 text-sm" :disabled="!nightly.enabled">
+          <option v-for="h in 24" :key="h - 1" :value="h - 1">{{ hourLabel(h - 1) }}</option>
+        </select>
+      </Field>
+      <Field label="Keep for (days)">
+        <div class="w-24"><Input v-model.number="nightly.keepDays" type="number" min="1" max="365" :disabled="!nightly.enabled" /></div>
+      </Field>
+      <div class="flex gap-2 pb-0.5">
+        <Button type="submit" :loading="saveNightly.isPending.value" :disabled="!(nightly.keepDays >= 1)">Save</Button>
+        <Button type="button" variant="ghost" @click="nightlyEditing = false">Cancel</Button>
+      </div>
+      <p class="w-full text-xs text-fg-muted">
+        Backups start within six hours of this time; a client that fails is tried again the next night. Lowering the days deletes older nightly backups straight away.
+      </p>
+      <p v-if="saveNightly.error.value" class="w-full text-sm text-bad">{{ errorMessage(saveNightly.error.value) }}</p>
+    </form>
   </Card>
 
   <Card v-if="list.data.value?.length" title="All backups" description="Every client's successful backups, including clients that have been deleted. Restore from the client's own page." flush>

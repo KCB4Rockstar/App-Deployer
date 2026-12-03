@@ -88,7 +88,10 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
             <td class="px-4 py-2 font-mono text-xs">{{ a.pm2Name }}<span v-if="a.port" class="text-fg-muted"> :{{ a.port }}</span></td>
             <td class="px-3 py-2"><Badge :tone="a.status === 'online' ? 'ok' : 'warn'">{{ a.status }}</Badge></td>
             <td class="px-3 py-2 font-mono text-xs">{{ a.apiHost ?? '—' }}</td>
-            <td class="px-3 py-2 font-mono text-xs">{{ a.adminHost ?? '—' }}</td>
+            <td class="px-3 py-2 font-mono text-xs">
+              {{ a.adminHost ?? '—' }}
+              <div v-if="a.viaHost" class="text-fg-muted">+ {{ a.viaHost }}</div>
+            </td>
             <td class="px-4 py-1.5 text-right whitespace-nowrap">
               <RouterLink v-if="a.migration" :to="`/clients/${a.migration.codename}`">
                 <Badge :tone="STAGE[a.migration.stage]!.tone">{{ STAGE[a.migration.stage]!.label }}</Badge>

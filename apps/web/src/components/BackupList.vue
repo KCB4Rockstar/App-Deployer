@@ -41,6 +41,8 @@ const TRIGGERS: Record<string, string> = {
   'pre-restore': 'Before restore',
   'pre-staging': 'For staging',
   'pre-cutover': 'Before cutover',
+  'pre-update': 'Before update',
+  nightly: 'Nightly',
 }
 const trigger = (r: string) => TRIGGERS[r] ?? r
 

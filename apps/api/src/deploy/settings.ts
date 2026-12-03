@@ -29,6 +29,7 @@ export const MANAGED_KEYS = new Set([
   'SEARCHKEY',
   'SEARCH_INDEX_NAME',
   'ADMIN_URI',
+  'CORS_ORIGINS',
   'PORT',
   'NODE_ENV',
 ])

@@ -11,6 +11,7 @@ import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
 import {ensureTenantDatabase, dropDatabase, dropTenantDatabase} from './postgres.ts'
 import {backupDeployment} from './backups.ts'
+import {backupTarget} from './spaces.ts'
 import {MANAGED_KEYS, registryCredentials, sharedEnv} from './settings.ts'
 
 /** Agents that know the deploy commands. */
@@ -210,7 +211,19 @@ export async function provision(job: Job, deploymentId: string, versions: Record
 
 // ---- deploy
 
-export async function deployComponent(job: Job, deploymentId: string, componentKey: string, version: string, _by: string) {
+/**
+ * Deploys one component at a version. Updating a backend to another version first backs up its database, since the
+ * new version's migrations run on it. A rollback (`rollback: true`) redeploys an earlier version without running
+ * migrations: the database stays as it is, which the backend's expand/contract migrations allow.
+ */
+export async function deployComponent(
+  job: Job,
+  deploymentId: string,
+  componentKey: string,
+  version: string,
+  by: string,
+  opts: {rollback?: boolean} = {},
+) {
   const d = await loadDeployment(deploymentId)
   const c = d.components.find((x) => x.component.key === componentKey)
   if (!c) throw new JobError(`${componentKey} isn't part of this deployment`)
@@ -219,10 +232,11 @@ export async function deployComponent(job: Job, deploymentId: string, componentK
   if (!registry) throw new JobError('No GHCR pull token. Add one in Settings → Deploy.')
 
   const previous = c.link.version
-  await setStatus(deploymentId, 'deploying')
-  await job.log(`\n## Deploying ${c.component.name} ${version}${previous ? ` (was ${previous})` : ''}`)
-  const env = await deploymentEnv(deploymentId)
   const isApi = c.component.kind === 'api'
+  await job.log(`\n## ${opts.rollback ? 'Rolling back' : 'Deploying'} ${c.component.name} ${version}${previous ? ` (was ${previous})` : ''}`)
+  if (isApi && previous && previous !== version && !opts.rollback) await backupBeforeUpdate(job, d, c.component.name, previous, version, by)
+  await setStatus(deploymentId, 'deploying')
+  const env = await deploymentEnv(deploymentId)
   if (!isApi && compareVersions(d.server.agentVersion ?? '0', SPA_AGENT_SINCE) < 0)
     throw new JobError(`Deploying frontends needs agent ${SPA_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
   const spec: DeploySpec = {
@@ -233,10 +247,10 @@ export async function deployComponent(job: Job, deploymentId: string, componentK
     version,
     hostnames: c.link.hostnames,
     // A frontend gets no server environment: everything it needs is public and goes in config.json.
-    env: isApi ? env : {},
+    env: isApi ? {...env, ...frontendOrigins(d, env)} : {},
     registry: {server: 'ghcr.io', ...registry},
     searchIndex: isApi ? (env.SEARCH_INDEX_NAME ?? null) : null,
-    migrate: isApi,
+    migrate: isApi && !opts.rollback,
     drainSeconds: previous ? 30 : 0,
     siteConfig: isApi ? null : siteConfigFor(d, env),
   }
@@ -251,10 +265,38 @@ export async function deployComponent(job: Job, deploymentId: string, componentK
   }
   await db
     .update(schema.deploymentComponents)
-    .set({version, deployedAt: new Date()})
+    .set({
+      version,
+      deployedAt: new Date(),
+      // After a rollback there's nothing earlier to go back to; the newer version is still in the version list.
+      previousVersion: opts.rollback ? null : previous && previous !== version ? previous : c.link.previousVersion,
+    })
     .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, c.component.id)))
   await setStatus(deploymentId, 'healthy')
   await job.log(`✓ ${c.component.name} ${version} is live on https://${c.link.hostnames[0]}`)
+}
+
+/**
+ * The backup before an update. Skipped while the client is mid-migration (the migration takes its own, and the
+ * settings may point at the staging copy) and, with a warning, when no backup bucket is set up. A backup that fails
+ * stops the update.
+ */
+async function backupBeforeUpdate(
+  job: Job,
+  d: Awaited<ReturnType<typeof loadDeployment>>,
+  name: string,
+  from: string,
+  to: string,
+  by: string,
+) {
+  if (!d.deployment.dbClusterId || !d.deployment.databaseName) return
+  const [migrating] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, d.deployment.id))
+  if (migrating && migrating.stage !== 'live') return
+  if (!(await backupTarget())) {
+    await job.log('! No backup bucket is set up (Settings → Deploy → Backups), so the database is NOT backed up before this update')
+    return
+  }
+  await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${name} from ${from} to ${to}`)
 }
 
 /** Adds a component to a running deployment: its DNS record, then its first deploy. Safe to run again. */
@@ -267,6 +309,40 @@ export async function addComponent(job: Job, deploymentId: string, componentKey:
   await job.log('\n### DNS')
   await ensureDns(job, c.link.hostnames, d.server.publicIp)
   await deployComponent(job, deploymentId, componentKey, version, by)
+  // The backend only accepts browser calls from the frontend addresses it was started with, so a new frontend
+  // needs the backend redeployed (same version, so no backup) before it can sign in.
+  if (c.component.kind !== 'api') await refreshBackend(job, deploymentId, `Letting the backend accept calls from ${c.link.hostnames[0]}`, by)
+}
+
+/** Redeploys a deployment's backend at the version it runs, so it picks up new frontend addresses. */
+export async function refreshBackend(job: Job, deploymentId: string, why: string, by: string) {
+  const d = await loadDeployment(deploymentId)
+  const api = d.components.find((x) => x.component.kind === 'api')
+  if (!api?.link.version) return
+  await job.log(`\n### ${why}`)
+  await deployComponent(job, deploymentId, api.component.key, api.link.version, by)
+}
+
+/** The backend setting that names each frontend's address; the backend allows browser calls (CORS) from these. */
+const ORIGIN_KEYS: Record<string, string> = {admin: 'ADMIN_URI', 'inventory-assistant': 'VIA_URI', csr: 'CSR_URI'}
+
+/**
+ * The frontend addresses a backend is deployed with, taken from where each frontend is actually served. A stored
+ * value is kept when it's one of the frontend's hostnames (a custom domain, say); otherwise the first hostname is
+ * used, which covers a frontend added later and a migration's staging names. CORS_ORIGINS lists every frontend
+ * hostname, custom domains included; backends from 0.9.2 read it, older ones only know the three single values.
+ */
+function frontendOrigins(d: Awaited<ReturnType<typeof loadDeployment>>, env: Record<string, string>) {
+  const out: Record<string, string> = {}
+  const all = d.components.filter((c) => c.component.kind !== 'api').flatMap((c) => c.link.hostnames.map((h) => `https://${h}`))
+  if (all.length) out.CORS_ORIGINS = all.join(',')
+  for (const c of d.components) {
+    const key = ORIGIN_KEYS[c.component.key]
+    const first = c.link.hostnames[0]
+    if (!key || !first) continue
+    out[key] = env[key] && c.link.hostnames.includes(env[key]) ? env[key] : first
+  }
+  return out
 }
 
 /**

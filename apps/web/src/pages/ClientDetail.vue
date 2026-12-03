@@ -3,7 +3,7 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {ExternalLink, Eye, EyeOff, Play, RotateCw, Square, Trash2, Rocket} from 'lucide-vue-next'
+import {ExternalLink, Eye, EyeOff, Play, RotateCw, Square, Trash2, Rocket, Undo2} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, duration} from '@/lib/format'
 import {taskLabel, taskTone} from '@/lib/tasks'
@@ -17,6 +17,7 @@ import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
 import BackupList from '@/components/BackupList.vue'
 import MigrationPanel from '@/components/MigrationPanel.vue'
+import DomainList from '@/components/DomainList.vue'
 
 const props = defineProps<{codename: string}>()
 const route = useRoute()
@@ -57,6 +58,7 @@ function reload() {
   qc.invalidateQueries({queryKey: ['deployments.settings']})
   qc.invalidateQueries({queryKey: ['backups.list']})
   qc.invalidateQueries({queryKey: ['migrations.get']})
+  qc.invalidateQueries({queryKey: ['domains.list']})
 }
 
 // ---- tasks
@@ -114,6 +116,20 @@ const add = useMutation({
   mutationFn: (key: string) => trpc.deployments.addComponent.mutate({id: d.data.value!.id, component: key, version: pick[key]!}),
   onSuccess: started,
 })
+const rollingBack = ref<{key: string; name: string; kind: string; version: string | null; previousVersion: string | null} | null>(null)
+const rollbackOpen = computed({
+  get: () => !!rollingBack.value,
+  set: (v) => {
+    if (!v) rollingBack.value = null
+  },
+})
+const rollback = useMutation({
+  mutationFn: () => trpc.deployments.rollback.mutate({id: d.data.value!.id, component: rollingBack.value!.key}),
+  onSuccess: (r) => {
+    rollingBack.value = null
+    started(r)
+  },
+})
 const actionError = computed(() => deploy.error.value ?? action.error.value ?? reprovision.error.value ?? add.error.value)
 const frontendHealth = (key: string) => health.data.value?.frontends.find((f) => f.key === key) ?? null
 const live = (key: string) => d.data.value?.containers.find((c) => c.component === key && c.live) ?? null
@@ -162,6 +178,12 @@ const backupNow = useMutation({
     backupOpen.value = false
     started(r)
   },
+})
+
+// ---- pinned: left out of rollouts
+const setPinned = useMutation({
+  mutationFn: (pinned: boolean) => trpc.deployments.setPinned.mutate({id: d.data.value!.id, pinned}),
+  onSettled: reload,
 })
 
 // ---- removal
@@ -238,6 +260,16 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 <Button v-if="!neverDeployed" size="sm" :disabled="!pick[c.key] || !!running || !d.data.value.server.online" :loading="deploy.isPending.value" @click="deploy.mutate(c)">
                   <Rocket class="size-3.5" />Deploy
                 </Button>
+                <Button
+                  v-if="c.previousVersion && c.previousVersion !== c.version"
+                  size="sm"
+                  variant="secondary"
+                  :disabled="!!running || !d.data.value.server.online"
+                  :title="`Go back to ${c.previousVersion}, the version before the last update`"
+                  @click="(rollingBack = c), rollback.reset()"
+                >
+                  <Undo2 class="size-3.5" />Roll back to {{ c.previousVersion }}
+                </Button>
                 <template v-if="c.kind === 'api' && live(c.key)">
                   <Button size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'restart'})"><RotateCw class="size-3.5" />Restart</Button>
                   <Button v-if="live(c.key)!.state === 'running'" size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'stop'})"><Square class="size-3.5" />Stop</Button>
@@ -275,6 +307,13 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <p v-if="actionError" class="px-4 pb-3 text-sm text-bad">{{ errorMessage(actionError) }}</p>
           <p v-else-if="d.data.value.server.notReady" class="px-4 pb-3 text-sm text-warn">{{ d.data.value.server.notReady }}</p>
         </Card>
+
+        <DomainList
+          :deployment-id="d.data.value.id"
+          :components="d.data.value.components"
+          :busy="!!running || !d.data.value.server.online"
+          @started="started"
+        />
 
         <Card title="Environment" description="This deployment's own values and the shared ones it inherits. Changes apply at the next deploy." flush>
           <template #actions>
@@ -371,6 +410,13 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
               </div>
               <span v-if="!d.data.value.containers.length" class="text-xs text-fg-muted">none</span>
             </dd>
+            <dt class="text-fg-muted">Rollouts</dt>
+            <dd class="col-span-2 text-sm">
+              <label class="inline-flex items-center gap-2" title="A pinned client is left out of rollouts and only updated by hand">
+                <input type="checkbox" :checked="d.data.value.pinned" :disabled="setPinned.isPending.value" @change="setPinned.mutate(($event.target as HTMLInputElement).checked)" />
+                Pinned (skipped by rollouts)
+              </label>
+            </dd>
           </dl>
         </Card>
 
@@ -408,6 +454,25 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         </div>
         <p v-if="backupNow.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(backupNow.error.value) }}</p>
       </form>
+    </Modal>
+
+    <Modal v-model:open="rollbackOpen" :title="`Roll ${rollingBack?.name} back to ${rollingBack?.previousVersion}?`">
+      <template v-if="rollingBack">
+        <p class="mb-3 text-sm">
+          {{ rollingBack.name }} goes from <span class="font-mono">{{ rollingBack.version }}</span> back to
+          <span class="font-mono">{{ rollingBack.previousVersion }}</span>. Traffic moves only once it's healthy, so a failed rollback leaves
+          {{ rollingBack.version }} serving.
+        </p>
+        <p v-if="rollingBack.kind === 'api'" class="mb-3 rounded-md border border-warn/40 bg-warn/8 p-3 text-sm">
+          The database is left as it is: the update's migrations aren't undone, and data entered since stays. If you need the data as it was
+          before the update, restore the "Before update" backup under Backups afterwards.
+        </p>
+        <div class="flex gap-2">
+          <Button :loading="rollback.isPending.value" @click="rollback.mutate()"><Undo2 class="size-4" />Roll back</Button>
+          <Button variant="ghost" @click="rollingBack = null">Cancel</Button>
+        </div>
+        <p v-if="rollback.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(rollback.error.value) }}</p>
+      </template>
     </Modal>
 
     <Modal v-model:open="deleteOpen" :title="`Delete ${d.data.value.client.displayName} (${d.data.value.client.codename})?`">

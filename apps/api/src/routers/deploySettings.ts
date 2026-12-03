@@ -6,6 +6,7 @@ import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {BUCKET_NAME, KEY_PREFIX, SPACES_REGION, backupTarget, checkTarget} from '../deploy/spaces.ts'
+import {nextDue, nightlyConfig, prune, setNightlyConfig} from '../deploy/nightly.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, listTags, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
 
 async function backendImage() {
@@ -33,6 +34,7 @@ export const deploySettingsRouter = router({
         accessKeyId: plain('accessKeyId'),
         hasSecret: bk.some((r) => r.key === 'secretAccessKey'),
         updatedAt: bk.find((r) => r.key === 'secretAccessKey')?.updatedAt ?? null,
+        nightly: await nightlyConfig().then((c) => ({...c, next: c.enabled ? nextDue(new Date(), c.hourUtc).toISOString() : null})),
       },
       registry: {
         username: (() => {
@@ -88,6 +90,18 @@ export const deploySettingsRouter = router({
         await setShared('backup', k, target[k], false, ctx.user.email)
       await setShared('backup', 'secretAccessKey', secretAccessKey, true, ctx.user.email)
       await audit(ctx.user, 'settings.backup', 'settings:backup', {region: input.region, bucket: input.bucket, prefix: input.prefix}, ctx.ip)
+    }),
+
+  /** Turns nightly backups on or off, and sets when they start (an hour in UTC) and how many days they're kept. */
+  setNightly: protectedProcedure
+    .input(z.object({enabled: z.boolean(), hourUtc: z.number().int().min(0).max(23), keepDays: z.number().int().min(1).max(365)}))
+    .mutation(async ({ctx, input}) => {
+      if (input.enabled && !(await backupTarget()))
+        throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket first'})
+      await setNightlyConfig(input, ctx.user.email)
+      await audit(ctx.user, 'settings.nightly', 'settings:backup', input, ctx.ip)
+      // A shorter keep applies straight away rather than at the next hourly check.
+      if (input.enabled) await prune(input.keepDays)
     }),
 
   /** Saves GHCR pull credentials after checking they can list the backend's tags. */

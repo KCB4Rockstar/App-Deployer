@@ -11,6 +11,8 @@ import {deploymentsRouter} from './deployments.ts'
 import {deploySettingsRouter} from './deploySettings.ts'
 import {backupsRouter} from './backups.ts'
 import {migrationsRouter} from './migrations.ts'
+import {domainsRouter} from './domains.ts'
+import {rolloutsRouter} from './rollouts.ts'
 
 export const appRouter = router({
   servers: serversRouter,
@@ -22,6 +24,8 @@ export const appRouter = router({
   deploySettings: deploySettingsRouter,
   backups: backupsRouter,
   migrations: migrationsRouter,
+  domains: domainsRouter,
+  rollouts: rolloutsRouter,
 
   me: protectedProcedure.query(async ({ctx}) => {
     const [{passkeys}] = (await db

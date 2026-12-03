@@ -1,0 +1,1 @@
+ALTER TABLE "deployment_components" ADD COLUMN "previous_version" text;

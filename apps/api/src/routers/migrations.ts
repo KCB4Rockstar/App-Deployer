@@ -129,8 +129,20 @@ export const migrationsRouter = router({
       const components = await db.select().from(schema.components)
       const backend = components.find((c) => c.key === 'backend')!
       const admin = components.find((c) => c.key === 'admin')
-      const parts = [{comp: backend, live: app.apiHost!}, ...(admin && app.adminHost ? [{comp: admin, live: app.adminHost}] : [])]
-      const liveHostnames = Object.fromEntries(parts.map((p) => [p.comp.key, [p.live]]))
+      const via = components.find((c) => c.key === 'inventory-assistant' && c.image)
+      const parts = [
+        {comp: backend, live: app.apiHost!},
+        ...(admin && app.adminHost ? [{comp: admin, live: app.adminHost}] : []),
+        ...(via && app.viaHost ? [{comp: via, live: app.viaHost}] : []),
+      ]
+      // A client on its own domain (api.posecosmetics.co) also gets its varion.one name, which stays the main one;
+      // its own name becomes a custom domain of the new deployment.
+      const liveHostnames = Object.fromEntries(
+        parts.map((p) => [
+          p.comp.key,
+          p.live.endsWith('.' + zone!.domain) ? [p.live] : [`${p.comp.defaultPrefix}.${input.codename}.${zone!.domain}`, p.live],
+        ]),
+      )
       const stagingHostnames = Object.fromEntries(parts.map((p) => [p.comp.key, [`${p.comp.defaultPrefix}.${input.codename}staging.${zone!.domain}`]]))
       const {store, review} = reviewSettings(env, await sharedEnv(), input.codename)
 

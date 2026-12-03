@@ -165,6 +165,8 @@ export const deploymentComponents = pgTable(
       .default(sql`'{}'::text[]`),
     /** The version running now, set when a deploy succeeds. */
     version: text('version'),
+    /** The version it ran before the last change of version: what a rollback goes back to. */
+    previousVersion: text('previous_version'),
     deployedAt: timestamp('deployed_at', {withTimezone: true}),
   },
   (t) => [primaryKey({columns: [t.deploymentId, t.componentId]})],
@@ -252,7 +254,7 @@ export const backups = pgTable('backups', {
   deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
   codename: text('codename').notNull(),
   databaseName: text('database_name').notNull(),
-  reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-staging', 'pre-cutover']}).notNull(),
+  reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-staging', 'pre-cutover', 'pre-update', 'nightly']}).notNull(),
   /** Why it was made: typed by whoever asked for a manual backup, written by the dashboard for automatic ones. */
   description: text('description'),
   /** For a pre-restore backup: the backup that was being restored. */
@@ -310,3 +312,73 @@ export const migrations = pgTable('migrations', {
   createdBy: text('created_by'),
   createdAt: createdAt(),
 })
+
+// ---- custom domains: a client's own hostname served next to its varion.one one
+
+export type DomainCheck = {
+  at: string
+  ok: boolean
+  /** How the name reaches the server: a CNAME to the varion.one name (follows server moves) or an A record. */
+  via: 'cname' | 'a' | null
+  message: string
+}
+
+/**
+ * A client's own hostname (admin.clientdomain.com) for one of its components. The varion.one hostname stays the
+ * canonical one; once the alias's DNS points at the server it's added to the component's hostnames ("active") and
+ * Caddy gets its certificate.
+ */
+export const domainAliases = pgTable(
+  'domain_aliases',
+  {
+    id: id(),
+    deploymentId: uuid('deployment_id')
+      .notNull()
+      .references(() => deployments.id, {onDelete: 'cascade'}),
+    componentId: uuid('component_id')
+      .notNull()
+      .references(() => components.id, {onDelete: 'restrict'}),
+    hostname: text('hostname').notNull(),
+    status: text('status', {enum: ['pending', 'active']}).notNull().default('pending'),
+    lastCheck: jsonb('last_check').$type<DomainCheck>(),
+    activatedAt: timestamp('activated_at', {withTimezone: true}),
+    createdBy: text('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('domain_aliases_hostname').on(t.hostname)],
+)
+
+// ---- rollouts: one component updated to one version across many clients, in waves
+
+export const rollouts = pgTable('rollouts', {
+  id: id(),
+  componentId: uuid('component_id')
+    .notNull()
+    .references(() => components.id, {onDelete: 'restrict'}),
+  version: text('version').notNull(),
+  /** running: working through the waves. paused: stopped by a restart of the dashboard or by hand; can resume. */
+  status: text('status', {enum: ['running', 'paused', 'succeeded', 'failed', 'cancelled']}).notNull().default('running'),
+  error: text('error'),
+  createdBy: text('created_by'),
+  createdAt: createdAt(),
+  finishedAt: timestamp('finished_at', {withTimezone: true}),
+})
+
+export const rolloutTargets = pgTable(
+  'rollout_targets',
+  {
+    rolloutId: uuid('rollout_id')
+      .notNull()
+      .references(() => rollouts.id, {onDelete: 'cascade'}),
+    deploymentId: uuid('deployment_id')
+      .notNull()
+      .references(() => deployments.id, {onDelete: 'cascade'}),
+    wave: integer('wave').notNull(),
+    status: text('status', {enum: ['pending', 'running', 'succeeded', 'failed', 'skipped']}).notNull().default('pending'),
+    fromVersion: text('from_version'),
+    taskId: uuid('task_id').references(() => serverTasks.id, {onDelete: 'set null'}),
+    error: text('error'),
+    finishedAt: timestamp('finished_at', {withTimezone: true}),
+  },
+  (t) => [primaryKey({columns: [t.rolloutId, t.deploymentId]})],
+)
