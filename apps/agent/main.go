@@ -277,7 +277,7 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 				os.Exit(0)
 			}
 		})
-	case "deploy", "componentAction", "removeDeployment", "backupDatabase", "restoreDatabase", "packLegacyFiles", "unpackFiles":
+	case "deploy", "componentAction", "removeDeployment", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles":
 		fn, err := deployCommand(ctx, m)
 		if err != nil {
 			sendLive(result(m.ID, err))
@@ -356,6 +356,9 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 	case m.Name == "packLegacyFiles" && m.Args.PackLegacyFiles != nil:
 		p := *m.Args.PackLegacyFiles
 		return func(out io.Writer) error { return packLegacyFiles(ctx, p, out) }, nil
+	case m.Name == "packFiles" && m.Args.PackFiles != nil:
+		p := *m.Args.PackFiles
+		return func(out io.Writer) error { return packFiles(ctx, p, out) }, nil
 	case m.Name == "unpackFiles" && m.Args.UnpackFiles != nil:
 		u := *m.Args.UnpackFiles
 		return func(out io.Writer) error { return unpackFiles(ctx, u, out) }, nil

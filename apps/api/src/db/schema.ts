@@ -257,7 +257,7 @@ export const backups = pgTable('backups', {
   deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
   codename: text('codename').notNull(),
   databaseName: text('database_name').notNull(),
-  reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-staging', 'pre-cutover', 'pre-update', 'nightly']}).notNull(),
+  reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-staging', 'pre-cutover', 'pre-update', 'pre-move', 'nightly']}).notNull(),
   /** Why it was made: typed by whoever asked for a manual backup, written by the dashboard for automatic ones. */
   description: text('description'),
   /** For a pre-restore backup: the backup that was being restored. */

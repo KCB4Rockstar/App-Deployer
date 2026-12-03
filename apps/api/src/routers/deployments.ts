@@ -9,6 +9,8 @@ import {decryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {isConnected} from '../agent/hub.ts'
 import {startJob} from '../deploy/jobs.ts'
+import {serverBusy} from '../agent/tasks.ts'
+import {moveBlocker, moveDeployment} from '../deploy/moves.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   addComponent,
@@ -380,6 +382,41 @@ export const deploymentsRouter = router({
     }),
 
   /** Deletes the deployment and its database for good. The codename must be typed to confirm. */
+  /** The servers this deployment could move to, each with why it can't right now (null when it can). */
+  moveTargets: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
+    const d = await deploymentOrThrow(input.id)
+    const servers = await db.select().from(schema.servers).orderBy(schema.servers.name)
+    return Promise.all(
+      servers
+        .filter((s) => s.id !== d.server?.id)
+        .map(async (s) => ({
+          id: s.id,
+          name: s.name,
+          publicIp: s.publicIp,
+          blocked: (await moveBlocker(input.id, s)) ?? (!isConnected(s.id) ? "The agent isn't connected" : null),
+        })),
+    )
+  }),
+
+  /** Moves the client's containers, files and DNS to another server. Its database stays on its cluster. */
+  move: protectedProcedure
+    .input(z.object({id: z.string().uuid(), serverId: z.string().uuid(), confirm: z.string()}))
+    .mutation(async ({ctx, input}) => {
+      const d = await deploymentOrThrow(input.id)
+      if (input.confirm !== d.client.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
+      const [target] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId))
+      const blocked = await moveBlocker(input.id, target)
+      if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
+      if (!d.server || !isConnected(d.server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "The current server's agent isn't connected, so the files can't be copied"})
+      if (await serverBusy(d.server.id)) throw new TRPCError({code: 'CONFLICT', message: `Another task is still running on ${d.server.name}`})
+      const r = await startJob(
+        {serverId: input.serverId, deploymentId: input.id, kind: 'move', args: {move: {code: d.client.codename, from: d.server.name, to: target!.name}} as never, requestedBy: ctx.user.email},
+        (job) => moveDeployment(job, input.id, input.serverId, ctx.user.email),
+      )
+      await audit(ctx.user, 'deployment.move', `deployment:${input.id}`, {codename: d.client.codename, from: d.server.name, to: target!.name, task: r.taskId}, ctx.ip)
+      return r
+    }),
+
   remove: protectedProcedure
     .input(z.object({id: z.string().uuid(), confirm: z.string()}))
     .mutation(async ({ctx, input}) => {

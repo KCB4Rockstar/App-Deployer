@@ -163,6 +163,7 @@ export const CommandName = z.enum([
   'readLegacyEnv',
   'pm2Action',
   'packLegacyFiles',
+  'packFiles',
   'unpackFiles',
   'readErrorLogs',
   'listImages',
@@ -281,6 +282,14 @@ export const PackLegacyFiles = z.object({
 })
 export type PackLegacyFiles = z.infer<typeof PackLegacyFiles>
 
+/** packFiles (agents from 0.8.0): the same folders from a deployed backend, to move the client to another server. */
+export const PackFiles = z.object({
+  code: Codename,
+  component: ComponentKey,
+  partSize: z.number().int().min(5 * 1024 * 1024).max(512 * 1024 * 1024),
+  partUrls: z.array(SpacesUrl).min(1).max(2000),
+})
+
 /** unpackFiles: replaces a backend component's client folders with those in a tar.gz (one pre-signed GET URL). */
 export const UnpackFiles = z.object({code: Codename, component: ComponentKey, url: SpacesUrl})
 export type UnpackFiles = z.infer<typeof UnpackFiles>
@@ -334,6 +343,7 @@ export const CommandArgs = z.object({
   readLegacyEnv: ReadLegacyEnv.optional(),
   pm2Action: Pm2Action.optional(),
   packLegacyFiles: PackLegacyFiles.optional(),
+  packFiles: PackFiles.optional(),
   unpackFiles: UnpackFiles.optional(),
   readErrorLogs: ReadErrorLogs.optional(),
   /**

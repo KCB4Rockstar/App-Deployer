@@ -216,7 +216,7 @@ type DnsChange = {host: string; from?: string; to: string}
  * `create`: a host in the zone with no record at all gets one (the varion.one name of a client that had only its
  * own domain).
  */
-async function pointDns(
+export async function pointDns(
   job: Job,
   hosts: string[],
   change: {from: string | null; to: string | null; ttl: number; strict?: boolean; create?: boolean},

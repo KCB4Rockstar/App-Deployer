@@ -35,6 +35,21 @@ type packFilesSpec struct {
 	PartURLs []string `json:"partUrls"`
 }
 
+type packDeployedFilesSpec struct {
+	Code      string   `json:"code"`
+	Component string   `json:"component"`
+	PartSize  int      `json:"partSize"`
+	PartURLs  []string `json:"partUrls"`
+}
+
+func (s packDeployedFilesSpec) validate() error {
+	if !reCode.MatchString(s.Code) || !reCode.MatchString(s.Component) {
+		return errors.New("bad code or component")
+	}
+	// Same part rules as packing a pm2 app's files.
+	return packFilesSpec{Pm2Name: "x", PartSize: s.PartSize, PartURLs: s.PartURLs}.validate()
+}
+
 type unpackFilesSpec struct {
 	Code      string `json:"code"`
 	Component string `json:"component"`
@@ -80,7 +95,19 @@ func packLegacyFiles(ctx context.Context, s packFilesSpec, out io.Writer) error 
 	if p.Cwd == nil || *p.Cwd == "" {
 		return fmt.Errorf("pm2 doesn't report a folder for %s", s.Pm2Name)
 	}
-	cwd := *p.Cwd
+	return packDir(ctx, *p.Cwd, s.PartSize, s.PartURLs, out)
+}
+
+// packFiles uploads a deployed backend's client folders as one tar.gz, to move it to another server. Only reads.
+func packFiles(ctx context.Context, s packDeployedFilesSpec, out io.Writer) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	return packDir(ctx, componentDir(s.Code, s.Component), s.PartSize, s.PartURLs, out)
+}
+
+// packDir streams cwd's client folders as a tar.gz to the pre-signed part URLs.
+func packDir(ctx context.Context, cwd string, partSize int, partURLs []string, out io.Writer) error {
 	fmt.Fprintf(out, "Packing %s from %s (read only)\n", strings.Join(clientFileDirs, ", "), cwd)
 
 	pr, pw := io.Pipe()
@@ -105,7 +132,7 @@ func packLegacyFiles(ctx context.Context, s packFilesSpec, out io.Writer) error 
 		pw.CloseWithError(err)
 	}()
 
-	total, parts, err := uploadStream(ctx, pr, s.PartSize, s.PartURLs, out)
+	total, parts, err := uploadStream(ctx, pr, partSize, partURLs, out)
 	pr.CloseWithError(errors.New("upload stopped"))
 	if err != nil {
 		return err

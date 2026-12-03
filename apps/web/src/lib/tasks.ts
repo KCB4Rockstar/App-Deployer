@@ -22,6 +22,10 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       return (a as {nightly?: unknown}).nightly ? 'Nightly backup' : 'Back up the database'
     case 'migration':
       return 'Migration step (staging, switch over or back)'
+    case 'move': {
+      const m = (a as {move?: {from: string; to: string}}).move
+      return m ? `Move from ${m.from} to ${m.to}` : 'Move to another server'
+    }
     case 'restore':
       return 'Restore the database from a backup'
     case 'domain': {
@@ -42,7 +46,7 @@ const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory'])
 export function taskClient(t: {kind: string; args: CommandArgs | null; client?: string | null}) {
   if (SERVER_KINDS.has(t.kind)) return null
   const a = t.args ?? {}
-  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code ?? (a as {domain?: {code: string}}).domain?.code ?? (a as {nightly?: {code: string}}).nightly?.code ?? '(deleted client)'
+  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code ?? (a as {domain?: {code: string}}).domain?.code ?? (a as {nightly?: {code: string}}).nightly?.code ?? (a as {move?: {code: string}}).move?.code ?? '(deleted client)'
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

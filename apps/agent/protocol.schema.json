@@ -537,6 +537,7 @@
               "readLegacyEnv",
               "pm2Action",
               "packLegacyFiles",
+              "packFiles",
               "unpackFiles",
               "readErrorLogs",
               "listImages",
@@ -894,6 +895,40 @@
                 },
                 "required": [
                   "pm2Name",
+                  "partSize",
+                  "partUrls"
+                ],
+                "additionalProperties": false
+              },
+              "packFiles": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "partSize": {
+                    "type": "integer",
+                    "minimum": 5242880,
+                    "maximum": 536870912
+                  },
+                  "partUrls": {
+                    "minItems": 1,
+                    "maxItems": 2000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9.-]+\\.digitaloceanspaces\\.com\\/"
+                    }
+                  }
+                },
+                "required": [
+                  "code",
+                  "component",
                   "partSize",
                   "partUrls"
                 ],

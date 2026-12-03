@@ -135,17 +135,18 @@ type commandArgs struct {
 	Version string   `json:"version"` // updateAgent
 	Sha256  string   `json:"sha256"`  // updateAgent
 
-	Deploy           *deploySpec          `json:"deploy"`
-	ComponentAction  *componentActionSpec `json:"componentAction"`
-	RemoveDeployment *removeSpec          `json:"removeDeployment"`
-	BackupDatabase   *backupSpec          `json:"backupDatabase"`
-	RestoreDatabase  *restoreSpec         `json:"restoreDatabase"`
-	ReadLegacyEnv    *legacyEnvSpec       `json:"readLegacyEnv"`
-	Pm2Action        *pm2ActionSpec       `json:"pm2Action"`
-	PackLegacyFiles  *packFilesSpec       `json:"packLegacyFiles"`
-	UnpackFiles      *unpackFilesSpec     `json:"unpackFiles"`
-	ReadErrorLogs    *readLogsSpec        `json:"readErrorLogs"`
-	ControlURLs      []string             `json:"controlUrls"` // setControlUrls
+	Deploy           *deploySpec            `json:"deploy"`
+	ComponentAction  *componentActionSpec   `json:"componentAction"`
+	RemoveDeployment *removeSpec            `json:"removeDeployment"`
+	BackupDatabase   *backupSpec            `json:"backupDatabase"`
+	RestoreDatabase  *restoreSpec           `json:"restoreDatabase"`
+	ReadLegacyEnv    *legacyEnvSpec         `json:"readLegacyEnv"`
+	Pm2Action        *pm2ActionSpec         `json:"pm2Action"`
+	PackLegacyFiles  *packFilesSpec         `json:"packLegacyFiles"`
+	PackFiles        *packDeployedFilesSpec `json:"packFiles"`
+	UnpackFiles      *unpackFilesSpec       `json:"unpackFiles"`
+	ReadErrorLogs    *readLogsSpec          `json:"readErrorLogs"`
+	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 
 func strPtr(s string) *string {

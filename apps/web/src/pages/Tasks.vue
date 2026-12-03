@@ -73,6 +73,7 @@ const KIND_LABEL: Record<string, string> = {
   removeDeployment: 'Remove client',
   migration: 'Migration',
   domain: 'Custom domain',
+  move: 'Move to another server',
 }
 
 const qc = useQueryClient()

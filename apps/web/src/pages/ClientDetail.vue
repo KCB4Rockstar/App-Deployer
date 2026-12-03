@@ -3,7 +3,7 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {ExternalLink, Eye, EyeOff, Play, RotateCw, Square, Trash2, Rocket, Undo2} from 'lucide-vue-next'
+import {ExternalLink, Eye, EyeOff, Play, RotateCw, Square, Trash2, Rocket, Undo2, Truck} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, duration} from '@/lib/format'
 import {taskLabel, taskTone} from '@/lib/tasks'
@@ -192,6 +192,30 @@ const setWave = useMutation({
   mutationFn: (wave: number) => trpc.deployments.setRolloutWave.mutate({id: d.data.value!.id, wave}),
   onSettled: reload,
 })
+
+// ---- moving to another server
+const moveOpen = ref(false)
+const moveTo = ref('')
+const moveConfirm = ref('')
+const moveTargets = useQuery({
+  queryKey: computed(() => ['deployments.moveTargets', d.data.value?.id]),
+  queryFn: () => trpc.deployments.moveTargets.query({id: d.data.value!.id}),
+  enabled: computed(() => moveOpen.value && !!d.data.value),
+})
+const moveTarget = computed(() => moveTargets.data.value?.find((t) => t.id === moveTo.value) ?? null)
+const move = useMutation({
+  mutationFn: () => trpc.deployments.move.mutate({id: d.data.value!.id, serverId: moveTo.value, confirm: moveConfirm.value}),
+  onSuccess: (r) => {
+    moveOpen.value = false
+    started(r)
+  },
+})
+function openMove() {
+  moveOpen.value = true
+  moveTo.value = ''
+  moveConfirm.value = ''
+  move.reset()
+}
 
 // ---- removal
 const deleteOpen = ref(false)
@@ -457,6 +481,14 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </ul>
         </Card>
 
+        <Card title="Move to another server">
+          <p class="mb-3 text-sm text-fg-muted">
+            Moves the apps, the client's files and its DNS to another server, at the versions it runs now. The database stays on its cluster. The client is
+            down from when its backend stops here until it runs on the new server.
+          </p>
+          <Button variant="secondary" :disabled="!!running" @click="openMove"><Truck class="size-4" />Move {{ d.data.value.client.codename }}</Button>
+        </Card>
+
         <Card title="Delete client">
           <p class="mb-3 text-sm text-fg-muted">
             Deletes <strong class="text-fg">every app of this client</strong> ({{ d.data.value.components.map((c) => c.name).join(', ') }})
@@ -498,6 +530,44 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         </div>
         <p v-if="rollback.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(rollback.error.value) }}</p>
       </template>
+    </Modal>
+
+    <Modal v-model:open="moveOpen" :title="`Move ${d.data.value.client.codename} off ${d.data.value.server.name}`" wide>
+      <ol class="mb-4 list-decimal space-y-1 pl-5 text-sm text-fg-muted">
+        <li>The new server is let into the database cluster, and the database is backed up.</li>
+        <li>The backend here is stopped: <strong class="text-fg">the client is down from this point</strong>.</li>
+        <li>Its files (public, views, sketches, expenses) are copied to the new server through the backup bucket.</li>
+        <li>DNS moves, then every app is deployed there at the version it runs now.</li>
+        <li>The containers here are removed; the files here are kept until you remove them.</li>
+      </ol>
+      <p class="mb-4 text-sm text-fg-muted">
+        If anything fails before the end, DNS goes back and the client is started here again. Own domains with an A record need changing by hand
+        afterwards (the log lists them). Search results fill in again at the backend's nightly search resync.
+      </p>
+      <p v-if="moveTargets.isLoading.value" class="text-sm text-fg-muted">Checking the servers…</p>
+      <ul v-else class="mb-4 space-y-1.5">
+        <li v-for="t in moveTargets.data.value ?? []" :key="t.id">
+          <label :class="['flex items-start gap-2 rounded-md border p-2 text-sm', t.blocked ? 'border-border opacity-60' : 'cursor-pointer border-border hover:bg-muted', moveTo === t.id && 'border-fg']">
+            <input v-model="moveTo" type="radio" name="move-to" :value="t.id" :disabled="!!t.blocked" class="mt-1" />
+            <span>
+              <span class="font-medium">{{ t.name }}</span> <span class="font-mono text-xs text-fg-muted">{{ t.publicIp }}</span>
+              <span v-if="t.blocked" class="block text-xs text-warn">{{ t.blocked }}</span>
+            </span>
+          </label>
+        </li>
+        <li v-if="moveTargets.data.value && !moveTargets.data.value.length" class="text-sm text-fg-muted">There is no other server.</li>
+      </ul>
+      <template v-if="moveTarget">
+        <p class="mb-2 text-sm">Type <span class="font-mono">{{ d.data.value.client.codename }}</span> to move it to {{ moveTarget.name }}.</p>
+        <Input v-model="moveConfirm" mono autocomplete="off" />
+      </template>
+      <p v-if="move.error.value" class="mt-3 text-sm text-bad">{{ errorMessage(move.error.value) }}</p>
+      <div class="mt-4 flex gap-2">
+        <Button :disabled="!moveTarget || moveConfirm !== d.data.value.client.codename" :loading="move.isPending.value" @click="move.mutate()">
+          <Truck class="size-4" />Move to {{ moveTarget?.name ?? '…' }}
+        </Button>
+        <Button variant="ghost" @click="moveOpen = false">Cancel</Button>
+      </div>
     </Modal>
 
     <Modal v-model:open="deleteOpen" :title="`Delete ${d.data.value.client.displayName} (${d.data.value.client.codename})?`">
