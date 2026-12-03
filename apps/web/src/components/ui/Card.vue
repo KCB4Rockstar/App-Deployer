@@ -11,6 +11,7 @@ defineProps<{title?: string; description?: string; flush?: boolean}>()
       </div>
       <div class="flex shrink-0 items-center gap-2"><slot name="actions" /></div>
     </header>
-    <div :class="flush ? '' : 'p-4'"><slot /></div>
+    <!-- Wide tables scroll sideways on narrow screens instead of squeezing. -->
+    <div :class="flush ? 'overflow-x-auto' : 'p-4'"><slot /></div>
   </section>
 </template>

@@ -64,3 +64,13 @@ body {
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+
+/* The thin bar at the top while a page loads. */
+@keyframes loading {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}

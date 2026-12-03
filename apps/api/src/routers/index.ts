@@ -18,6 +18,7 @@ import {fleetRouter} from './fleet.ts'
 import {metricsRouter} from './metrics.ts'
 import {errorsRouter} from './errors.ts'
 import {cleanupRouter} from './cleanup.ts'
+import {auditRouter} from './audit.ts'
 import {tasksRouter} from './tasks.ts'
 
 export const appRouter = router({
@@ -38,6 +39,7 @@ export const appRouter = router({
   errors: errorsRouter,
   cleanup: cleanupRouter,
   tasks: tasksRouter,
+  auditLog: auditRouter,
 
   me: protectedProcedure.query(async ({ctx}) => {
     const [{passkeys}] = (await db
@@ -67,10 +69,6 @@ export const appRouter = router({
       clusters: clusters?.n ?? 0,
     }
   }),
-
-  audit: protectedProcedure.input(z.object({limit: z.number().int().max(500).default(200)})).query(({input}) =>
-    db.select().from(schema.auditLog).orderBy(desc(schema.auditLog.at)).limit(input.limit),
-  ),
 })
 
 export type AppRouter = typeof appRouter
