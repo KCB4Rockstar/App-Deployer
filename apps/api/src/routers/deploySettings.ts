@@ -7,6 +7,7 @@ import {decryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {BUCKET_NAME, KEY_PREFIX, SPACES_REGION, backupTarget, checkTarget} from '../deploy/spaces.ts'
 import {nextDue, nightlyConfig, prune, setNightlyConfig} from '../deploy/nightly.ts'
+import {github, versionChanges} from '../deploy/changes.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, listTags, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
 
 async function backendImage() {
@@ -43,6 +44,10 @@ export const deploySettingsRouter = router({
         })(),
         hasToken: reg.some((r) => r.key === 'token'),
         updatedAt: reg.find((r) => r.key === 'token')?.updatedAt ?? null,
+      },
+      releaseNotes: {
+        hasToken: reg.some((r) => r.key === 'githubToken'),
+        updatedAt: reg.find((r) => r.key === 'githubToken')?.updatedAt ?? null,
       },
       shared: keys.map((key) => {
         const known = KNOWN_SHARED.find((k) => k.key === key)
@@ -119,6 +124,30 @@ export const deploySettingsRouter = router({
       await setShared('registry', 'token', input.token, true, ctx.user.email)
       await audit(ctx.user, 'settings.registry', 'settings:registry', {username: input.username}, ctx.ip)
       return {versions}
+    }),
+
+  /**
+   * Saves (or with null, removes) a GitHub token that can read the component repos, used only to show what changed
+   * between two versions. Checked against the backend's repo first.
+   */
+  setGithubToken: protectedProcedure.input(z.object({token: z.string().min(10).max(400).nullable()})).mutation(async ({ctx, input}) => {
+    if (input.token === null) await removeShared('registry', 'githubToken')
+    else {
+      const [c] = await db.select({repo: schema.components.repo}).from(schema.components).where(eq(schema.components.key, 'backend'))
+      const res = await github(`/repos/${c?.repo ?? 'Varion-Technologies/vec-core-backend'}/tags?per_page=1`, input.token)
+      if (!res.ok) throw new TRPCError({code: 'BAD_REQUEST', message: `GitHub answered ${res.status}: the token needs read access to the repos' contents.`})
+      await setShared('registry', 'githubToken', input.token, true, ctx.user.email)
+    }
+    await audit(ctx.user, 'settings.github_token', 'settings:registry', {removed: input.token === null}, ctx.ip)
+  }),
+
+  /** The commits between two versions of a component. */
+  changes: protectedProcedure
+    .input(z.object({component: z.string(), from: z.string().regex(/^\d+\.\d+\.\d+$/), to: z.string().regex(/^\d+\.\d+\.\d+$/)}))
+    .query(async ({input}) => {
+      const [c] = await db.select({repo: schema.components.repo}).from(schema.components).where(eq(schema.components.key, input.component))
+      if (!c) throw new TRPCError({code: 'NOT_FOUND'})
+      return versionChanges(c.repo, input.from, input.to)
     }),
 
   /** Release versions of a component's image, newest first. */

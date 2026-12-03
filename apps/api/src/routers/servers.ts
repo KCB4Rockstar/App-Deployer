@@ -10,6 +10,7 @@ import {env} from '../env.ts'
 import {isConnected, sendCommand} from '../agent/hub.ts'
 import {startAgentTask} from '../agent/tasks.ts'
 import {agentRelease, compareVersions} from '../agent/release.ts'
+import {AGENT_CHANGES} from '../agent/changelog.ts'
 
 /** Missing setup steps that can run now. Null when the agent is too old to report setup. */
 function pendingSetup(inventory: Omit<Inventory, 'type'> | null) {
@@ -120,6 +121,43 @@ export const serversRouter = router({
       }
       return startTask(ctx, input.id, 'setup', 'runSetup', {steps})
     }),
+
+  /**
+   * Every server's agent: its version, what updating to the latest would add, and whether now is a safe time to
+   * update it (connected, no task running on it, no rollout running). Updating only restarts vec-agent; pm2 apps and
+   * containers keep running.
+   */
+  agents: protectedProcedure.query(async () => {
+    const release = await agentRelease()
+    const rows = await db.select({id: schema.servers.id, name: schema.servers.name, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name)
+    const running = await db.select({serverId: schema.serverTasks.serverId, kind: schema.serverTasks.kind}).from(schema.serverTasks).where(eq(schema.serverTasks.status, 'running'))
+    const [rollout] = await db.select({id: schema.rollouts.id}).from(schema.rollouts).where(eq(schema.rollouts.status, 'running')).limit(1)
+    const latest = release?.version ?? null
+    return {
+      latest,
+      changes: AGENT_CHANGES,
+      servers: rows.map((s) => {
+        const behind = updateAvailable(s.agentVersion, latest)
+        const busy = running.filter((t) => t.serverId === s.id)
+        const blockers = [
+          !isConnected(s.id) && "The agent isn't connected.",
+          !canSelfUpdate(s.agentVersion) && `Agents older than ${SELF_UPDATE_SINCE} can't update themselves; run the install command on the server once.`,
+          busy.length > 0 && `A ${busy.map((b) => b.kind).join(', ')} task is running on it.`,
+          !!rollout && 'A rollout is running.',
+        ].filter((x): x is string => !!x)
+        return {
+          id: s.id,
+          name: s.name,
+          agentVersion: s.agentVersion,
+          behind,
+          /** What the server gets by updating: every change after its version, up to the latest. */
+          gains: behind ? AGENT_CHANGES.filter((c) => compareVersions(c.version, s.agentVersion ?? '0') > 0 && compareVersions(c.version, latest!) <= 0) : [],
+          safeNow: behind && blockers.length === 0,
+          blockers,
+        }
+      }),
+    }
+  }),
 
   /** Has the agent replace itself with the version this control plane serves, then restart. */
   updateAgent: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {

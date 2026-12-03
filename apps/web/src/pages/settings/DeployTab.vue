@@ -14,6 +14,19 @@ import BackupSettings from '@/components/BackupSettings.vue'
 
 const qc = useQueryClient()
 const q = useQuery({queryKey: ['deploySettings.get'], queryFn: () => trpc.deploySettings.get.query()})
+
+// ---- release notes (GitHub token that can read the repos)
+const ghToken = ref('')
+const editingGh = ref(false)
+const setGh = useMutation({
+  mutationFn: (token: string | null) => trpc.deploySettings.setGithubToken.mutate({token}),
+  onSuccess: () => {
+    ghToken.value = ''
+    editingGh.value = false
+    void qc.invalidateQueries({queryKey: ['deploySettings.get']})
+    void qc.invalidateQueries({queryKey: ['deploySettings.changes']})
+  },
+})
 const refresh = () => qc.invalidateQueries({queryKey: ['deploySettings.get']})
 
 // ---- registry
@@ -91,6 +104,30 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
           <template v-if="versions.data.value.error"><span class="text-bad">{{ versions.data.value.error }}</span></template>
           <template v-else>Backend versions available: {{ versions.data.value.versions.slice(0, 8).join(', ') || 'none yet' }}</template>
         </p>
+      </template>
+    </Card>
+
+    <Card
+      title="Release notes"
+      description="Optional. A GitHub token that can read the component repos, used only to list the commits between two versions before a deploy or rollback. A fine-grained token with read-only Contents access to the Varion-Technologies repos is enough."
+    >
+      <template v-if="q.data.value">
+        <div v-if="q.data.value.releaseNotes.hasToken && !editingGh" class="flex flex-wrap items-center gap-3 text-sm">
+          <Badge tone="ok"><Lock class="size-3" />token saved</Badge>
+          <span class="text-xs text-fg-muted">updated {{ ago(q.data.value.releaseNotes.updatedAt) }}</span>
+          <Button size="sm" variant="secondary" class="ml-auto" @click="editingGh = true">Replace</Button>
+          <Button size="sm" variant="ghost" :loading="setGh.isPending.value" @click="setGh.mutate(null)">Remove</Button>
+        </div>
+        <form v-else class="grid max-w-xl gap-3" @submit.prevent="setGh.mutate(ghToken.trim())">
+          <Field label="GitHub token (read-only contents)" hint="Checked against the backend repo before it's saved, then stored encrypted.">
+            <Input v-model="ghToken" type="password" autocomplete="new-password" mono />
+          </Field>
+          <div class="flex gap-2">
+            <Button type="submit" :loading="setGh.isPending.value" :disabled="!ghToken.trim()">Check and save</Button>
+            <Button v-if="editingGh" variant="ghost" @click="editingGh = false">Cancel</Button>
+          </div>
+        </form>
+        <p v-if="setGh.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(setGh.error.value) }}</p>
       </template>
     </Card>
 

@@ -1,0 +1,12 @@
+// What each agent version added, so a server's page can say what updating it brings. Newest last. Keep this in step
+// with the version in apps/agent/build.ps1 and the *_AGENT_SINCE checks.
+export const AGENT_CHANGES: {version: string; adds: string}[] = [
+  {version: '0.1.1', adds: 'Finds the ports and memory of pm2 apps started through npm.'},
+  {version: '0.2.0', adds: 'Server setup (swap, Docker, Caddy, Meilisearch) and updating itself from the dashboard.'},
+  {version: '0.3.0', adds: 'Runs client backends as containers: create clients and deploy from the dashboard.'},
+  {version: '0.4.0', adds: 'Serves static frontends (the admin) through Caddy.'},
+  {version: '0.5.1', adds: 'Database backups to the backup bucket.'},
+  {version: '0.6.1', adds: 'Database restores from a backup.'},
+  {version: '0.7.1', adds: "Migrations off pm2: reads the old .env, copies the client's files, stops the old app at the switch."},
+  {version: '0.8.0', adds: 'Reads the backends\' error logs for the Errors page, and lists Docker images for the cleanup report. Both only read.'},
+]

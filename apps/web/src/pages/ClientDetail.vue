@@ -8,6 +8,7 @@ import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, duration} from '@/lib/format'
 import {taskLabel, taskTone} from '@/lib/tasks'
 import {useComponentVersions} from '@/lib/versions'
+import VersionChanges from '@/components/VersionChanges.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import TaskModal from '@/components/TaskModal.vue'
 import Card from '@/components/ui/Card.vue'
@@ -282,7 +283,8 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                   <Button v-else size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'start'})"><Play class="size-3.5" />Start</Button>
                 </template>
               </div>
-              <p v-else class="text-xs text-fg-muted">Deploying this component from the dashboard comes next.</p>
+              <VersionChanges v-if="c.deployable && c.version && pick[c.key] && pick[c.key] !== c.version" :component="c.key" :from="c.version" :to="pick[c.key]!" />
+              <p v-else-if="!c.deployable" class="text-xs text-fg-muted">Deploying this component from the dashboard comes next.</p>
               <p v-if="c.deployable && versions.data.value?.[c.key]?.error" class="text-xs text-bad">{{ versions.data.value[c.key]!.error }}</p>
             </li>
             <li v-for="c in d.data.value.addable" :key="c.key" class="space-y-2 px-4 py-3">
@@ -485,6 +487,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <span class="font-mono">{{ rollingBack.previousVersion }}</span>. Traffic moves only once it's healthy, so a failed rollback leaves
           {{ rollingBack.version }} serving.
         </p>
+        <VersionChanges v-if="rollingBack.version && rollingBack.previousVersion" :component="rollingBack.key" :from="rollingBack.version" :to="rollingBack.previousVersion" class="mb-3" />
         <p v-if="rollingBack.kind === 'api'" class="mb-3 rounded-md border border-warn/40 bg-warn/8 p-3 text-sm">
           The database is left as it is: the update's migrations aren't undone, and data entered since stays. If you need the data as it was
           before the update, restore the "Before update" backup under Backups afterwards.
