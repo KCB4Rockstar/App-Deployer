@@ -60,7 +60,10 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
             <Badge v-if="s.setupPending" tone="warn" class="ml-2">needs setup</Badge>
             <Badge v-if="s.agentUpdateAvailable" class="ml-2">agent update</Badge>
           </td>
-          <td class="px-4 py-2.5"><AgentStatus :status="s.agentStatus" /></td>
+          <td class="px-4 py-2.5">
+            <AgentStatus :status="s.agentStatus" />
+            <span v-if="s.agentVersion" class="tabular ml-1.5 text-xs text-fg-muted">v{{ s.agentVersion }}</span>
+          </td>
           <td class="px-4 py-2.5 font-mono text-xs">{{ s.publicIp ?? '—' }}</td>
           <td class="px-4 py-2.5 text-fg-muted">{{ s.facts?.os ?? '—' }}</td>
           <td class="tabular px-4 py-2.5 text-right">

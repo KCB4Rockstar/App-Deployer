@@ -538,7 +538,8 @@
               "pm2Action",
               "packLegacyFiles",
               "unpackFiles",
-              "readErrorLogs"
+              "readErrorLogs",
+              "listImages"
             ]
           },
           "args": {

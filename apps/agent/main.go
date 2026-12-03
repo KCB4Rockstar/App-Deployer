@@ -287,6 +287,14 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
+	case "listImages":
+		// Reads only, for the cleanup report.
+		go func() {
+			data, err := listImages(ctx)
+			r := result(m.ID, err)
+			r.Data = data
+			sendLive(r)
+		}()
 	case "pm2Action":
 		if m.Args.Pm2Action == nil {
 			sendLive(result(m.ID, errors.New("pm2Action without its arguments")))

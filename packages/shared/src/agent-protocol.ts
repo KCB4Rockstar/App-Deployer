@@ -165,6 +165,7 @@ export const CommandName = z.enum([
   'packLegacyFiles',
   'unpackFiles',
   'readErrorLogs',
+  'listImages',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -304,6 +305,19 @@ export const LogChunk = z.object({
   error: z.string().optional(),
 })
 export type LogChunk = z.infer<typeof LogChunk>
+
+/**
+ * listImages (agents from 0.8.0): every Docker image on the server with its size and the containers made from it, for
+ * the cleanup report. Only reads. The result's data has one key, `images`: a JSON array of DockerImage.
+ */
+export const DockerImage = z.object({
+  id: z.string(),
+  tags: z.array(z.string()),
+  sizeBytes: z.number(),
+  created: z.string(),
+  containers: z.array(z.object({name: z.string(), state: z.string()})),
+})
+export type DockerImage = z.infer<typeof DockerImage>
 
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
