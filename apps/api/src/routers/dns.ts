@@ -79,6 +79,16 @@ export const dnsRouter = router({
         .from(schema.servers),
       db.select({key: schema.components.key, defaultPrefix: schema.components.defaultPrefix}).from(schema.components),
     ])
+    const deployed = await db
+      .select({
+        hostnames: schema.deploymentComponents.hostnames,
+        serverId: schema.deployments.serverId,
+        codename: schema.clients.codename,
+        status: schema.deployments.status,
+      })
+      .from(schema.deploymentComponents)
+      .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
+      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     const result = discover(
       zone.domain,
       records,
@@ -90,6 +100,9 @@ export const dnsRouter = router({
         pm2: s.inventory?.pm2 ?? null,
       })),
       components,
+      deployed.flatMap((d) =>
+        d.serverId ? d.hostnames.map((hostname) => ({hostname, serverId: d.serverId!, codename: d.codename, status: d.status})) : [],
+      ),
     )
     return {
       zone: zone.domain,

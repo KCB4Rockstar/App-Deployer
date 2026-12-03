@@ -94,3 +94,44 @@ test('servers without inventory are reported, not guessed', () => {
   )
   assert.match(r.clients[0]!.hostnames[0]!.issues.join(), /no inventory/)
 })
+
+test('a migrated client shows the dashboard deployment and the old copy, without issues', () => {
+  const r = discover(
+    'varion.one',
+    [
+      {type: 'A', name: 'api.tyvm', data: '10.0.0.3'},
+      {type: 'A', name: 'admin.tyvm', data: '10.0.0.3'},
+    ],
+    [
+      {
+        id: 's1',
+        name: 'Realm 1',
+        publicIp: '10.0.0.1',
+        nginx: [
+          site(['api.tyvm.varion.one'], {proxyPass: 'http://localhost:3005'}),
+          site(['api.tyvm.varion.one'], {proxyPass: 'http://localhost:3005', ssl: false}),
+          site(['admin.tyvm.varion.one'], {root: '/var/www/tyvm-admin'}),
+        ],
+        pm2: [proc('tyvm', 3005, 'stopped')],
+      },
+      {id: 's3', name: 'Realm 3', publicIp: '10.0.0.3', nginx: [], pm2: []},
+    ],
+    components,
+    [
+      {hostname: 'api.tyvm.varion.one', serverId: 's3', codename: 'tyvm', status: 'healthy'},
+      {hostname: 'admin.tyvm.varion.one', serverId: 's3', codename: 'tyvm', status: 'healthy'},
+    ],
+  )
+  const tyvm = r.clients.find((c) => c.codename === 'tyvm')!
+  assert.deepEqual(tyvm.serverIds, ['s3'])
+  assert.deepEqual(tyvm.oldServerIds, ['s1'])
+  assert.deepEqual(tyvm.hostnames.map((h) => [h.prefix, h.serverId, h.live, h.issues.length]), [
+    ['admin', 's3', true, 0],
+    ['api', 's3', true, 0],
+    ['admin', 's1', false, 0],
+    ['api', 's1', false, 0],
+  ])
+  assert.equal(tyvm.hostnames.find((h) => !h.live && h.prefix === 'api')!.pm2?.status, 'stopped')
+  assert.deepEqual(r.nginxWithoutDns, [])
+  assert.deepEqual(r.pm2WithoutSite, [])
+})

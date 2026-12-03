@@ -29,15 +29,23 @@ function reload() {
 
 const filter = ref('')
 const onlyIssues = ref(false)
+/** null = every server. */
+const serverFilter = ref<string | null>(null)
 const data = computed(() => q.data.value)
 const serverName = computed(() => new Map((data.value?.servers ?? []).map((s) => [s.id, s.name])))
+const onServer = (id: string | null) => !serverFilter.value || id === serverFilter.value
 const clients = computed(() =>
   (data.value?.result?.clients ?? []).filter(
     (c) =>
       c.codename.includes(filter.value.toLowerCase().trim()) &&
-      (!onlyIssues.value || c.hostnames.some((h) => h.issues.length)),
+      (!onlyIssues.value || c.hostnames.some((h) => h.issues.length)) &&
+      [...c.serverIds, ...c.oldServerIds].some(onServer),
   ),
 )
+const strayNginx = computed(() => (data.value?.result?.nginxWithoutDns ?? []).filter((x) => onServer(x.serverId)))
+const strayPm2 = computed(() => (data.value?.result?.pm2WithoutSite ?? []).filter((x) => onServer(x.serverId)))
+const chip = (active: boolean) =>
+  `rounded-md border px-2.5 py-1 text-xs ${active ? 'border-fg bg-fg text-bg' : 'border-border text-fg-muted hover:text-fg'}`
 const issueCount = computed(
   () => (data.value?.result?.clients ?? []).filter((c) => c.hostnames.some((h) => h.issues.length)).length,
 )
@@ -90,13 +98,17 @@ const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'ba
   </Card>
 
   <template v-else-if="data?.result">
-    <div class="mb-4 flex items-center gap-3">
+    <div class="mb-4 flex flex-wrap items-center gap-3">
       <div class="w-64"><Input v-model="filter" placeholder="Filter by codename" /></div>
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" :class="chip(!serverFilter)" @click="serverFilter = null">All servers</button>
+        <button v-for="sv in data.servers" :key="sv.id" type="button" :class="chip(serverFilter === sv.id)" @click="serverFilter = sv.id">{{ sv.name }}</button>
+      </div>
       <label class="flex items-center gap-2 text-sm">
         <input v-model="onlyIssues" type="checkbox" class="accent-current" />
         Only clients with issues <Badge :tone="issueCount ? 'warn' : 'neutral'">{{ issueCount }}</Badge>
       </label>
-      <span class="ml-auto text-xs text-fg-muted">{{ data.result.clients.length }} clients</span>
+      <span class="ml-auto text-xs text-fg-muted">{{ clients.length }} of {{ data.result.clients.length }} clients</span>
     </div>
 
     <div class="space-y-3">
@@ -105,24 +117,39 @@ const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'ba
           <div class="flex items-center gap-2">
             <span class="font-semibold">{{ c.codename }}</span>
             <Badge v-for="sid in c.serverIds" :key="sid">{{ serverName.get(sid) }}</Badge>
+            <Badge v-for="sid in c.oldServerIds" :key="'old' + sid" tone="neutral" title="Still has this client's nginx site, but DNS points elsewhere">
+              {{ serverName.get(sid) }} · old
+            </Badge>
           </div>
           <Badge v-if="c.hostnames.some((h) => h.issues.length)" tone="warn"><AlertTriangle class="size-3" />needs a look</Badge>
         </div>
         <table class="w-full text-sm">
           <tbody>
-            <tr v-for="h in c.hostnames" :key="h.hostname" class="border-b border-border align-top last:border-0">
+            <tr
+              v-for="h in c.hostnames"
+              :key="h.hostname + h.serverId"
+              class="border-b border-border align-top last:border-0"
+              :class="h.live ? '' : 'opacity-60'"
+            >
               <td class="w-72 px-4 py-2">
                 <div class="font-mono text-xs">{{ h.hostname }}</div>
                 <div class="mt-0.5 text-xs text-fg-muted">{{ h.componentKey ?? 'unknown component' }}</div>
               </td>
+              <td class="w-36 px-4 py-2 text-xs">
+                {{ h.serverId ? serverName.get(h.serverId) : '—' }}
+                <div v-if="!h.live" class="text-fg-muted">old copy, no traffic</div>
+              </td>
               <td class="px-4 py-2 font-mono text-xs">
-                <span v-if="h.nginx?.proxyPass">→ {{ h.nginx.proxyPass }}</span>
+                <span v-if="h.managed" class="font-sans">
+                  <Badge :tone="statusTone(h.managed.status)">dashboard · {{ h.managed.status }}</Badge>
+                </span>
+                <span v-else-if="h.nginx?.proxyPass">→ {{ h.nginx.proxyPass }}</span>
                 <span v-else-if="h.nginx?.root" class="text-fg-muted">{{ h.nginx.root }}</span>
                 <span v-else class="text-fg-muted">{{ h.dns.type }} {{ h.dns.data }}</span>
               </td>
               <td class="px-4 py-2">
                 <template v-if="h.pm2">
-                  <Badge :tone="h.pm2.status === 'online' ? 'ok' : 'bad'">{{ h.pm2.name }} · {{ h.pm2.status }}</Badge>
+                  <Badge :tone="h.pm2.status === 'online' ? 'ok' : h.live ? 'bad' : 'neutral'">{{ h.pm2.name }} · {{ h.pm2.status }}</Badge>
                   <span class="ml-2 text-xs text-fg-muted">{{ bytes(h.pm2.memoryBytes) }}, {{ h.pm2.restarts }} restarts</span>
                 </template>
               </td>
@@ -136,17 +163,17 @@ const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'ba
     </div>
 
     <div class="mt-8 grid grid-cols-2 gap-4">
-      <Card title="nginx sites without a DNS record here" :description="`${data.result.nginxWithoutDns.length} hostnames: usually custom domains, or leftovers.`" flush>
+      <Card title="nginx sites without a DNS record here" :description="`${strayNginx.length} hostnames: usually custom domains, or leftovers.`" flush>
         <ul class="max-h-72 overflow-y-auto text-sm">
-          <li v-for="x in data.result.nginxWithoutDns" :key="x.serverId + x.hostname" class="flex justify-between gap-3 border-b border-border px-4 py-1.5 last:border-0">
+          <li v-for="x in strayNginx" :key="x.serverId + x.hostname" class="flex justify-between gap-3 border-b border-border px-4 py-1.5 last:border-0">
             <span class="font-mono text-xs">{{ x.hostname }}</span>
             <span class="text-xs text-fg-muted">{{ serverName.get(x.serverId) }}</span>
           </li>
         </ul>
       </Card>
-      <Card title="pm2 processes no site points at" :description="`${data.result.pm2WithoutSite.length} processes: workers, tunnels, or leftovers.`" flush>
+      <Card title="pm2 processes no site points at" :description="`${strayPm2.length} processes: workers, tunnels, or leftovers.`" flush>
         <ul class="max-h-72 overflow-y-auto text-sm">
-          <li v-for="x in data.result.pm2WithoutSite" :key="x.serverId + x.name" class="flex justify-between gap-3 border-b border-border px-4 py-1.5 last:border-0">
+          <li v-for="x in strayPm2" :key="x.serverId + x.name" class="flex justify-between gap-3 border-b border-border px-4 py-1.5 last:border-0">
             <span>{{ x.name }} <span class="font-mono text-xs text-fg-muted">{{ x.port ?? '' }}</span></span>
             <span class="flex items-center gap-2 text-xs text-fg-muted">
               <Badge :tone="x.status === 'online' ? 'ok' : 'bad'">{{ x.status }}</Badge>{{ serverName.get(x.serverId) }}

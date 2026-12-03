@@ -12,6 +12,8 @@ export type DiscoveryServer = {
   pm2: Pm2Process[] | null
 }
 export type DiscoveryComponent = {key: string; defaultPrefix: string}
+/** A hostname a dashboard deployment serves (through Caddy, not nginx). */
+export type ManagedHost = {hostname: string; serverId: string; codename: string; status: string}
 
 export type HostnameRow = {
   hostname: string
@@ -21,10 +23,21 @@ export type HostnameRow = {
   serverId: string | null
   nginx: {file: string; proxyPass: string | null; root: string | null; ssl: boolean} | null
   pm2: {name: string; status: string; restarts: number; memoryBytes: number; nodeVersion: string | null} | null
+  /** Served by a dashboard deployment on this server, with that deployment's status. */
+  managed: {status: string} | null
+  /** False for an old copy: an nginx site on a server the hostname's DNS no longer points at (e.g. after a migration). */
+  live: boolean
   issues: string[]
 }
 
-export type DiscoveredClient = {codename: string; serverIds: string[]; hostnames: HostnameRow[]}
+export type DiscoveredClient = {
+  codename: string
+  /** Servers the client's DNS points at. */
+  serverIds: string[]
+  /** Servers that still have an nginx site for the client but no longer get its traffic. */
+  oldServerIds: string[]
+  hostnames: HostnameRow[]
+}
 
 export type DiscoveryResult = {
   clients: DiscoveredClient[]
@@ -46,7 +59,10 @@ export function discover(
   records: DnsRecord[],
   servers: DiscoveryServer[],
   components: DiscoveryComponent[],
+  managed: ManagedHost[] = [],
 ): DiscoveryResult {
+  const managedOn = (host: string, serverId: string) =>
+    managed.find((m) => m.hostname.toLowerCase() === host && m.serverId === serverId) ?? null
   const fqdn = (name: string) => (name === '@' ? baseDomain : `${name}.${baseDomain}`).toLowerCase()
   const byIp = new Map(servers.filter((s) => s.publicIp).map((s) => [s.publicIp!, s]))
   const byPrefix = new Map(components.map((c) => [c.defaultPrefix, c.key]))
@@ -54,6 +70,19 @@ export function discover(
   const otherRecords: DnsRecord[] = []
   const dnsHostsByServer = new Map<string, Set<string>>()
   const usedPorts = new Map<string, Set<number>>()
+  const dnsServerOf = new Map<string, string>() // hostname -> the server its DNS points at
+
+  const pm2Row = (proc: Pm2Process): HostnameRow['pm2'] => ({
+    name: proc.name,
+    status: proc.status,
+    restarts: proc.restarts,
+    memoryBytes: proc.memoryBytes,
+    nodeVersion: proc.nodeVersion,
+  })
+  const usePort = (serverId: string, port: number) => {
+    if (!usedPorts.has(serverId)) usedPorts.set(serverId, new Set())
+    usedPorts.get(serverId)!.add(port)
+  }
 
   // CNAMEs inside the zone point at other names in the zone; resolve them to the A record they end at.
   const aByHost = new Map(records.filter((r) => r.type === 'A').map((r) => [fqdn(r.name), r.data]))
@@ -78,10 +107,14 @@ export function discover(
 
     let nginx: HostnameRow['nginx'] = null
     let pm2: HostnameRow['pm2'] = null
+    const deployed = server ? managedOn(host, server.id) : null
     if (server) {
+      dnsServerOf.set(host, server.id)
       if (!dnsHostsByServer.has(server.id)) dnsHostsByServer.set(server.id, new Set())
       dnsHostsByServer.get(server.id)!.add(host)
-      if (server.nginx === null) issues.push('no inventory from this server yet')
+      if (deployed) {
+        // Caddy serves it from the deployment's container or files; nginx and pm2 aren't involved.
+      } else if (server.nginx === null) issues.push('no inventory from this server yet')
       else {
         const sites = server.nginx.filter((s) => s.serverNames.some((n) => n.toLowerCase() === host))
         // Prefer the TLS block when certbot split the site into :80 redirect + :443.
@@ -92,17 +125,10 @@ export function discover(
           if (!site.ssl) issues.push('nginx site has no TLS')
           const port = portOf(site.proxyPass)
           if (port !== null) {
-            if (!usedPorts.has(server.id)) usedPorts.set(server.id, new Set())
-            usedPorts.get(server.id)!.add(port)
+            usePort(server.id, port)
             const proc = server.pm2?.find((p) => p.port === port)
             if (proc) {
-              pm2 = {
-                name: proc.name,
-                status: proc.status,
-                restarts: proc.restarts,
-                memoryBytes: proc.memoryBytes,
-                nodeVersion: proc.nodeVersion,
-              }
+              pm2 = pm2Row(proc)
               if (proc.status !== 'online') issues.push(`pm2 process ${proc.name} is ${proc.status}`)
             } else if (server.pm2 !== null) issues.push(`no pm2 process on port ${port}`)
           }
@@ -110,7 +136,7 @@ export function discover(
       }
     }
 
-    const client = clients.get(parsed.codename) ?? {codename: parsed.codename, serverIds: [], hostnames: []}
+    const client = clients.get(parsed.codename) ?? {codename: parsed.codename, serverIds: [], oldServerIds: [], hostnames: []}
     if (server && !client.serverIds.includes(server.id)) client.serverIds.push(server.id)
     client.hostnames.push({
       hostname: host,
@@ -120,9 +146,42 @@ export function discover(
       serverId: server?.id ?? null,
       nginx,
       pm2,
+      managed: deployed ? {status: deployed.status} : null,
+      live: true,
       issues,
     })
     clients.set(parsed.codename, client)
+  }
+
+  // Old copies: a client's nginx site on a server its DNS doesn't point at any more, such as the stopped pm2 app
+  // left on the old server after a migration. Shown with the client rather than as a stray site.
+  const oldCopies = new Set<string>() // serverId + hostname
+  for (const s of servers) {
+    for (const host of new Set((s.nginx ?? []).flatMap((x) => x.serverNames.map((n) => n.toLowerCase())))) {
+      const live = dnsServerOf.get(host)
+      const parsed = parseManagedHostname(host, baseDomain)
+      const client = parsed ? clients.get(parsed.codename) : undefined
+      if (!live || live === s.id || !parsed || !client) continue
+      const sites = s.nginx!.filter((x) => x.serverNames.some((n) => n.toLowerCase() === host))
+      const site = sites.find((x) => x.ssl) ?? sites[0]!
+      const port = portOf(site.proxyPass)
+      if (port !== null) usePort(s.id, port)
+      const proc = port !== null ? s.pm2?.find((p) => p.port === port) : undefined
+      oldCopies.add(s.id + host)
+      if (!client.oldServerIds.includes(s.id)) client.oldServerIds.push(s.id)
+      client.hostnames.push({
+        hostname: host,
+        prefix: parsed.prefix,
+        componentKey: byPrefix.get(parsed.prefix) ?? null,
+        dns: {type: 'A', data: ''},
+        serverId: s.id,
+        nginx: {file: site.file, proxyPass: site.proxyPass, root: site.root, ssl: site.ssl},
+        pm2: proc ? pm2Row(proc) : null,
+        managed: null,
+        live: false,
+        issues: [],
+      })
+    }
   }
 
   const nginxWithoutDns: DiscoveryResult['nginxWithoutDns'] = []
@@ -132,7 +191,7 @@ export function discover(
     for (const site of s.nginx ?? []) {
       for (const name of site.serverNames) {
         const n = name.toLowerCase()
-        if (n === '_' || n === 'localhost' || known.has(n)) continue
+        if (n === '_' || n === 'localhost' || known.has(n) || oldCopies.has(s.id + n)) continue
         if (!nginxWithoutDns.some((x) => x.serverId === s.id && x.hostname === n))
           nginxWithoutDns.push({serverId: s.id, hostname: n, file: site.file})
       }
@@ -147,7 +206,7 @@ export function discover(
   // A client spread over more than one server is unusual enough to call out.
   for (const c of clients.values()) {
     if (c.serverIds.length > 1) for (const h of c.hostnames) h.issues.push('client is split across servers')
-    c.hostnames.sort((a, b) => a.prefix.localeCompare(b.prefix))
+    c.hostnames.sort((a, b) => Number(b.live) - Number(a.live) || a.prefix.localeCompare(b.prefix))
   }
 
   return {
