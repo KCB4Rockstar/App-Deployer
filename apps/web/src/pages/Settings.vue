@@ -5,12 +5,14 @@ import ComponentsTab from './settings/ComponentsTab.vue'
 import DeployTab from './settings/DeployTab.vue'
 import ProvidersTab from './settings/ProvidersTab.vue'
 import SecurityTab from './settings/SecurityTab.vue'
+import AlertsTab from './settings/AlertsTab.vue'
 
 const props = defineProps<{tab?: string}>()
 const tabs = [
   {key: 'components', label: 'Components', view: ComponentsTab},
   {key: 'deploy', label: 'Deploy', view: DeployTab},
   {key: 'providers', label: 'Providers & DNS', view: ProvidersTab},
+  {key: 'alerts', label: 'Alerts', view: AlertsTab},
   {key: 'security', label: 'Security', view: SecurityTab},
 ]
 const active = computed(() => tabs.find((t) => t.key === props.tab) ?? tabs[0]!)

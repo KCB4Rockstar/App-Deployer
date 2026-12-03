@@ -181,7 +181,7 @@ export const deploymentComponents = pgTable(
 export const sharedSettings = pgTable(
   'shared_settings',
   {
-    scope: text('scope', {enum: ['env', 'registry', 'backup']}).notNull(),
+    scope: text('scope', {enum: ['env', 'registry', 'backup', 'alerts']}).notNull(),
     key: text('key').notNull(),
     valueEnc: text('value_enc').notNull(),
     secret: boolean('secret').notNull().default(true),
@@ -384,3 +384,24 @@ export const rolloutTargets = pgTable(
   },
   (t) => [primaryKey({columns: [t.rolloutId, t.deploymentId]})],
 )
+
+export type AlertDelivery = {channel: 'discord' | 'telegram' | 'email'; ok: boolean; error: string | null}
+
+/**
+ * Alerts sent to the team. A condition (client down, disk full, server offline) is one row while it lasts: it's
+ * sent when it starts and again when it clears. A one-off event (a task failed) is a row with status 'event'.
+ */
+export const alerts = pgTable('alerts', {
+  id: id(),
+  /** What the alert is about, e.g. disk:<serverId>:/ ; a condition with the same key isn't raised twice. */
+  key: text('key').notNull(),
+  kind: text('kind', {enum: ['client_down', 'disk', 'server_offline', 'task_failed', 'test']}).notNull(),
+  status: text('status', {enum: ['firing', 'resolved', 'event']}).notNull(),
+  title: text('title').notNull(),
+  detail: text('detail'),
+  /** Dashboard path to look at it, e.g. /servers/<id>. */
+  link: text('link'),
+  deliveries: jsonb('deliveries').$type<AlertDelivery[]>().notNull().default([]),
+  startedAt: timestamp('started_at', {withTimezone: true}).notNull().defaultNow(),
+  resolvedAt: timestamp('resolved_at', {withTimezone: true}),
+})

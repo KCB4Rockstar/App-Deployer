@@ -78,6 +78,20 @@
       "when": 1796296832518,
       "tag": "0010_rollout_wave",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796298607319,
+      "tag": "0011_alerts_auto_setup",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796301145943,
+      "tag": "0012_drop_auto_setup",
+      "breakpoints": true
     }
   ]
 }

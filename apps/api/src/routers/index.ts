@@ -13,6 +13,7 @@ import {backupsRouter} from './backups.ts'
 import {migrationsRouter} from './migrations.ts'
 import {domainsRouter} from './domains.ts'
 import {rolloutsRouter} from './rollouts.ts'
+import {alertsRouter} from './alerts.ts'
 
 export const appRouter = router({
   servers: serversRouter,
@@ -26,6 +27,7 @@ export const appRouter = router({
   migrations: migrationsRouter,
   domains: domainsRouter,
   rollouts: rolloutsRouter,
+  alerts: alertsRouter,
 
   me: protectedProcedure.query(async ({ctx}) => {
     const [{passkeys}] = (await db

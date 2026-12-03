@@ -8,6 +8,7 @@ import Button from '@/components/ui/Button.vue'
 
 const overview = useQuery({queryKey: ['overview'], queryFn: () => trpc.overview.query(), refetchInterval: 15_000})
 const zones = useQuery({queryKey: ['dns.zones'], queryFn: () => trpc.dns.zones.query()})
+const firing = useQuery({queryKey: ['alerts.firing'], queryFn: () => trpc.alerts.firing.query(), refetchInterval: 30_000})
 
 const o = computed(() => overview.data.value)
 const tiles = computed(() => [
@@ -28,6 +29,18 @@ const setupDone = computed(() => steps.value.every((s) => s.done))
 
 <template>
   <PageHeader title="Overview" description="Every server and what it runs, read live from the agents." />
+
+  <div v-if="firing.data.value?.length" class="mb-6 rounded-lg border border-bad/40 bg-bad/8 p-4">
+    <p class="mb-2 text-sm font-medium text-bad">{{ firing.data.value.length }} ongoing alert{{ firing.data.value.length === 1 ? '' : 's' }}</p>
+    <ul class="space-y-1 text-sm">
+      <li v-for="a in firing.data.value" :key="a.id">
+        <RouterLink v-if="a.link" :to="a.link" class="hover:underline">{{ a.title }}</RouterLink>
+        <span v-else>{{ a.title }}</span>
+        <span class="text-xs text-fg-muted"> · since {{ new Date(a.startedAt).toLocaleString() }}</span>
+      </li>
+    </ul>
+    <RouterLink :to="{name: 'settings', params: {tab: 'alerts'}}" class="mt-2 inline-block text-xs text-fg-muted hover:underline">All alerts</RouterLink>
+  </div>
 
   <div class="mb-6 grid grid-cols-3 gap-4">
     <div v-for="t in tiles" :key="t.label" class="rounded-lg border border-border bg-panel p-4">
