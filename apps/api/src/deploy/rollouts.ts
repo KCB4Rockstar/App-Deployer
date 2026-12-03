@@ -26,6 +26,7 @@ export async function rolloutCandidates(componentKey: string, version: string) {
       deploymentId: schema.deployments.id,
       status: schema.deployments.status,
       pinned: schema.deployments.pinned,
+      rolloutWave: schema.deployments.rolloutWave,
       codename: schema.clients.codename,
       displayName: schema.clients.displayName,
       serverId: schema.servers.id,
@@ -51,7 +52,8 @@ export async function rolloutCandidates(componentKey: string, version: string) {
             : migrating.some((m) => m.deploymentId === r.deploymentId && m.stage !== 'live')
               ? 'being migrated'
               : null
-      return {...r, excluded, wave: defaultWave(r.codename)}
+      const {rolloutWave, ...rest} = r
+      return {...rest, excluded, wave: rolloutWave ?? defaultWave(r.codename)}
     }),
   }
 }

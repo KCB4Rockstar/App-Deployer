@@ -145,6 +145,8 @@ export const deployments = pgTable(
     databaseName: text('database_name'),
     status: deploymentStatus('status').notNull().default('legacy'),
     pinned: boolean('pinned').notNull().default(false),
+    /** The rollout wave this client goes in. Null: from its codename (test and demo clients first). */
+    rolloutWave: integer('rollout_wave'),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('deployments_client_name').on(t.clientId, t.name)],

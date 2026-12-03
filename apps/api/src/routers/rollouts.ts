@@ -103,6 +103,8 @@ export const rolloutsRouter = router({
             fromVersion: clients.find((c) => c.deploymentId === t.deploymentId)!.version,
           })),
         )
+        // The waves chosen here become each client's default for the next rollout.
+        for (const t of input.targets) await tx.update(schema.deployments).set({rolloutWave: t.wave}).where(eq(schema.deployments.id, t.deploymentId))
         return r!.id
       })
       await audit(ctx.user, 'rollout.start', `rollout:${id}`, {component: component.key, version: input.version, clients: input.targets.length}, ctx.ip)

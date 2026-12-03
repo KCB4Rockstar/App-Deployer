@@ -1,0 +1,1 @@
+ALTER TABLE "deployments" ADD COLUMN "rollout_wave" integer;

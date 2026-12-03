@@ -51,7 +51,12 @@ const configured = computed(() => !!cfg.value?.hasSecret && !!cfg.value.bucket)
 const toLocal = (hUtc: number) => new Date(Date.UTC(2000, 0, 1, hUtc)).getHours()
 const toUtc = (hLocal: number) => new Date(2000, 0, 1, hLocal).getUTCHours()
 const hourLabel = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+// Shown as "your time, UTC−4" rather than the zone's name: Windows often reports names like "Etc/GMT+4", whose
+// sign is the reverse of the offset.
+const zone = (() => {
+  const off = -new Date().getTimezoneOffset() / 60
+  return `your time, UTC${off === 0 ? '' : off > 0 ? `+${off}` : `−${-off}`}`
+})()
 const nightly = reactive({enabled: false, hourLocal: 2, keepDays: 14})
 const nightlyEditing = ref(false)
 function editNightly() {

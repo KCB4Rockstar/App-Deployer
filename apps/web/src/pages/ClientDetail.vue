@@ -186,6 +186,11 @@ const setPinned = useMutation({
   onSettled: reload,
 })
 
+const setWave = useMutation({
+  mutationFn: (wave: number) => trpc.deployments.setRolloutWave.mutate({id: d.data.value!.id, wave}),
+  onSettled: reload,
+})
+
 // ---- removal
 const deleteOpen = ref(false)
 const confirmText = ref('')
@@ -415,6 +420,17 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
               <label class="inline-flex items-center gap-2" title="A pinned client is left out of rollouts and only updated by hand">
                 <input type="checkbox" :checked="d.data.value.pinned" :disabled="setPinned.isPending.value" @change="setPinned.mutate(($event.target as HTMLInputElement).checked)" />
                 Pinned (skipped by rollouts)
+              </label>
+              <label class="ml-4 inline-flex items-center gap-2" title="Rollouts update wave 1 first; each later wave starts only once the one before updated and is healthy">
+                Wave
+                <select
+                  :value="d.data.value.rolloutWave"
+                  :disabled="setWave.isPending.value"
+                  class="h-7 rounded-md border border-border bg-panel px-1 text-sm"
+                  @change="setWave.mutate(Number(($event.target as HTMLSelectElement).value))"
+                >
+                  <option v-for="w in 9" :key="w" :value="w">{{ w }}</option>
+                </select>
               </label>
             </dd>
           </dl>

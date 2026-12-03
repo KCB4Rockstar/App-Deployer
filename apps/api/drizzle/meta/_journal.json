@@ -71,6 +71,13 @@
       "when": 1796285324767,
       "tag": "0009_domains_rollouts",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796296832518,
+      "tag": "0010_rollout_wave",
+      "breakpoints": true
     }
   ]
 }

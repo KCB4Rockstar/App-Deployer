@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {defaultWave} from '../deploy/helpers.ts'
 import {and, desc, eq, inArray} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {Codename, type DeployedContainer} from '@vec/shared'
@@ -152,6 +153,7 @@ export const deploymentsRouter = router({
       id: d.deployment.id,
       status: d.deployment.status,
       pinned: d.deployment.pinned,
+      rolloutWave: d.deployment.rolloutWave ?? defaultWave(input.codename),
       createdAt: d.deployment.createdAt,
       databaseName: d.deployment.databaseName,
       clusterName: cluster?.name ?? null,
@@ -340,6 +342,12 @@ export const deploymentsRouter = router({
   setPinned: protectedProcedure.input(z.object({id: z.string().uuid(), pinned: z.boolean()})).mutation(async ({ctx, input}) => {
     await db.update(schema.deployments).set({pinned: input.pinned}).where(eq(schema.deployments.id, input.id))
     await audit(ctx.user, input.pinned ? 'deployment.pin' : 'deployment.unpin', `deployment:${input.id}`, {}, ctx.ip)
+  }),
+
+  /** The wave rollouts put this client in by default; choosing another wave in a rollout changes it too. */
+  setRolloutWave: protectedProcedure.input(z.object({id: z.string().uuid(), wave: z.number().int().min(1).max(9)})).mutation(async ({ctx, input}) => {
+    await db.update(schema.deployments).set({rolloutWave: input.wave}).where(eq(schema.deployments.id, input.id))
+    await audit(ctx.user, 'deployment.rolloutWave', `deployment:${input.id}`, {wave: input.wave}, ctx.ip)
   }),
 
   /** Goes back to the version a component ran before its last update, without running database migrations. */
