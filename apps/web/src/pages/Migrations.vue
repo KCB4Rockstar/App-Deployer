@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Clients still run by pm2 on old servers, and moving them one at a time onto a server the dashboard runs.
-import {computed, reactive, ref} from 'vue'
-import {useRouter} from 'vue-router'
+import {computed, reactive, ref, watch} from 'vue'
+import {useRoute, useRouter} from 'vue-router'
 import {useMutation, useQuery} from '@tanstack/vue-query'
 import {ArrowRightLeft} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
@@ -50,6 +50,21 @@ const prepare = useMutation({
     }),
   onSuccess: (r) => router.push({name: 'client', params: {codename: r.codename}}),
 })
+// Opened from a pm2 client's page (?server=<id>&app=<pm2 name>): start that app's migration straight away.
+const route = useRoute()
+watch(
+  () => q.data.value,
+  (d) => {
+    const server = route.query.server
+    const app = route.query.app
+    if (!d || typeof server !== 'string' || typeof app !== 'string') return
+    const s = d.sources.find((x) => x.id === server)
+    const a = s?.apps.find((x) => x.pm2Name === app)
+    void router.replace({query: {}})
+    if (s && a && !a.migration && !s.notReady && a.apiHost && targets.value.length) start(s, a)
+  },
+  {immediate: true},
+)
 const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 text-sm outline-none focus:border-fg-muted'
 </script>
 

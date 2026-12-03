@@ -5,6 +5,7 @@ import {computed} from 'vue'
 import {useQuery} from '@tanstack/vue-query'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {bytes} from '@/lib/format'
+import {ArrowRightLeft} from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -16,6 +17,21 @@ const q = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discove
 const managed = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query()})
 const client = computed(() => q.data.value?.result?.clients.find((c) => c.codename === props.codename) ?? null)
 const serverName = computed(() => new Map((q.data.value?.servers ?? []).map((s) => [s.id, s.name])))
+const migrations = useQuery({queryKey: ['migrations.overview'], queryFn: () => trpc.migrations.overview.query()})
+const STAGE: Record<string, {label: string; tone: 'ok' | 'warn' | 'neutral'}> = {
+  review: {label: 'migration: settings review', tone: 'warn'},
+  staging: {label: 'migration: testing on staging', tone: 'warn'},
+  verified: {label: 'migration: verified, ready to switch', tone: 'warn'},
+  live: {label: 'migrated', tone: 'ok'},
+}
+/** The app as the Migrations page sees it: whether it can be migrated, and its migration if one was started. */
+const migrationOf = (serverId: string, pm2Name: string) => {
+  const s = migrations.data.value?.sources.find((x) => x.id === serverId)
+  const a = s?.apps.find((x) => x.pm2Name === pm2Name)
+  if (!s || !a) return null
+  const blocked = s.notReady ?? (!a.apiHost ? 'No nginx site sends traffic to this app, so its address is unknown.' : !migrations.data.value!.targets.length ? 'No server is ready to receive clients yet.' : null)
+  return {migration: a.migration, blocked}
+}
 const deployed = computed(() => managed.data.value?.find((m) => m.codename === props.codename) ?? null)
 /** Each pm2 app once, with the server it's on (several hostnames usually share one backend). */
 const apps = computed(() => {
@@ -52,6 +68,19 @@ const apps = computed(() => {
             <span class="font-medium">{{ a.pm2.name }}</span>
             <RouterLink :to="`/servers/${a.serverId}`" class="text-xs text-fg-muted hover:underline">{{ serverName.get(a.serverId) }}</RouterLink>
             <span v-if="!a.live" class="text-xs text-fg-muted">old copy, no traffic</span>
+            <template v-if="a.live && migrationOf(a.serverId, a.pm2.name)">
+              <RouterLink v-if="migrationOf(a.serverId, a.pm2.name)!.migration" :to="`/clients/${migrationOf(a.serverId, a.pm2.name)!.migration!.codename}`" class="ml-auto">
+                <Badge :tone="STAGE[migrationOf(a.serverId, a.pm2.name)!.migration!.stage]!.tone">{{ STAGE[migrationOf(a.serverId, a.pm2.name)!.migration!.stage]!.label }}</Badge>
+              </RouterLink>
+              <span v-else-if="migrationOf(a.serverId, a.pm2.name)!.blocked" class="ml-auto text-xs text-fg-muted" :title="migrationOf(a.serverId, a.pm2.name)!.blocked!">can't migrate yet</span>
+              <RouterLink
+                v-else
+                :to="{name: 'migrations', query: {server: a.serverId, app: a.pm2.name}}"
+                class="ml-auto inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+              >
+                <ArrowRightLeft class="size-3" />Migrate
+              </RouterLink>
+            </template>
           </div>
           <p class="mt-0.5 text-xs text-fg-muted">
             {{ bytes(a.pm2.memoryBytes) }} memory · {{ a.pm2.restarts }} restarts in all<template v-if="a.pm2.nodeVersion"> · node {{ a.pm2.nodeVersion }}</template>

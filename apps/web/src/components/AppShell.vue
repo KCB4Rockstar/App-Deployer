@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {useRouter} from 'vue-router'
 import {useQuery} from '@tanstack/vue-query'
-import {LayoutDashboard, Users, Server, Database, Settings, ScrollText, LogOut, ShieldAlert, ArrowRightLeft, Rocket, Bell, ChartLine, Bug, Eraser} from 'lucide-vue-next'
+import {LayoutDashboard, Users, Server, Database, Settings, ScrollText, LogOut, ShieldAlert, ArrowRightLeft, Rocket, Bell, ChartLine, Bug, Eraser, ListChecks} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 import {authClient} from '@/lib/auth'
 
@@ -14,6 +14,7 @@ const nav = [
   {to: '/clients', label: 'Clients', icon: Users},
   {to: '/servers', label: 'Servers', icon: Server},
   {to: '/alerts', label: 'Alerts', icon: Bell},
+  {to: '/tasks', label: 'Tasks', icon: ListChecks},
   {to: '/errors', label: 'Errors', icon: Bug},
   {to: '/analytics', label: 'Analytics', icon: ChartLine},
   {to: '/rollouts', label: 'Rollouts', icon: Rocket},

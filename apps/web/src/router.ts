@@ -18,6 +18,7 @@ export const router = createRouter({
         {path: 'analytics', name: 'analytics', component: () => import('@/pages/Analytics.vue')},
         {path: 'alerts', name: 'alerts', component: () => import('@/pages/Alerts.vue')},
         {path: 'errors', name: 'errors', component: () => import('@/pages/Errors.vue')},
+        {path: 'tasks', name: 'tasks', component: () => import('@/pages/Tasks.vue')},
         {path: 'cleanup', name: 'cleanup', component: () => import('@/pages/Cleanup.vue')},
         {path: 'rollouts', name: 'rollouts', component: () => import('@/pages/Rollouts.vue')},
         {path: 'migrations', name: 'migrations', component: () => import('@/pages/Migrations.vue')},
