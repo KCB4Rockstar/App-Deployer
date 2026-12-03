@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import {useRouter} from 'vue-router'
 import {useQuery} from '@tanstack/vue-query'
-import {LayoutDashboard, Users, Server, Database, Settings, ScrollText, LogOut, ShieldAlert, ArrowRightLeft, Rocket} from 'lucide-vue-next'
+import {LayoutDashboard, Users, Server, Database, Settings, ScrollText, LogOut, ShieldAlert, ArrowRightLeft, Rocket, Bell, ChartLine} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 import {authClient} from '@/lib/auth'
 
 const router = useRouter()
 const me = useQuery({queryKey: ['me'], queryFn: () => trpc.me.query()})
+const firing = useQuery({queryKey: ['alerts.firing'], queryFn: () => trpc.alerts.firing.query(), refetchInterval: 30_000})
 
 const nav = [
   {to: '/', label: 'Overview', icon: LayoutDashboard, exact: true},
   {to: '/clients', label: 'Clients', icon: Users},
   {to: '/servers', label: 'Servers', icon: Server},
+  {to: '/alerts', label: 'Alerts', icon: Bell},
+  {to: '/analytics', label: 'Analytics', icon: ChartLine},
   {to: '/rollouts', label: 'Rollouts', icon: Rocket},
   {to: '/migrations', label: 'Migrations', icon: ArrowRightLeft},
   {to: '/clusters', label: 'DB clusters', icon: Database},
@@ -50,6 +53,11 @@ async function signOut() {
           >
             <component :is="item.icon" class="size-4" />
             {{ item.label }}
+            <span
+              v-if="item.to === '/alerts' && firing.data.value?.length"
+              class="tabular ml-auto rounded-full bg-bad px-1.5 text-[11px] leading-4 font-medium text-white"
+              :title="`${firing.data.value.length} going on now`"
+            >{{ firing.data.value.length }}</span>
           </a>
         </RouterLink>
       </nav>

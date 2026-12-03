@@ -316,4 +316,3 @@ export function startAlerts() {
   setInterval(() => void tick(), 60_000)
 }
 
-export const recentAlerts = (limit = 100) => db.select().from(schema.alerts).orderBy(desc(schema.alerts.startedAt)).limit(limit)

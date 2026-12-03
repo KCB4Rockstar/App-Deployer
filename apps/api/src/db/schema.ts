@@ -405,3 +405,37 @@ export const alerts = pgTable('alerts', {
   startedAt: timestamp('started_at', {withTimezone: true}).notNull().defaultNow(),
   resolvedAt: timestamp('resolved_at', {withTimezone: true}),
 })
+
+
+/** A server's memory and disk use, every 5 minutes while the dashboard runs, for the graphs. Kept 30 days. */
+export const serverSamples = pgTable(
+  'server_samples',
+  {
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'cascade'}),
+    at: timestamp('at', {withTimezone: true}).notNull(),
+    memUsedBytes: bigint('mem_used_bytes', {mode: 'number'}).notNull(),
+    memTotalBytes: bigint('mem_total_bytes', {mode: 'number'}).notNull(),
+    /** The root filesystem (or the first disk the agent reports). */
+    diskUsedBytes: bigint('disk_used_bytes', {mode: 'number'}).notNull(),
+    diskTotalBytes: bigint('disk_total_bytes', {mode: 'number'}).notNull(),
+  },
+  (t) => [primaryKey({columns: [t.serverId, t.at]})],
+)
+
+/** A database cluster's size and connections, every 5 minutes while the dashboard runs. Kept 30 days. */
+export const clusterSamples = pgTable(
+  'cluster_samples',
+  {
+    clusterId: uuid('cluster_id')
+      .notNull()
+      .references(() => dbClusters.id, {onDelete: 'cascade'}),
+    at: timestamp('at', {withTimezone: true}).notNull(),
+    databases: integer('databases').notNull(),
+    sizeBytes: bigint('size_bytes', {mode: 'number'}).notNull(),
+    connections: integer('connections').notNull(),
+    maxConnections: integer('max_connections').notNull(),
+  },
+  (t) => [primaryKey({columns: [t.clusterId, t.at]})],
+)

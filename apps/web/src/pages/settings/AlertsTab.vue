@@ -2,9 +2,7 @@
 // Settings → Alerts: where alerts go (Discord, Telegram, email), which ones are on, and the recent ones.
 import {computed, reactive, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {RouterLink} from 'vue-router'
 import {trpc, errorMessage} from '@/lib/trpc'
-import {ago} from '@/lib/format'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
@@ -15,7 +13,6 @@ const qc = useQueryClient()
 const q = useQuery({queryKey: ['alerts.settings'], queryFn: () => trpc.alerts.settings.query()})
 /** The loaded settings; the template only renders once they're there. */
 const st = computed(() => q.data.value!)
-const list = useQuery({queryKey: ['alerts.list'], queryFn: () => trpc.alerts.list.query(), refetchInterval: 30_000})
 
 // Secrets are never sent back: their fields start empty, and an empty field keeps the stored value.
 const form = reactive({
@@ -80,7 +77,7 @@ const save = useMutation({
     qc.invalidateQueries({queryKey: ['alerts.settings']})
   },
 })
-const test = useMutation({mutationFn: () => trpc.alerts.test.mutate(), onSettled: () => qc.invalidateQueries({queryKey: ['alerts.list']})})
+const test = useMutation({mutationFn: () => trpc.alerts.test.mutate(), onSettled: () => qc.invalidateQueries({queryKey: ['alerts.list']}).then(() => qc.invalidateQueries({queryKey: ['alerts.firing']}))})
 const anyChannel = computed(() => Object.values(q.data.value?.channels ?? {}).some(Boolean))
 
 const RULES = [
@@ -89,7 +86,6 @@ const RULES = [
   {key: 'serverOffline', label: "A server's agent goes offline", hint: 'Raised after 5 minutes without hearing from it.'},
   {key: 'taskFailed', label: 'A task fails', hint: 'A deploy, backup, setup or other task on a server ends in failure.'},
 ] as const
-const KIND: Record<string, string> = {client_down: 'Client down', disk: 'Disk', server_offline: 'Offline', task_failed: 'Task failed', test: 'Test'}
 </script>
 
 <template>
@@ -154,22 +150,12 @@ const KIND: Record<string, string> = {client_down: 'Client down', disk: 'Disk', 
         </div>
         <p v-if="save.error.value" class="text-sm text-bad">{{ errorMessage(save.error.value) }}</p>
         <p v-if="test.error.value" class="text-sm text-bad">{{ errorMessage(test.error.value) }}</p>
-        <p class="text-xs text-fg-muted">Checks run on this dashboard, so they only happen while it's running.</p>
+        <p class="text-xs text-fg-muted">
+          Checks run on this dashboard, so they only happen while it's running. Sent and ongoing alerts are on the
+          <RouterLink to="/alerts" class="underline">Alerts</RouterLink> page.
+        </p>
       </form>
     </Card>
 
-    <Card title="Recent alerts" flush>
-      <p v-if="!list.data.value?.length" class="px-4 py-3 text-sm text-fg-muted">None yet.</p>
-      <ul class="divide-y divide-border">
-        <li v-for="a in list.data.value ?? []" :key="a.id" class="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
-          <Badge :tone="a.status === 'firing' ? 'bad' : a.status === 'resolved' ? 'ok' : a.kind === 'test' ? 'neutral' : 'warn'">
-            {{ a.status === 'firing' ? 'ongoing' : a.status === 'resolved' ? 'resolved' : KIND[a.kind] }}
-          </Badge>
-          <component :is="a.link ? RouterLink : 'span'" :to="a.link ?? undefined" :class="a.link && 'hover:underline'">{{ a.title }}</component>
-          <span class="text-xs text-fg-muted" :title="a.detail ?? ''">{{ ago(a.startedAt) }}<template v-if="a.resolvedAt && a.status === 'resolved'">, cleared {{ ago(a.resolvedAt) }}</template></span>
-          <span v-if="a.deliveries.some((d) => !d.ok)" class="text-xs text-bad" :title="a.deliveries.filter((d) => !d.ok).map((d) => `${d.channel}: ${d.error}`).join('\n')">not delivered to {{ a.deliveries.filter((d) => !d.ok).map((d) => d.channel).join(', ') }}</span>
-        </li>
-      </ul>
-    </Card>
   </div>
 </template>

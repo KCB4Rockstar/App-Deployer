@@ -12,6 +12,7 @@ import {startAgentHub} from './agent/hub.ts'
 import {failOrphanedJobs} from './deploy/jobs.ts'
 import {startNightlyBackups} from './deploy/nightly.ts'
 import {startAlerts} from './deploy/alerts.ts'
+import {startMetrics} from './deploy/metrics.ts'
 import {pauseInterruptedRollouts} from './deploy/rollouts.ts'
 import {seed} from './seed.ts'
 import {pool} from './db/index.ts'
@@ -81,3 +82,4 @@ await app.listen({port: env.PORT, host: '127.0.0.1'})
 await startAgentHub(env.AGENT_PORT)
 startNightlyBackups()
 startAlerts()
+startMetrics()

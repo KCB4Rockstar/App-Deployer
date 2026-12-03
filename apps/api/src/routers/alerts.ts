@@ -1,10 +1,10 @@
 import {z} from 'zod'
-import {eq} from 'drizzle-orm'
+import {and, desc, eq, gte, ilike, inArray, lt, or, sql} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
-import {alertConfig, alertEvent, channelsOf, recentAlerts, setAlertConfig} from '../deploy/alerts.ts'
+import {alertConfig, alertEvent, channelsOf, setAlertConfig} from '../deploy/alerts.ts'
 
 const opt = (s: z.ZodString) => s.trim().max(500).optional()
 
@@ -67,7 +67,46 @@ export const alertsRouter = router({
     return deliveries
   }),
 
-  list: protectedProcedure.query(() => recentAlerts(100)),
+  /** The alert history, filtered, newest first, a page at a time (`before` is the last row's start time). */
+  list: protectedProcedure
+    .input(
+      z.object({
+        status: z.enum(['all', 'firing', 'resolved', 'event']).default('all'),
+        kinds: z.array(z.enum(['client_down', 'disk', 'server_offline', 'task_failed', 'test'])).default([]),
+        range: z.enum(['24h', '7d', '30d', 'all']).default('7d'),
+        search: z.string().trim().max(100).default(''),
+        before: z.string().datetime().optional(),
+      }),
+    )
+    .query(async ({input}) => {
+      const a = schema.alerts
+      const hours = {'24h': 24, '7d': 168, '30d': 720, all: null}[input.range]
+      // The search text is matched literally: % and _ in it aren't wildcards.
+      const like = input.search ? `%${input.search.replace(/[\\%_]/g, (c) => '\\' + c)}%` : null
+      const base = [
+        hours ? gte(a.startedAt, new Date(Date.now() - hours * 3600_000)) : undefined,
+        input.kinds.length ? inArray(a.kind, input.kinds) : undefined,
+        like ? or(ilike(a.title, like), ilike(a.detail, like)) : undefined,
+      ]
+      const counts = await db
+        .select({status: a.status, n: sql<number>`count(*)::int`})
+        .from(a)
+        .where(and(...base))
+        .groupBy(a.status)
+      const PAGE = 100
+      const rows = await db
+        .select()
+        .from(a)
+        .where(and(...base, input.status === 'all' ? undefined : eq(a.status, input.status), input.before ? lt(a.startedAt, new Date(input.before)) : undefined))
+        .orderBy(desc(a.startedAt))
+        .limit(PAGE + 1)
+      const n = (s: string) => counts.find((c) => c.status === s)?.n ?? 0
+      return {
+        items: rows.slice(0, PAGE),
+        hasMore: rows.length > PAGE,
+        counts: {all: n('firing') + n('resolved') + n('event'), firing: n('firing'), resolved: n('resolved'), event: n('event')},
+      }
+    }),
 
   /** Conditions still going on (for the overview). */
   firing: protectedProcedure.query(() => db.select().from(schema.alerts).where(eq(schema.alerts.status, 'firing')).orderBy(schema.alerts.startedAt)),

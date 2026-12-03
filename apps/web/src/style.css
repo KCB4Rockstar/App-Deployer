@@ -14,6 +14,7 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
+  --color-chart: var(--chart);
 }
 
 :root {
@@ -28,6 +29,8 @@
   --ok: #15803d;
   --warn: #b45309;
   --bad: #b91c1c;
+  /* The one series colour graphs use (light and dark steps of the same blue). */
+  --chart: #257de0;
   color-scheme: light;
 }
 
@@ -44,6 +47,7 @@
     --ok: #4ade80;
     --warn: #fbbf24;
     --bad: #f87171;
+    --chart: #338ced;
     color-scheme: dark;
   }
 }

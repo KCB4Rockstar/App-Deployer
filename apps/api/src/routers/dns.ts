@@ -64,51 +64,54 @@ export const dnsRouter = router({
    * The Phase 1 client list: varion.one records joined with each server's nginx sites and pm2 processes.
    * Read-only; nothing on the servers or in DNS changes.
    */
-  discovery: protectedProcedure.input(z.object({fresh: z.boolean().default(false)})).query(async ({input}) => {
-    const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
-    if (!zone) return {zone: null, fetchedAt: null, servers: [], result: null}
-    const [{at, records}, servers, components] = await Promise.all([
-      zoneRecords(zone.domain, zone.providerId, input.fresh),
-      db
-        .select({
-          id: schema.servers.id,
-          name: schema.servers.name,
-          publicIp: schema.servers.publicIp,
-          inventory: schema.servers.inventory,
-        })
-        .from(schema.servers),
-      db.select({key: schema.components.key, defaultPrefix: schema.components.defaultPrefix}).from(schema.components),
-    ])
-    const deployed = await db
-      .select({
-        hostnames: schema.deploymentComponents.hostnames,
-        serverId: schema.deployments.serverId,
-        codename: schema.clients.codename,
-        status: schema.deployments.status,
-      })
-      .from(schema.deploymentComponents)
-      .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
-      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
-    const result = discover(
-      zone.domain,
-      records,
-      servers.map((s) => ({
-        id: s.id,
-        name: s.name,
-        publicIp: s.publicIp,
-        nginx: s.inventory?.nginx ?? null,
-        pm2: s.inventory?.pm2 ?? null,
-      })),
-      components,
-      deployed.flatMap((d) =>
-        d.serverId ? d.hostnames.map((hostname) => ({hostname, serverId: d.serverId!, codename: d.codename, status: d.status})) : [],
-      ),
-    )
-    return {
-      zone: zone.domain,
-      fetchedAt: new Date(at).toISOString(),
-      servers: servers.map((s) => ({id: s.id, name: s.name})),
-      result,
-    }
-  }),
+  discovery: protectedProcedure.input(z.object({fresh: z.boolean().default(false)})).query(({input}) => discoverClients(input.fresh)),
 })
+
+/** The client list built from DNS, nginx and pm2, joined with what the dashboard deploys. The Overview counts it too. */
+export async function discoverClients(fresh: boolean) {
+  const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
+  if (!zone) return {zone: null, fetchedAt: null, servers: [], result: null}
+  const [{at, records}, servers, components] = await Promise.all([
+    zoneRecords(zone.domain, zone.providerId, fresh),
+    db
+      .select({
+        id: schema.servers.id,
+        name: schema.servers.name,
+        publicIp: schema.servers.publicIp,
+        inventory: schema.servers.inventory,
+      })
+      .from(schema.servers),
+    db.select({key: schema.components.key, defaultPrefix: schema.components.defaultPrefix}).from(schema.components),
+  ])
+  const deployed = await db
+    .select({
+      hostnames: schema.deploymentComponents.hostnames,
+      serverId: schema.deployments.serverId,
+      codename: schema.clients.codename,
+      status: schema.deployments.status,
+    })
+    .from(schema.deploymentComponents)
+    .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
+    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+  const result = discover(
+    zone.domain,
+    records,
+    servers.map((s) => ({
+      id: s.id,
+      name: s.name,
+      publicIp: s.publicIp,
+      nginx: s.inventory?.nginx ?? null,
+      pm2: s.inventory?.pm2 ?? null,
+    })),
+    components,
+    deployed.flatMap((d) =>
+      d.serverId ? d.hostnames.map((hostname) => ({hostname, serverId: d.serverId!, codename: d.codename, status: d.status})) : [],
+    ),
+  )
+  return {
+    zone: zone.domain,
+    fetchedAt: new Date(at).toISOString(),
+    servers: servers.map((s) => ({id: s.id, name: s.name})),
+    result,
+  }
+}

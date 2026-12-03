@@ -2,6 +2,8 @@
 import {computed, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {Plus, ChevronRight} from 'lucide-vue-next'
+import ClusterUsage from '@/components/ClusterUsage.vue'
+import RangeSwitch from '@/components/RangeSwitch.vue'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {bytes} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
@@ -16,6 +18,7 @@ import Input from '@/components/ui/Input.vue'
 const qc = useQueryClient()
 const clusters = useQuery({queryKey: ['clusters.list'], queryFn: () => trpc.clusters.list.query()})
 const expanded = ref<string | null>(null)
+const usageHours = ref<6 | 24 | 168 | 720>(24)
 const inspect = useQuery({
   queryKey: computed(() => ['clusters.inspect', expanded.value]),
   queryFn: () => trpc.clusters.inspect.query({id: expanded.value!}),
@@ -84,6 +87,13 @@ const remove = useMutation({
         <Button size="sm" variant="ghost" @click.stop="removing = c">Remove</Button>
       </div>
       <div v-if="expanded === c.id" class="border-t border-border bg-bg/50 px-4 py-3">
+        <div class="mb-4">
+          <div class="mb-2 flex items-center justify-between">
+            <p class="text-xs font-medium text-fg-muted">Usage over time</p>
+            <RangeSwitch v-model="usageHours" />
+          </div>
+          <ClusterUsage :cluster-id="c.id" :name="c.name" :hours="usageHours" />
+        </div>
         <p v-if="inspect.isLoading.value" class="text-sm text-fg-muted">Connecting…</p>
         <p v-else-if="inspect.error.value" class="text-sm text-bad">{{ errorMessage(inspect.error.value) }}</p>
         <template v-else-if="inspect.data.value">

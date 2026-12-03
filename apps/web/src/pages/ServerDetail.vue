@@ -14,8 +14,11 @@ import Empty from '@/components/ui/Empty.vue'
 import Modal from '@/components/ui/Modal.vue'
 import CopyBlock from '@/components/ui/CopyBlock.vue'
 import ServerSetup from '@/components/ServerSetup.vue'
+import ServerUsage from '@/components/ServerUsage.vue'
+import RangeSwitch from '@/components/RangeSwitch.vue'
 
 const props = defineProps<{id: string}>()
+const usageHours = ref<6 | 24 | 168 | 720>(24)
 const router = useRouter()
 const qc = useQueryClient()
 const server = useQuery({
@@ -106,6 +109,11 @@ const sortedSites = computed(() =>
       :agent-can-self-update="s.agentCanSelfUpdate"
       :manual-update-command="s.manualUpdateCommand"
     />
+
+    <Card v-if="s.agentStatus !== 'never_connected'" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">
+      <template #actions><RangeSwitch v-model="usageHours" /></template>
+      <ServerUsage :server-id="s.id" :name="s.name" :hours="usageHours" />
+    </Card>
 
     <Empty
       v-if="!inv"
