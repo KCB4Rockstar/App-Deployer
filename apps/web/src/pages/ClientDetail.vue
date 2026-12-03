@@ -16,6 +16,7 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
 import BackupList from '@/components/BackupList.vue'
+import MigrationPanel from '@/components/MigrationPanel.vue'
 
 const props = defineProps<{codename: string}>()
 const route = useRoute()
@@ -55,6 +56,7 @@ function reload() {
   qc.invalidateQueries({queryKey: ['deployments.health']})
   qc.invalidateQueries({queryKey: ['deployments.settings']})
   qc.invalidateQueries({queryKey: ['backups.list']})
+  qc.invalidateQueries({queryKey: ['migrations.get']})
 }
 
 // ---- tasks
@@ -66,12 +68,14 @@ function started(r: {taskId: string}) {
   openTaskId.value = r.taskId
   reload()
 }
-const removing = ref(false)
+// Where to go once a task that removes this client finishes (a delete, or cancelling its migration).
+const removing = ref<string | null>(null)
 function taskFinished() {
   reload()
   if (removing.value) {
-    removing.value = false
-    router.push({name: 'clients'})
+    const to = removing.value
+    removing.value = null
+    router.push(to)
   }
 }
 
@@ -167,7 +171,7 @@ const remove = useMutation({
   mutationFn: () => trpc.deployments.remove.mutate({id: d.data.value!.id, confirm: confirmText.value}),
   onSuccess: (r) => {
     deleteOpen.value = false
-    removing.value = true
+    removing.value = '/clients'
     started(r)
   },
 })
@@ -193,6 +197,15 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
     <div class="grid gap-6 lg:grid-cols-3">
       <div class="space-y-6 lg:col-span-2">
+        <MigrationPanel
+          :deployment-id="d.data.value.id"
+          :codename="d.data.value.client.codename"
+          :components="d.data.value.components"
+          :busy="!!running || !d.data.value.server.online"
+          @started="started"
+          @cancelled="(r) => ((removing = '/migrations'), started(r))"
+        />
+
         <Card title="Components" flush>
           <ul class="divide-y divide-border">
             <li v-for="c in d.data.value.components" :key="c.key" class="space-y-2 px-4 py-3">

@@ -134,6 +134,8 @@ export const CommandResult = z.object({
   id: z.string(),
   ok: z.boolean(),
   error: z.string().nullable(),
+  /** What a command hands back besides success, e.g. readLegacyEnv's values. Never logged. */
+  data: z.record(z.string(), z.string()).nullable().optional(),
 })
 
 export const AgentMessage = z.discriminatedUnion('type', [Hello, Heartbeat, Inventory, CommandOutput, CommandResult])
@@ -158,6 +160,10 @@ export const CommandName = z.enum([
   'removeDeployment',
   'backupDatabase',
   'restoreDatabase',
+  'readLegacyEnv',
+  'pm2Action',
+  'packLegacyFiles',
+  'unpackFiles',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -245,6 +251,37 @@ export const RestoreDatabase = z.object({
 })
 export type RestoreDatabase = z.infer<typeof RestoreDatabase>
 
+/** A pm2 process name, as `pm2 jlist` reports it. */
+const Pm2Name = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)
+
+/**
+ * readLegacyEnv: reads the .env in a pm2 app's working folder, for migrating it. The values come back in the
+ * command result (over the agent's TLS connection) and are never written to the task log.
+ */
+export const ReadLegacyEnv = z.object({pm2Name: Pm2Name})
+export type ReadLegacyEnv = z.infer<typeof ReadLegacyEnv>
+
+/** pm2Action: stops or starts one pm2 app and saves pm2's process list, so a reboot keeps it that way. */
+export const Pm2Action = z.object({pm2Name: Pm2Name, action: z.enum(['stop', 'start'])})
+export type Pm2Action = z.infer<typeof Pm2Action>
+
+const SpacesUrl = z.string().url().regex(/^https:\/\/[a-z0-9.-]+\.digitaloceanspaces\.com\//)
+
+/**
+ * packLegacyFiles: uploads a pm2 app's client folders (public, views, sketches, expenses) as one tar.gz, in parts to
+ * pre-signed PUT URLs. Only reads the old server.
+ */
+export const PackLegacyFiles = z.object({
+  pm2Name: Pm2Name,
+  partSize: z.number().int().min(5 * 1024 * 1024).max(512 * 1024 * 1024),
+  partUrls: z.array(SpacesUrl).min(1).max(2000),
+})
+export type PackLegacyFiles = z.infer<typeof PackLegacyFiles>
+
+/** unpackFiles: replaces a backend component's client folders with those in a tar.gz (one pre-signed GET URL). */
+export const UnpackFiles = z.object({code: Codename, component: ComponentKey, url: SpacesUrl})
+export type UnpackFiles = z.infer<typeof UnpackFiles>
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -256,6 +293,10 @@ export const CommandArgs = z.object({
   removeDeployment: RemoveDeployment.optional(),
   backupDatabase: BackupDatabase.optional(),
   restoreDatabase: RestoreDatabase.optional(),
+  readLegacyEnv: ReadLegacyEnv.optional(),
+  pm2Action: Pm2Action.optional(),
+  packLegacyFiles: PackLegacyFiles.optional(),
+  unpackFiles: UnpackFiles.optional(),
 })
 export type CommandArgs = z.infer<typeof CommandArgs>
 

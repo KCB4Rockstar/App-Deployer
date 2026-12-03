@@ -453,6 +453,22 @@
               "string",
               "null"
             ]
+          },
+          "data": {
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -517,7 +533,11 @@
               "componentAction",
               "removeDeployment",
               "backupDatabase",
-              "restoreDatabase"
+              "restoreDatabase",
+              "readLegacyEnv",
+              "pm2Action",
+              "packLegacyFiles",
+              "unpackFiles"
             ]
           },
           "args": {
@@ -809,6 +829,92 @@
                   "username",
                   "password",
                   "ssl",
+                  "url"
+                ],
+                "additionalProperties": false
+              },
+              "readLegacyEnv": {
+                "type": "object",
+                "properties": {
+                  "pm2Name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "pm2Name"
+                ],
+                "additionalProperties": false
+              },
+              "pm2Action": {
+                "type": "object",
+                "properties": {
+                  "pm2Name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "stop",
+                      "start"
+                    ]
+                  }
+                },
+                "required": [
+                  "pm2Name",
+                  "action"
+                ],
+                "additionalProperties": false
+              },
+              "packLegacyFiles": {
+                "type": "object",
+                "properties": {
+                  "pm2Name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                  },
+                  "partSize": {
+                    "type": "integer",
+                    "minimum": 5242880,
+                    "maximum": 536870912
+                  },
+                  "partUrls": {
+                    "minItems": 1,
+                    "maxItems": 2000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9.-]+\\.digitaloceanspaces\\.com\\/"
+                    }
+                  }
+                },
+                "required": [
+                  "pm2Name",
+                  "partSize",
+                  "partUrls"
+                ],
+                "additionalProperties": false
+              },
+              "unpackFiles": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https:\\/\\/[a-z0-9.-]+\\.digitaloceanspaces\\.com\\/"
+                  }
+                },
+                "required": [
+                  "code",
+                  "component",
                   "url"
                 ],
                 "additionalProperties": false

@@ -1,4 +1,4 @@
-VERSION ?= 0.6.2
+VERSION ?= 0.7.1
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
 .PHONY: build

@@ -1,0 +1,295 @@
+<script setup lang="ts">
+// A client being moved off pm2 on an old server: settings review, staging, verification, the switch and switching
+// back. Shown on the client's page while the client has a migration.
+import {computed, reactive, ref, watch} from 'vue'
+import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
+import {ArrowRight, Check, ExternalLink} from 'lucide-vue-next'
+import {trpc, errorMessage} from '@/lib/trpc'
+import {ago} from '@/lib/format'
+import {useComponentVersions} from '@/lib/versions'
+import Card from '@/components/ui/Card.vue'
+import Badge from '@/components/ui/Badge.vue'
+import Button from '@/components/ui/Button.vue'
+import Input from '@/components/ui/Input.vue'
+import Modal from '@/components/ui/Modal.vue'
+
+const props = defineProps<{
+  deploymentId: string
+  codename: string
+  components: {key: string; name: string; deployable: boolean; version: string | null}[]
+  /** Something else is running on the client's server. */
+  busy: boolean
+}>()
+const emit = defineEmits<{started: [r: {taskId: string}]; cancelled: [r: {taskId: string}]}>()
+
+const qc = useQueryClient()
+const q = useQuery({
+  queryKey: computed(() => ['migrations.get', props.deploymentId]),
+  queryFn: () => trpc.migrations.get.query({deploymentId: props.deploymentId}),
+})
+const m = computed(() => q.data.value)
+
+const STAGES = [
+  {key: 'review', label: 'Review settings'},
+  {key: 'staging', label: 'Test on staging'},
+  {key: 'verified', label: 'Verified'},
+  {key: 'live', label: 'Switched over'},
+] as const
+const stageIndex = computed(() => STAGES.findIndex((s) => s.key === m.value?.stage))
+
+const KIND: Record<string, {label: string; tone: 'ok' | 'warn' | 'neutral' | 'bad'}> = {
+  known: {label: 'carried over', tone: 'ok'},
+  extra: {label: 'extra · carried over', tone: 'warn'},
+  shared: {label: 'inherited', tone: 'neutral'},
+  added: {label: 'generated', tone: 'neutral'},
+  dropped: {label: 'left behind', tone: 'neutral'},
+}
+const extras = computed(() => m.value?.settingsReview.filter((r) => r.kind === 'extra') ?? [])
+const showSettings = ref(false)
+watch(
+  () => m.value?.stage,
+  (s) => (showSettings.value = s === 'review'),
+  {immediate: true},
+)
+
+const stagingLinks = computed(() => Object.values(m.value?.stagingHostnames ?? {}).flat())
+const liveLinks = computed(() => Object.values(m.value?.liveHostnames ?? {}).flat())
+
+// ---- versions for staging
+const deployable = computed(() => props.components.filter((c) => c.deployable))
+const versions = useComponentVersions(() => deployable.value.map((c) => c.key))
+const picked = reactive<Record<string, string>>({})
+watch(
+  () => [versions.data.value, props.components] as const,
+  () => {
+    for (const c of deployable.value) {
+      if (picked[c.key]) continue
+      picked[c.key] = c.version ?? versions.data.value?.[c.key]?.versions[0] ?? ''
+    }
+  },
+  {immediate: true},
+)
+const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 text-sm outline-none focus:border-fg-muted'
+
+const refresh = () => {
+  qc.invalidateQueries({queryKey: ['migrations.get', props.deploymentId]})
+  qc.invalidateQueries({queryKey: ['migrations.overview']})
+}
+const done = (r: {taskId: string}) => {
+  refresh()
+  emit('started', r)
+}
+
+const stage = useMutation({
+  mutationFn: () => trpc.migrations.stage.mutate({id: m.value!.id, versions: {...picked}}),
+  onSuccess: done,
+})
+const verify = useMutation({mutationFn: () => trpc.migrations.verify.mutate({id: m.value!.id}), onSuccess: refresh})
+const cancel = useMutation({
+  mutationFn: () => trpc.migrations.cancel.mutate({id: m.value!.id, confirm: confirmText.value}),
+  onSuccess: (r) => {
+    confirmOpen.value = null
+    refresh()
+    emit('cancelled', r)
+  },
+})
+
+const confirmOpen = ref<'over' | 'back' | 'cancel' | null>(null)
+const confirmText = ref('')
+const confirmModal = computed({
+  get: () => !!confirmOpen.value,
+  set: (v) => {
+    if (!v) confirmOpen.value = null
+  },
+})
+function ask(kind: 'over' | 'back' | 'cancel') {
+  confirmOpen.value = kind
+  confirmText.value = ''
+  switchOver.reset()
+  switchBack.reset()
+  cancel.reset()
+}
+const CONFIRM = {over: 'Stop the old backend and switch over', back: 'Switch back', cancel: 'Clean up and cancel the migration'}
+function confirm() {
+  if (confirmOpen.value === 'over') switchOver.mutate()
+  else if (confirmOpen.value === 'back') switchBack.mutate()
+  else cancel.mutate()
+}
+const switchOver = useMutation({
+  mutationFn: () => trpc.migrations.switchOver.mutate({id: m.value!.id, confirm: confirmText.value}),
+  onSuccess: (r) => {
+    confirmOpen.value = null
+    done(r)
+  },
+})
+const switchBack = useMutation({
+  mutationFn: () => trpc.migrations.switchBack.mutate({id: m.value!.id, confirm: confirmText.value}),
+  onSuccess: (r) => {
+    confirmOpen.value = null
+    done(r)
+  },
+})
+defineExpose({refresh})
+</script>
+
+<template>
+  <Card v-if="m" :title="m.stage === 'live' ? 'Migrated from pm2' : 'Migration from pm2'" flush>
+    <template #actions>
+      <span class="text-xs text-fg-muted">pm2 app <span class="font-mono">{{ m.pm2Name }}</span> on {{ m.source?.name ?? 'a deleted server' }}</span>
+    </template>
+
+    <ol class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-sm">
+      <template v-for="(s, i) in STAGES" :key="s.key">
+        <li class="flex items-center gap-1.5" :class="i <= stageIndex ? 'text-fg' : 'text-fg-muted'">
+          <span
+            class="flex size-5 items-center justify-center rounded-full text-xs"
+            :class="i < stageIndex ? 'bg-ok/20 text-ok' : i === stageIndex ? 'bg-fg text-bg' : 'bg-muted'"
+          >
+            <Check v-if="i < stageIndex" class="size-3" /><template v-else>{{ i + 1 }}</template>
+          </span>
+          {{ s.label }}
+        </li>
+        <ArrowRight v-if="i < STAGES.length - 1" class="size-3.5 text-fg-muted" />
+      </template>
+    </ol>
+
+    <div class="space-y-3 px-4 py-3 text-sm">
+      <p v-if="m.source?.notReady && m.stage !== 'review'" class="rounded-md border border-warn/40 bg-warn/8 p-2 text-xs">{{ m.source.notReady }}</p>
+
+      <!-- review -->
+      <template v-if="m.stage === 'review'">
+        <p>
+          The settings below were read from <span class="font-mono">{{ m.pm2Name }}</span>'s .env on {{ m.source?.name }}. Nothing has been deployed
+          and nothing on the old server has changed.
+        </p>
+        <p v-if="extras.length" class="rounded-md border border-warn/40 bg-warn/8 p-2">
+          <strong>{{ extras.length }} setting{{ extras.length === 1 ? '' : 's' }} the dashboard doesn't know about:</strong>
+          <span class="font-mono">{{ extras.map((e) => e.key).join(', ') }}</span>. They're carried over as they are, after the known ones. Check
+          they're still needed.
+        </p>
+        <p>
+          Starting staging backs up <span class="font-mono">{{ m.liveDatabase }}</span>, copies it to
+          <span class="font-mono">{{ m.stagingDatabase }}</span>, copies the backend's own files (public, views, sketches, expenses: logos,
+          print templates, attachments) from the old server, and deploys these versions at
+          <span class="font-mono">{{ stagingLinks.join(', ') }}</span>. The old backend keeps serving
+          <span class="font-mono">{{ liveLinks.join(', ') }}</span> and keeps using the real database.
+        </p>
+        <div class="grid max-w-md gap-2 sm:grid-cols-2">
+          <label v-for="c in deployable" :key="c.key" class="text-xs text-fg-muted">
+            {{ c.name }}
+            <select v-model="picked[c.key]" :class="selectClass" class="mt-1 text-fg">
+              <option v-for="v in versions.data.value?.[c.key]?.versions ?? []" :key="v" :value="v">{{ v }}</option>
+            </select>
+          </label>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <Button :disabled="busy || deployable.some((c) => !picked[c.key])" :loading="stage.isPending.value" @click="stage.mutate()">Back up, copy and deploy staging</Button>
+          <Button variant="ghost" :disabled="busy" @click="ask('cancel')">Cancel the migration…</Button>
+        </div>
+      </template>
+
+      <!-- staging / verified -->
+      <template v-else-if="m.stage === 'staging' || m.stage === 'verified'">
+        <p>
+          Staging runs against <span class="font-mono">{{ m.stagingDatabase }}</span>, a copy of the live data. The old backend still serves the real
+          addresses.
+        </p>
+        <ul class="space-y-0.5">
+          <li v-for="h in stagingLinks" :key="h">
+            <a :href="`https://${h}`" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-xs underline">{{ h }}<ExternalLink class="size-3" /></a>
+          </li>
+        </ul>
+        <p v-if="m.stage === 'verified'" class="text-ok">Verified by {{ m.verifiedBy }} {{ ago(m.verifiedAt) }}.</p>
+        <div class="flex flex-wrap gap-2">
+          <Button v-if="m.stage === 'staging'" :disabled="busy" :loading="verify.isPending.value" @click="verify.mutate()"><Check class="size-4" />It works: mark verified</Button>
+          <Button v-if="m.stage === 'verified'" variant="danger" :disabled="busy || !!m.source?.notReady" @click="ask('over')">Switch over…</Button>
+          <Button variant="secondary" :disabled="busy" :loading="stage.isPending.value" title="Copies the live data and files again and redeploys staging" @click="stage.mutate()">
+            Refresh staging data
+          </Button>
+          <Button variant="ghost" :disabled="busy" @click="ask('cancel')">Cancel the migration…</Button>
+        </div>
+      </template>
+
+      <!-- live -->
+      <template v-else-if="m.stage === 'live'">
+        <p>
+          Switched over {{ ago(m.switchedAt) }}. <span class="font-mono">{{ liveLinks.join(', ') }}</span> now run here against
+          <span class="font-mono">{{ m.liveDatabase }}</span>. The old pm2 app is stopped but still installed on {{ m.source?.name ?? 'the old server' }}.
+        </p>
+        <Button v-if="m.source" variant="secondary" :disabled="busy || !!m.source.notReady" @click="ask('back')">Switch back to {{ m.source.name }}…</Button>
+      </template>
+
+      <p v-for="e in [stage.error.value, verify.error.value].filter(Boolean)" :key="String(e)" class="text-bad">{{ errorMessage(e) }}</p>
+
+      <button type="button" class="text-xs text-fg-muted underline" @click="showSettings = !showSettings">
+        {{ showSettings ? 'Hide' : 'Show' }} the settings review ({{ m.settingsReview.length }})
+      </button>
+    </div>
+
+    <table v-if="showSettings" class="w-full border-t border-border text-sm">
+      <tbody>
+        <tr v-for="r in m.settingsReview" :key="r.key" class="border-b border-border align-top last:border-0" :class="r.kind === 'extra' ? 'bg-warn/8' : ''">
+          <td class="w-64 px-4 py-2 font-mono text-xs">{{ r.key }}<Badge v-if="r.secret" tone="neutral" class="ml-1.5">secret</Badge></td>
+          <td class="w-40 px-3 py-2"><Badge :tone="KIND[r.kind]!.tone">{{ KIND[r.kind]!.label }}</Badge></td>
+          <td class="px-3 py-2 text-xs text-fg-muted">{{ r.note }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </Card>
+
+  <Modal
+    v-model:open="confirmModal"
+    :title="confirmOpen === 'over' ? `Switch ${codename} over?` : confirmOpen === 'back' ? `Switch ${codename} back?` : `Cancel ${codename}'s migration?`"
+    wide
+  >
+    <template v-if="m && confirmOpen === 'over'">
+      <ol class="mb-3 list-decimal space-y-1 pl-5 text-sm">
+        <li>The old backend (pm2 app <span class="font-mono">{{ m.pm2Name }}</span> on {{ m.source?.name }}) is <strong>stopped</strong>, not removed.</li>
+        <li><span class="font-mono">{{ m.liveDatabase }}</span> is backed up, and the backend's files are copied again, so anything uploaded during staging comes along.</li>
+        <li>DNS for <span class="font-mono">{{ liveLinks.join(', ') }}</span> moves to this server.</li>
+        <li>The apps are deployed on those addresses against <span class="font-mono">{{ m.liveDatabase }}</span>. The backend runs its database migrations on it.</li>
+        <li>The staging addresses and <span class="font-mono">{{ m.stagingDatabase }}</span> are removed.</li>
+      </ol>
+      <p class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
+        {{ codename }} is unavailable from step 1 until DNS has moved, usually a minute or two. If any step fails, DNS goes back and the old
+        backend is started again.
+      </p>
+    </template>
+    <template v-else-if="m && confirmOpen === 'cancel'">
+      <p class="mb-2 text-sm">Everything the migration made on this side is removed:</p>
+      <ul class="mb-3 list-disc space-y-1 pl-5 text-sm">
+        <li>the apps' containers, files and routes on this server, and the staging addresses <span class="font-mono">{{ stagingLinks.join(', ') }}</span></li>
+        <li>the staging database <span class="font-mono">{{ m.stagingDatabase }}</span> and the copies of the live database taken for staging</li>
+        <li>this client's page and its settings review</li>
+      </ul>
+      <p class="mb-3 rounded-md border border-ok/40 bg-ok/8 p-3 text-sm">
+        Nothing on {{ m.source?.name ?? 'the old server' }} changes: pm2 app <span class="font-mono">{{ m.pm2Name }}</span> keeps serving
+        <span class="font-mono">{{ liveLinks.join(', ') }}</span> from <span class="font-mono">{{ m.liveDatabase }}</span>, which isn't touched. You can migrate it
+        again later from Migrations.
+      </p>
+    </template>
+    <template v-else-if="m">
+      <p class="mb-3 text-sm">
+        The old pm2 app is started again on {{ m.source?.name }}, DNS moves back to it, and the backend here is stopped. Both use the same database,
+        so nothing written since the switch is lost. If the new backend changed the database's structure, the old one may not cope with it; check
+        it afterwards.
+      </p>
+    </template>
+    <p class="mb-2 text-sm">Type <span class="font-mono font-medium">{{ codename }}</span> to confirm.</p>
+    <Input v-model="confirmText" mono autocomplete="off" />
+    <div class="mt-3 flex gap-2">
+      <Button
+        :variant="confirmOpen === 'back' ? 'secondary' : 'danger'"
+        :disabled="confirmText !== codename"
+        :loading="switchOver.isPending.value || switchBack.isPending.value || cancel.isPending.value"
+        @click="confirm()"
+      >
+        {{ confirmOpen ? CONFIRM[confirmOpen] : '' }}
+      </Button>
+      <Button variant="ghost" @click="confirmOpen = null">Close</Button>
+    </div>
+    <p v-if="switchOver.error.value || switchBack.error.value || cancel.error.value" class="mt-2 text-sm text-bad">
+      {{ errorMessage(switchOver.error.value ?? switchBack.error.value ?? cancel.error.value) }}
+    </p>
+  </Modal>
+</template>

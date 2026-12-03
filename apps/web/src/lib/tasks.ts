@@ -20,6 +20,8 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       return `Back up and remove ${a.removeDeployment?.code ?? 'deployment'}`
     case 'backup':
       return 'Back up the database'
+    case 'migration':
+      return 'Migration step (staging, switch over or back)'
     case 'restore':
       return 'Restore the database from a backup'
     default:

@@ -8,6 +8,7 @@ import {startJob} from '../deploy/jobs.ts'
 import {loadDeployment, serverNotReady} from '../deploy/deployments.ts'
 import {backupDeployment, restoreDeployment} from '../deploy/backups.ts'
 import {backupTarget, deleteObject, downloadUrl} from '../deploy/spaces.ts'
+import {openMigration} from '../deploy/migrations.ts'
 
 const b = schema.backups
 const columns = {
@@ -56,6 +57,8 @@ export const backupsRouter = router({
       }
       const notReady = serverNotReady(d.server)
       if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
+      if (await openMigration(input.deploymentId))
+        throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'This client is being migrated; the migration takes its own backups until it switches over'})
       const r = await startJob(
         {serverId: d.server.id, deploymentId: input.deploymentId, kind: 'backup', args: {}, requestedBy: ctx.user.email},
         async (job) => {
@@ -80,6 +83,8 @@ export const backupsRouter = router({
     const d = await loadDeployment(deploymentId)
     const notReady = serverNotReady(d.server)
     if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
+    if (await openMigration(deploymentId))
+      throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'This client is still being migrated; restores work once it has switched over'})
     const r = await startJob(
       {serverId: d.server.id, deploymentId, kind: 'restore', args: {}, requestedBy: ctx.user.email},
       async (job) => {

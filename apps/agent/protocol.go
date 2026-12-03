@@ -110,10 +110,11 @@ type CommandOutput struct {
 }
 
 type CommandResult struct {
-	Type  string  `json:"type"` // "commandResult"
-	ID    string  `json:"id"`
-	OK    bool    `json:"ok"`
-	Error *string `json:"error"`
+	Type  string            `json:"type"` // "commandResult"
+	ID    string            `json:"id"`
+	OK    bool              `json:"ok"`
+	Error *string           `json:"error"`
+	Data  map[string]string `json:"data,omitempty"`
 }
 
 // serverMessage is the union of everything the control plane sends; unused fields stay zero.
@@ -137,6 +138,10 @@ type commandArgs struct {
 	RemoveDeployment *removeSpec          `json:"removeDeployment"`
 	BackupDatabase   *backupSpec          `json:"backupDatabase"`
 	RestoreDatabase  *restoreSpec         `json:"restoreDatabase"`
+	ReadLegacyEnv    *legacyEnvSpec       `json:"readLegacyEnv"`
+	Pm2Action        *pm2ActionSpec       `json:"pm2Action"`
+	PackLegacyFiles  *packFilesSpec       `json:"packLegacyFiles"`
+	UnpackFiles      *unpackFilesSpec     `json:"unpackFiles"`
 }
 
 func strPtr(s string) *string {

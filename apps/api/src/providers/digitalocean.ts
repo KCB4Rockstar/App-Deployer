@@ -82,6 +82,12 @@ export const digitaloceanWrite = {
       method: 'POST',
       body: JSON.stringify(record),
     }).then((r) => r.domain_record),
+  /** Changes an existing record's target and/or TTL. */
+  updateRecord: (token: string, domain: string, id: number, change: {data?: string; ttl?: number}) =>
+    call<{domain_record: DoRecord}>(token, `/domains/${encodeURIComponent(domain)}/records/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(change),
+    }).then((r) => r.domain_record),
   deleteRecord: (token: string, domain: string, id: number) =>
     call<void>(token, `/domains/${encodeURIComponent(domain)}/records/${id}`, {method: 'DELETE'}),
 }

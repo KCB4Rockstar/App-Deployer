@@ -1,6 +1,6 @@
 # Builds vec-agent for Linux servers from Windows (same as `make` on Linux/macOS).
 #   .\build.ps1            -> bin\vec-agent-linux-amd64, bin\vec-agent-linux-arm64
-param([string]$Version = "0.6.2")
+param([string]$Version = "0.7.1")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 go mod tidy

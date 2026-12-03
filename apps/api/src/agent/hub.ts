@@ -25,10 +25,11 @@ const connections = new Map<string, WebSocket>()
  * job's task row. Kept across reconnects: the agent finishes a command through a dropped connection and reports it
  * on the next one.
  */
-const pending = new Map<string, {taskId: string; resolve: (r: {ok: boolean; error: string | null}) => void}>()
+export type CommandOutcome = {ok: boolean; error: string | null; data?: Record<string, string> | null}
+const pending = new Map<string, {taskId: string; resolve: (r: CommandOutcome) => void}>()
 
 /** Task kinds run by the control plane itself (they call agent commands along the way). */
-export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment', 'backup', 'restore'] as const
+export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment', 'backup', 'restore', 'migration'] as const
 
 /**
  * Runs an agent command as one step of a job and waits for its result. The command's output goes into the job's
@@ -40,7 +41,7 @@ export function runCommand(
   name: CommandName,
   args: CommandArgs,
   timeoutMs: number,
-): Promise<{ok: boolean; error: string | null}> {
+): Promise<CommandOutcome> {
   const id = randomUUID()
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -218,7 +219,7 @@ export async function startAgentHub(port: number) {
             if (!msg.ok) log.warn({command: msg.id, error: msg.error}, 'agent command failed')
             const job = pending.get(msg.id)
             if (job) {
-              job.resolve({ok: msg.ok, error: msg.error})
+              job.resolve({ok: msg.ok, error: msg.error, data: msg.data ?? null})
               break
             }
             if (!UUID.test(msg.id)) break

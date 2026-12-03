@@ -11,8 +11,10 @@ export type Job = {
   taskId: string
   serverId: string
   log: (line: string) => Promise<void>
-  /** Runs an agent command and throws if it fails. */
-  agent: (name: CommandName, args: CommandArgs, timeoutMs: number) => Promise<void>
+  /** Runs an agent command on the job's server and throws if it fails. Returns what the command handed back. */
+  agent: (name: CommandName, args: CommandArgs, timeoutMs: number) => Promise<Record<string, string> | null>
+  /** The same on another server, e.g. a migration's old server. Its output doesn't reach this job's log. */
+  agentOn: (serverId: string, name: CommandName, args: CommandArgs, timeoutMs: number) => Promise<Record<string, string> | null>
 }
 
 export class JobError extends Error {}
@@ -49,24 +51,27 @@ export async function startJob(
     .returning({id: schema.serverTasks.id})
   const taskId = task!.id
 
+  // Agents before 0.6.2 report a command finished a moment before they accept the next one, so a step sent
+  // straight after another can be turned away as busy. It wasn't run, so it's safe to send again.
+  async function command(serverId: string, name: CommandName, args: CommandArgs, timeoutMs: number) {
+    for (let attempt = 1; ; attempt++) {
+      const r = await runCommand(serverId, taskId, name, args, timeoutMs)
+      if (r.ok) return r.data ?? null
+      if (attempt < 10 && r.error === 'another task is already running on this server') {
+        await new Promise((res) => setTimeout(res, 500))
+        continue
+      }
+      throw new JobError(r.error ?? `${name} failed`)
+    }
+  }
+
   const log = (line: string) => appendTaskOutput(taskId, line.endsWith('\n') ? line : line + '\n')
   const job: Job = {
     taskId,
     serverId: opts.serverId,
     log,
-    async agent(name, args, timeoutMs) {
-      // Agents before 0.6.2 report a command finished a moment before they accept the next one, so a step sent
-      // straight after another can be turned away as busy. It wasn't run, so it's safe to send again.
-      for (let attempt = 1; ; attempt++) {
-        const r = await runCommand(opts.serverId, taskId, name, args, timeoutMs)
-        if (r.ok) return
-        if (attempt < 10 && r.error === 'another task is already running on this server') {
-          await new Promise((res) => setTimeout(res, 500))
-          continue
-        }
-        throw new JobError(r.error ?? `${name} failed`)
-      }
-    },
+    agent: (name, args, timeoutMs) => command(opts.serverId, name, args, timeoutMs),
+    agentOn: (serverId, name, args, timeoutMs) => command(serverId, name, args, timeoutMs),
   }
 
   void (async () => {

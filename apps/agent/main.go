@@ -255,7 +255,7 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 				os.Exit(0)
 			}
 		})
-	case "deploy", "componentAction", "removeDeployment", "backupDatabase", "restoreDatabase":
+	case "deploy", "componentAction", "removeDeployment", "backupDatabase", "restoreDatabase", "packLegacyFiles", "unpackFiles":
 		fn, err := deployCommand(ctx, m)
 		if err != nil {
 			sendLive(result(m.ID, err))
@@ -263,6 +263,26 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		}
 		log.Info("running", "command", m.Name)
 		startTask(m.ID, log, fn, func(error) { sendLive(collectInventory(ctx)) })
+	case "readLegacyEnv":
+		// Only reads one small file, so it doesn't take the task slot.
+		go func() {
+			if m.Args.ReadLegacyEnv == nil {
+				sendLive(result(m.ID, errors.New("readLegacyEnv without its arguments")))
+				return
+			}
+			env, err := readLegacyEnv(ctx, *m.Args.ReadLegacyEnv)
+			r := result(m.ID, err)
+			r.Data = env
+			sendLive(r)
+		}()
+	case "pm2Action":
+		if m.Args.Pm2Action == nil {
+			sendLive(result(m.ID, errors.New("pm2Action without its arguments")))
+			return
+		}
+		a := *m.Args.Pm2Action
+		log.Info("pm2", "action", a.Action, "app", a.Pm2Name)
+		startTask(m.ID, log, func(out io.Writer) error { return pm2Action(ctx, a, out) }, func(error) { sendLive(collectInventory(ctx)) })
 	default:
 		sendLive(result(m.ID, fmt.Errorf("unknown command %s", m.Name)))
 	}
@@ -286,6 +306,12 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 	case m.Name == "restoreDatabase" && m.Args.RestoreDatabase != nil:
 		r := *m.Args.RestoreDatabase
 		return func(out io.Writer) error { return restoreDatabase(ctx, r, out) }, nil
+	case m.Name == "packLegacyFiles" && m.Args.PackLegacyFiles != nil:
+		p := *m.Args.PackLegacyFiles
+		return func(out io.Writer) error { return packLegacyFiles(ctx, p, out) }, nil
+	case m.Name == "unpackFiles" && m.Args.UnpackFiles != nil:
+		u := *m.Args.UnpackFiles
+		return func(out io.Writer) error { return unpackFiles(ctx, u, out) }, nil
 	}
 	return nil, fmt.Errorf("%s without its arguments", m.Name)
 }

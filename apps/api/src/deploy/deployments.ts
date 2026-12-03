@@ -9,7 +9,7 @@ import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'
 import {providerToken} from '../routers/providers.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
-import {ensureTenantDatabase, dropTenantDatabase} from './postgres.ts'
+import {ensureTenantDatabase, dropDatabase, dropTenantDatabase} from './postgres.ts'
 import {backupDeployment} from './backups.ts'
 import {MANAGED_KEYS, registryCredentials, sharedEnv} from './settings.ts'
 
@@ -99,7 +99,7 @@ export function serverNotReady(server: {agentVersion: string | null; inventory: 
   return null
 }
 
-const setStatus = (id: string, status: typeof schema.deployments.$inferSelect.status) =>
+export const setStatus = (id: string, status: typeof schema.deployments.$inferSelect.status) =>
   db.update(schema.deployments).set({status}).where(eq(schema.deployments.id, id))
 
 // ---- provisioning: database, trusted sources, DNS
@@ -109,7 +109,7 @@ const forbidden = (message: string) => (e: Error) => {
   throw / 403 /.test(e.message) ? new JobError(message) : e
 }
 
-async function allowServerOnCluster(job: Job, clusterId: string, server: {externalId: string | null; publicIp: string | null; name: string}) {
+export async function allowServerOnCluster(job: Job, clusterId: string, server: {externalId: string | null; publicIp: string | null; name: string}) {
   const [cluster] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
   if (!cluster) throw new JobError('Cluster not found')
   let providerId = cluster.providerId
@@ -153,7 +153,7 @@ async function allowServerOnCluster(job: Job, clusterId: string, server: {extern
   await job.log(`Added ${server.name} to ${cluster.name}'s trusted sources (${rules.length} → ${rules.length + 1} rules)`)
 }
 
-async function ensureDns(job: Job, hostnames: string[], ip: string) {
+export async function ensureDns(job: Job, hostnames: string[], ip: string) {
   const zone = await baseZone()
   const {token} = await providerToken(zone.providerId)
   const records = await digitalocean.records(token, zone.domain)
@@ -307,8 +307,11 @@ export async function removeDeployment(job: Job, deploymentId: string, by: strin
   const d = await loadDeployment(deploymentId)
   const {deployment, server, client} = d
   await job.log(`## Removing ${client.codename} from ${server.name}`)
+  // A client still being migrated shares its live database with the old pm2 backend: only staging goes.
+  const [migrating] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
+  const keepDatabase = !!migrating && migrating.stage !== 'live'
   // Nothing is touched unless the backup made it to the bucket: backupDeployment throws otherwise.
-  if (deployment.dbClusterId && deployment.databaseName) {
+  if (deployment.dbClusterId && deployment.databaseName && !keepDatabase) {
     await backupDeployment(job, deploymentId, 'pre-delete', by, 'Automatic, before deleting the client')
     await job.log('The backup is kept after the client is deleted (Settings → Deploy → Backups).\n')
   }
@@ -327,7 +330,11 @@ export async function removeDeployment(job: Job, deploymentId: string, by: strin
     }
   }
 
-  if (deployment.dbClusterId && deployment.databaseName) {
+  if (deployment.dbClusterId && keepDatabase) {
+    await job.log('\n### Database')
+    await dropDatabase(deployment.dbClusterId, migrating!.stagingDatabase, job.log)
+    await job.log(`${deployment.databaseName} is the live database the old backend uses, so it was kept`)
+  } else if (deployment.dbClusterId && deployment.databaseName) {
     await job.log('\n### Database')
     await dropTenantDatabase(deployment.dbClusterId, deployment.databaseName, job.log)
   }

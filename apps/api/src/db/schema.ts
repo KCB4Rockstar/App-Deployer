@@ -252,7 +252,7 @@ export const backups = pgTable('backups', {
   deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
   codename: text('codename').notNull(),
   databaseName: text('database_name').notNull(),
-  reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-cutover']}).notNull(),
+  reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-staging', 'pre-cutover']}).notNull(),
   /** Why it was made: typed by whoever asked for a manual backup, written by the dashboard for automatic ones. */
   description: text('description'),
   /** For a pre-restore backup: the backup that was being restored. */
@@ -266,4 +266,47 @@ export const backups = pgTable('backups', {
   requestedBy: text('requested_by'),
   createdAt: createdAt(),
   finishedAt: timestamp('finished_at', {withTimezone: true}),
+})
+
+// ---- migrations: moving a client off pm2 on an old server onto a deployment the dashboard runs
+
+export const migrationStage = pgEnum('migration_stage', [
+  'review', // the old .env has been read; nothing deployed yet
+  'staging', // running on the staging hostnames against a copy of the database; the old backend still serves
+  'verified', // staging was checked by a person; the switch-over can run
+  'live', // the new deployment serves the real hostnames and database; the old pm2 app is stopped
+])
+
+/** One line of the settings review: what happened to each key of the old .env. */
+export type MigrationSetting = {
+  key: string
+  /** known: carried over. extra: not one the dashboard knows, carried over anyway. dropped: belongs to the old
+   *  server. shared: same as the shared value, so it's inherited. added: missing from the old .env, generated. */
+  kind: 'known' | 'extra' | 'dropped' | 'shared' | 'added'
+  secret: boolean
+  note: string | null
+}
+
+export const migrations = pgTable('migrations', {
+  id: id(),
+  deploymentId: uuid('deployment_id')
+    .notNull()
+    .references(() => deployments.id, {onDelete: 'cascade'}),
+  sourceServerId: uuid('source_server_id').references(() => servers.id, {onDelete: 'set null'}),
+  pm2Name: text('pm2_name').notNull(),
+  stage: migrationStage('stage').notNull().default('review'),
+  /** component key -> the hostnames it had on the old server, taken over at the switch. */
+  liveHostnames: jsonb('live_hostnames').$type<Record<string, string[]>>().notNull(),
+  /** component key -> the temporary hostnames used while testing. */
+  stagingHostnames: jsonb('staging_hostnames').$type<Record<string, string[]>>().notNull(),
+  liveDatabase: text('live_database').notNull(),
+  stagingDatabase: text('staging_database').notNull(),
+  /** Settings that differ between staging and live, as they were on the old server (put back at the switch). */
+  liveSettings: jsonb('live_settings').$type<Record<string, string>>().notNull(),
+  settingsReview: jsonb('settings_review').$type<MigrationSetting[]>().notNull(),
+  verifiedBy: text('verified_by'),
+  verifiedAt: timestamp('verified_at', {withTimezone: true}),
+  switchedAt: timestamp('switched_at', {withTimezone: true}),
+  createdBy: text('created_by'),
+  createdAt: createdAt(),
 })

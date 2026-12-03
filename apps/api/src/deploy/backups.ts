@@ -111,6 +111,9 @@ export function backupTime(d: Date) {
  */
 export async function restoreDeployment(job: Job, deploymentId: string, backupId: string, by: string) {
   const d = await loadDeployment(deploymentId)
+  const [migrating] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
+  if (migrating && migrating.stage !== 'live')
+    throw new JobError('This client is still being migrated and its old backend uses the database; restores work once it has switched over')
   const [bk] = await db.select().from(schema.backups).where(eq(schema.backups.id, backupId))
   if (!bk || bk.status !== 'succeeded') throw new JobError('That backup does not exist or did not finish')
   if (bk.deploymentId !== deploymentId) throw new JobError("That backup belongs to another client; only a client's own backups can be restored")
@@ -138,26 +141,9 @@ export async function restoreDeployment(job: Job, deploymentId: string, backupId
 
   // 2. Restore into an empty copy; the live database and the apps carry on meanwhile.
   await job.log('\n### Restoring into a copy of the database')
-  await createRestoreCopy(clusterId, owner, copy, job.log)
   try {
-    await job.agent(
-      'restoreDatabase',
-      {
-        restoreDatabase: {
-          code: d.client.codename,
-          host: env.DB2_HOST!,
-          port: Number(env.DB2_PORT),
-          database: copy,
-          username: owner,
-          password: env.DB2_PASSWORD!,
-          ssl: env.DB2_SSL !== 'false',
-          url: await downloadUrl(target, bk.bucket, bk.objectKey, 6 * 3600),
-        },
-      },
-      6 * 3600_000,
-    )
+    await restoreInto(job, d.client.codename, clusterId, env, bk, copy)
   } catch (e) {
-    await dropDatabase(clusterId, copy, job.log).catch(() => {})
     throw new JobError(`Restore failed, so the live database was left as it was: ${(e as Error).message}`)
   }
 
@@ -193,4 +179,43 @@ export async function restoreDeployment(job: Job, deploymentId: string, backupId
   }
   await dropDatabase(clusterId, old, job.log)
   await job.log(`✓ ${live} now holds the backup of ${when}. What was there before is in the "before restore" backup.`)
+}
+
+/**
+ * Restores a backup into `database`, which is (re)created empty first, owned by the deployment's database user.
+ * The client's server does the restore. On failure the half-restored database is dropped and the error rethrown.
+ */
+export async function restoreInto(
+  job: Job,
+  code: string,
+  clusterId: string,
+  env: Record<string, string>,
+  bk: {bucket: string; objectKey: string},
+  database: string,
+) {
+  const target = await backupTarget()
+  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  const owner = env.DB2_USERNAME!
+  await createRestoreCopy(clusterId, owner, database, job.log)
+  try {
+    await job.agent(
+      'restoreDatabase',
+      {
+        restoreDatabase: {
+          code,
+          host: env.DB2_HOST!,
+          port: Number(env.DB2_PORT),
+          database,
+          username: owner,
+          password: env.DB2_PASSWORD!,
+          ssl: env.DB2_SSL !== 'false',
+          url: await downloadUrl(target, bk.bucket, bk.objectKey, 6 * 3600),
+        },
+      },
+      6 * 3600_000,
+    )
+  } catch (e) {
+    await dropDatabase(clusterId, database, job.log).catch(() => {})
+    throw e
+  }
 }
