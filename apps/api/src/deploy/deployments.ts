@@ -257,8 +257,9 @@ export async function deployComponent(
   }
   if (spec.siteConfig) {
     await job.log(`API for this frontend: ${spec.siteConfig.apiUrl}`)
+    const urls: Record<string, string> = spec.siteConfig.apiUrls ? JSON.parse(spec.siteConfig.apiUrls) : {}
     for (const h of c.link.hostnames) {
-      const own = spec.siteConfig[`apiUrl@${h}`]
+      const own = urls[h]
       if (own) await job.log(`  opened on ${h}: ${own}`)
       else if (h !== c.link.hostnames[0]) await job.log(`! ${h} has no backend address on the same domain, so sign-in there won't work. Add api.${h.split('.').slice(1).join('.')} to the Backend under Custom domains.`)
     }
@@ -366,13 +367,15 @@ function siteConfigFor(d: Awaited<ReturnType<typeof loadDeployment>>, env: Recor
     adminTitle: env.ADMIN_TITLE || d.client.displayName,
     loginTitle: env.ADMIN_LOGIN_PAGE_TITLE || d.client.displayName,
   }
-  // The session cookie is SameSite=Lax, so a page must call an API on its own site. For each address the frontend
-  // is served on, "apiUrl@<address>" names the API address on the same site; the frontend prefers it over apiUrl.
-  // Flat keys because agents only accept string values here.
+  // The session cookie is SameSite=Lax, so a page must call an API on its own site. apiUrls maps each address the
+  // frontend is served on to the API address on the same site; the frontend prefers it over apiUrl. It's a JSON
+  // string because agents only accept identifier keys and string values here.
+  const urls: Record<string, string> = {}
   for (const f of frontHosts) {
     const same = sameSiteApiHost(f, api!.link.hostnames)
-    if (same) cfg[`apiUrl@${f}`] = `https://${same}`
+    if (same) urls[f] = `https://${same}`
   }
+  if (Object.keys(urls).length) cfg.apiUrls = JSON.stringify(urls)
   return cfg
 }
 
