@@ -396,7 +396,7 @@ export const alerts = pgTable('alerts', {
   id: id(),
   /** What the alert is about, e.g. disk:<serverId>:/ ; a condition with the same key isn't raised twice. */
   key: text('key').notNull(),
-  kind: text('kind', {enum: ['client_down', 'disk', 'server_offline', 'task_failed', 'test']}).notNull(),
+  kind: text('kind', {enum: ['client_down', 'disk', 'server_offline', 'task_failed', 'crash_loop', 'new_error', 'test']}).notNull(),
   status: text('status', {enum: ['firing', 'resolved', 'event']}).notNull(),
   title: text('title').notNull(),
   detail: text('detail'),
@@ -471,6 +471,18 @@ export const backendEvents = pgTable(
   },
   (t) => [index('backend_events_last_at').on(t.lastAt), index('backend_events_fingerprint').on(t.fingerprint, t.lastAt)],
 )
+
+/**
+ * What a person decided about a kind of error (all events with one fingerprint). Resolved: hidden until it happens
+ * again after `at`, then it's back in the list as having come back. Muted: hidden until unmuted, and never alerted.
+ */
+export const errorMarks = pgTable('error_marks', {
+  fingerprint: text('fingerprint').primaryKey(),
+  state: text('state', {enum: ['resolved', 'muted']}).notNull(),
+  note: text('note'),
+  by: text('by'),
+  at: timestamp('at', {withTimezone: true}).notNull().defaultNow(),
+})
 
 /** How far each backend log has been read, so a log line is only taken once. */
 export const logCursors = pgTable(

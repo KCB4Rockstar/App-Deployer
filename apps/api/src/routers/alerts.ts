@@ -35,7 +35,7 @@ export const alertsRouter = router({
       z.object({
         enabled: z.boolean().optional(),
         diskPercent: z.number().int().min(50).max(99).optional(),
-        rules: z.object({clientDown: z.boolean(), disk: z.boolean(), serverOffline: z.boolean(), taskFailed: z.boolean()}).partial().optional(),
+        rules: z.object({clientDown: z.boolean(), disk: z.boolean(), serverOffline: z.boolean(), taskFailed: z.boolean(), crashLoop: z.boolean(), newError: z.boolean()}).partial().optional(),
         discordWebhook: opt(z.string()).refine((v) => !v || /^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(v), 'A Discord webhook URL (https://discord.com/api/webhooks/…)'),
         telegramToken: opt(z.string()).refine((v) => !v || /^\d+:[\w-]{20,}$/.test(v), 'A bot token from @BotFather, like 123456:ABC…'),
         telegramChatId: opt(z.string()).refine((v) => !v || /^-?\d+$|^@\w+$/.test(v), 'A chat id (a number, negative for groups) or @channelname'),
@@ -72,7 +72,7 @@ export const alertsRouter = router({
     .input(
       z.object({
         status: z.enum(['all', 'firing', 'resolved', 'event']).default('all'),
-        kinds: z.array(z.enum(['client_down', 'disk', 'server_offline', 'task_failed', 'test'])).default([]),
+        kinds: z.array(z.enum(['client_down', 'disk', 'server_offline', 'task_failed', 'crash_loop', 'new_error', 'test'])).default([]),
         range: z.enum(['24h', '7d', '30d', 'all']).default('7d'),
         search: z.string().trim().max(100).default(''),
         before: z.string().datetime().optional(),

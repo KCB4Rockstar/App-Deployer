@@ -12,12 +12,14 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 
 type Status = 'all' | 'firing' | 'resolved' | 'event'
-type Kind = 'client_down' | 'disk' | 'server_offline' | 'task_failed' | 'test'
+type Kind = 'client_down' | 'disk' | 'server_offline' | 'task_failed' | 'crash_loop' | 'new_error' | 'test'
 const KINDS: {key: Kind; label: string}[] = [
   {key: 'client_down', label: 'Client down'},
   {key: 'disk', label: 'Disk'},
   {key: 'server_offline', label: 'Server offline'},
   {key: 'task_failed', label: 'Task failed'},
+  {key: 'crash_loop', label: 'Crash loop'},
+  {key: 'new_error', label: 'New error'},
   {key: 'test', label: 'Test'},
 ]
 const KIND_LABEL = Object.fromEntries(KINDS.map((k) => [k.key, k.label])) as Record<Kind, string>

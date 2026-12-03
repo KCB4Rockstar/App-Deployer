@@ -18,7 +18,7 @@ const st = computed(() => q.data.value!)
 const form = reactive({
   enabled: false,
   diskPercent: 85,
-  rules: {clientDown: true, disk: true, serverOffline: true, taskFailed: true},
+  rules: {clientDown: true, disk: true, serverOffline: true, taskFailed: true, crashLoop: true, newError: true},
   discordWebhook: '',
   telegramToken: '',
   telegramChatId: '',
@@ -85,6 +85,8 @@ const RULES = [
   {key: 'disk', label: 'A disk fills up', hint: 'Raised after 2 checks over the limit below.'},
   {key: 'serverOffline', label: "A server's agent goes offline", hint: 'Raised after 5 minutes without hearing from it.'},
   {key: 'taskFailed', label: 'A task fails', hint: 'A deploy, backup, setup or other task on a server ends in failure.'},
+  {key: 'crashLoop', label: 'A backend keeps crashing', hint: 'Crashed or restarted 3 times or more in 15 minutes. Cleared once it has calmed down. Muted errors are left out.'},
+  {key: 'newError', label: 'A new kind of error appears', hint: "An error, crash or syntax error never seen before from that backend (slow queries and restarts aren't sent). Muted errors are left out."},
 ] as const
 </script>
 

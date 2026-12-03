@@ -2,9 +2,9 @@
 // A backend's error history: crashes, restarts, errors from its log and slow queries, filtered by type, time and
 // text, grouped by day. Used on the Errors page (everything) and on a client, server or cluster page (just that one).
 import {computed, ref, watch} from 'vue'
-import {useInfiniteQuery} from '@tanstack/vue-query'
+import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/vue-query'
 import {ChevronDown, ChevronRight, Search} from 'lucide-vue-next'
-import {trpc} from '@/lib/trpc'
+import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, dateTime} from '@/lib/format'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -26,6 +26,7 @@ const KINDS: {key: Kind; label: string; tone: 'bad' | 'warn' | 'neutral'}[] = [
 ]
 const KIND = Object.fromEntries(KINDS.map((k) => [k.key, k])) as Record<Kind, (typeof KINDS)[number]>
 
+const status = ref<'open' | 'resolved' | 'muted'>('open')
 const kinds = ref<Kind[]>([])
 const range = ref<'24h' | '7d' | '30d'>('7d')
 const typed = ref('')
@@ -45,7 +46,7 @@ function reset() {
 }
 
 const list = useInfiniteQuery({
-  queryKey: computed(() => ['errors.list', props.client, props.serverId, props.clusterId, kinds.value, range.value, search.value]),
+  queryKey: computed(() => ['errors.list', props.client, props.serverId, props.clusterId, kinds.value, range.value, search.value, status.value]),
   queryFn: ({pageParam}) =>
     trpc.errors.list.query({
       client: props.client,
@@ -55,6 +56,7 @@ const list = useInfiniteQuery({
       range: range.value,
       search: search.value,
       before: pageParam ?? undefined,
+      status: status.value,
     }),
   initialPageParam: null as string | null,
   getNextPageParam: (last) => (last.hasMore ? new Date(last.items.at(-1)!.lastAt).toISOString() : null),
@@ -81,6 +83,23 @@ const toggle = (id: string) => {
   else s.add(id)
   open.value = s
 }
+const qc = useQueryClient()
+const note = ref<Record<string, string>>({})
+const mark = useMutation({
+  mutationFn: (v: {fingerprint: string; state: 'resolved' | 'muted' | null; note?: string}) => trpc.errors.mark.mutate(v),
+  onSuccess: () => {
+    void qc.invalidateQueries({queryKey: ['errors.list']})
+    void qc.invalidateQueries({queryKey: ['errors.byClient']})
+  },
+})
+/** First seen in the last day, and not already explained by a deploy. */
+const brandNew = (a: (typeof items.value)[number]) => !a.newSince && Date.now() - new Date(a.firstSeen).getTime() < 86400_000
+const STATUSES = [
+  {key: 'open', label: 'Open'},
+  {key: 'resolved', label: 'Resolved'},
+  {key: 'muted', label: 'Muted'},
+] as const
+
 const time = (d: string | Date) => new Date(d).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})
 const secs = (ms: number) => (ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`)
 const where = (a: (typeof items.value)[number]) =>
@@ -92,6 +111,19 @@ const where = (a: (typeof items.value)[number]) =>
 <template>
   <div>
     <div class="mb-3 flex flex-wrap items-center gap-2">
+      <div class="flex rounded-md border border-border p-0.5" role="tablist" aria-label="Status">
+        <button
+          v-for="t in STATUSES"
+          :key="t.key"
+          type="button"
+          role="tab"
+          :aria-selected="status === t.key"
+          :class="['rounded px-2 py-0.5 text-xs', status === t.key ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']"
+          @click="status = t.key"
+        >
+          {{ t.label }}
+        </button>
+      </div>
       <div class="flex flex-wrap gap-1" role="group" aria-label="Type">
         <button
           v-for="k in KINDS"
@@ -118,7 +150,9 @@ const where = (a: (typeof items.value)[number]) =>
 
     <Card flush>
       <p v-if="list.isLoading.value" class="px-4 py-6 text-sm text-fg-muted">Loading…</p>
-      <p v-else-if="!items.length" class="px-4 py-6 text-sm text-fg-muted">{{ filtered ? 'Nothing matches these filters.' : 'Nothing in the last 7 days.' }}</p>
+      <p v-else-if="!items.length" class="px-4 py-6 text-sm text-fg-muted">
+        {{ filtered ? 'Nothing matches these filters.' : status === 'open' ? 'Nothing open in the last 7 days.' : status === 'resolved' ? 'Nothing resolved in the last 7 days.' : 'Nothing muted in the last 7 days.' }}
+      </p>
       <div v-for="d in days" :key="d.day">
         <p class="sticky top-0 border-b border-border bg-muted/60 px-4 py-1.5 text-xs font-medium text-fg-muted">{{ d.day }}</p>
         <ul class="divide-y divide-border">
@@ -129,6 +163,11 @@ const where = (a: (typeof items.value)[number]) =>
               <Badge :tone="KIND[a.kind].tone" class="w-28 shrink-0 justify-center">{{ KIND[a.kind].label }}</Badge>
               <span v-if="!fixed" class="w-40 shrink-0 truncate text-xs text-fg-muted" :title="where(a)">{{ a.client ?? a.sourceName }}</span>
               <span class="min-w-0 flex-1 truncate font-mono text-xs">{{ a.title }}</span>
+              <Badge v-if="a.newSince" tone="bad" class="shrink-0" :title="`First seen ${dateTime(a.firstSeen)}, after ${a.newSince.component} ${a.newSince.version} was deployed ${dateTime(a.newSince.at)}`">
+                new since {{ a.newSince.version }}
+              </Badge>
+              <Badge v-else-if="a.cameBack" tone="bad" class="shrink-0" :title="`Resolved ${dateTime(a.markedAt)}, then it happened again`">came back</Badge>
+              <Badge v-else-if="brandNew(a)" tone="warn" class="shrink-0" :title="`First seen ${dateTime(a.firstSeen)}`">new</Badge>
               <span v-if="a.durationMs" class="tabular shrink-0 text-xs text-fg-muted">{{ secs(a.durationMs) }}</span>
               <span v-if="a.count > 1" class="tabular shrink-0 rounded bg-muted px-1.5 text-xs" :title="`${a.count} times`">×{{ a.count }}</span>
             </button>
@@ -139,6 +178,21 @@ const where = (a: (typeof items.value)[number]) =>
                 <template v-if="a.count > 1">{{ a.count }} times, first {{ dateTime(a.firstAt) }}, last {{ dateTime(a.lastAt) }} ({{ ago(a.lastAt) }})</template>
                 <template v-else>{{ dateTime(a.lastAt) }} ({{ ago(a.lastAt) }})</template>
               </p>
+              <p v-if="a.mark" class="text-fg-muted">
+                {{ a.mark === 'muted' ? 'Muted' : 'Resolved' }} by {{ a.markedBy ?? 'someone' }} {{ ago(a.markedAt) }}<template v-if="a.markNote">: “{{ a.markNote }}”</template>
+              </p>
+              <p v-if="new Date(a.firstSeen).getTime() < new Date(a.firstAt).getTime()" class="text-fg-muted">First seen {{ dateTime(a.firstSeen) }}.</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <template v-if="!a.mark || a.cameBack">
+                  <Input v-model="note[a.fingerprint]" placeholder="Note (optional): what fixed it, why it's fine" class="h-7 w-72 text-xs" />
+                  <Button size="sm" variant="secondary" :loading="mark.isPending.value" @click="mark.mutate({fingerprint: a.fingerprint, state: 'resolved', note: note[a.fingerprint]})">Resolve</Button>
+                  <Button size="sm" variant="ghost" :loading="mark.isPending.value" title="Hide it and never alert on it" @click="mark.mutate({fingerprint: a.fingerprint, state: 'muted', note: note[a.fingerprint]})">Mute</Button>
+                </template>
+                <Button v-else size="sm" variant="secondary" :loading="mark.isPending.value" @click="mark.mutate({fingerprint: a.fingerprint, state: null})">
+                  {{ a.mark === 'muted' ? 'Unmute' : 'Reopen' }}
+                </Button>
+                <span v-if="mark.error.value" class="text-bad">{{ errorMessage(mark.error.value) }}</span>
+              </div>
               <p class="flex gap-3">
                 <RouterLink v-if="a.client && !client" :to="a.source === 'container' ? `/clients/${a.client}` : `/clients/found/${a.client}`" class="underline">Open the client</RouterLink>
                 <RouterLink v-if="a.serverId && !serverId" :to="`/servers/${a.serverId}`" class="underline">Open the server</RouterLink>

@@ -4,7 +4,7 @@
 // Conditions are checked every minute and only raised after they've held for a few checks in a row, so a blip or a
 // deploy doesn't page anyone. Each condition is sent once when it starts and once when it clears; the alerts table
 // keeps the history. A failed task is a one-off event.
-import {and, desc, eq, gt, inArray, isNotNull} from 'drizzle-orm'
+import {and, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql} from 'drizzle-orm'
 import nodemailer from 'nodemailer'
 import {db, schema} from '../db/index.ts'
 import type {AlertDelivery} from '../db/schema.ts'
@@ -12,7 +12,7 @@ import {decryptSecret} from '../crypto.ts'
 import {env} from '../env.ts'
 import {setShared, removeShared} from './settings.ts'
 
-export type AlertRules = {clientDown: boolean; disk: boolean; serverOffline: boolean; taskFailed: boolean}
+export type AlertRules = {clientDown: boolean; disk: boolean; serverOffline: boolean; taskFailed: boolean; crashLoop: boolean; newError: boolean}
 export type AlertConfig = {
   enabled: boolean
   diskPercent: number
@@ -28,7 +28,7 @@ export type AlertConfig = {
   emailTo: string | null
 }
 
-const RULE_KEYS = ['clientDown', 'disk', 'serverOffline', 'taskFailed'] as const
+const RULE_KEYS = ['clientDown', 'disk', 'serverOffline', 'taskFailed', 'crashLoop', 'newError'] as const
 /** Settings kept encrypted and never sent back to the browser. */
 export const SECRET_ALERT_KEYS = new Set(['discordWebhook', 'telegramToken', 'smtpPass'])
 const TEXT_KEYS = ['discordWebhook', 'telegramToken', 'telegramChatId', 'smtpHost', 'smtpUser', 'smtpPass', 'emailFrom', 'emailTo'] as const
@@ -145,7 +145,7 @@ export async function alertEvent(c: AlertConfig, a: Alert) {
 // ---- checks
 
 /** A condition must be seen this many checks in a row (a minute apart) to be raised, and absent as many to clear. */
-const RAISE_AFTER = {client_down: 3, disk: 2, server_offline: 5} as const
+const RAISE_AFTER = {client_down: 3, disk: 2, server_offline: 5, crash_loop: 1} as const
 const streak = new Map<string, {bad: number; good: number}>()
 
 async function observe(c: AlertConfig, kind: keyof typeof RAISE_AFTER, key: string, bad: boolean, a: () => Alert, how: string) {
@@ -289,6 +289,75 @@ async function checkTasks(c: AlertConfig) {
   if (failed.length > 10) await alertEvent(c, {key: `task:more:${Date.now()}`, kind: 'task_failed', title: `${failed.length - 10} more tasks failed`, detail: 'See the servers pages.', link: '/servers'})
 }
 
+// ---- backend errors (from the Errors history)
+
+const CRASH_WINDOW_MS = 15 * 60_000
+const CRASHES_FOR_LOOP = 3
+const notMuted = or(isNull(schema.errorMarks.state), ne(schema.errorMarks.state, 'muted'))
+const sourceLink = (e: {client: string | null; source: string; serverId: string | null}) =>
+  e.client ? (e.source === 'container' ? `/clients/${e.client}` : `/clients/found/${e.client}`) : e.serverId ? `/servers/${e.serverId}` : '/errors'
+
+/** A backend that crashed or restarted CRASHES_FOR_LOOP times in the last 15 minutes. */
+async function checkCrashLoops(c: AlertConfig) {
+  const e = schema.backendEvents
+  const rows = await db
+    .select({serverId: e.serverId, source: e.source, sourceName: e.sourceName, client: e.client, times: sql<number>`sum(${e.count})::int`, server: schema.servers.name})
+    .from(e)
+    .leftJoin(schema.errorMarks, eq(schema.errorMarks.fingerprint, e.fingerprint))
+    .leftJoin(schema.servers, eq(schema.servers.id, e.serverId))
+    .where(and(inArray(e.kind, ['crash', 'restart']), gte(e.lastAt, new Date(Date.now() - CRASH_WINDOW_MS)), notMuted))
+    .groupBy(e.serverId, e.source, e.sourceName, e.client, schema.servers.name)
+  const looping = new Map(rows.filter((r) => r.times >= CRASHES_FOR_LOOP).map((r) => [`crash_loop:${r.serverId}:${r.sourceName}`, r]))
+  for (const [key, r] of looping)
+    await observe(c, 'crash_loop', key, true, () => ({
+      key,
+      kind: 'crash_loop',
+      title: `${r.client ?? r.sourceName} keeps crashing on ${r.server ?? 'its server'}`,
+      detail: `${r.source === 'pm2' ? 'pm2 app' : 'Container'} ${r.sourceName} crashed or restarted ${r.times} times in the last 15 minutes.`,
+      link: sourceLink(r),
+    }), '')
+  // Open crash loops that are quiet now.
+  const open = await db.select({key: schema.alerts.key}).from(schema.alerts).where(and(eq(schema.alerts.kind, 'crash_loop'), eq(schema.alerts.status, 'firing')))
+  for (const o of open) if (!looping.has(o.key)) await observe(c, 'crash_loop', o.key, false, () => ({}) as Alert, 'Fewer than 3 crashes or restarts in the last 15 minutes now.')
+}
+
+let lastErrorCheck = new Date()
+const alertedFingerprints = new Set<string>()
+
+/** Errors whose kind was never seen before from that backend. */
+async function checkNewErrors(c: AlertConfig) {
+  // Logs are read every 2 minutes and keep the time the line was written, so look back a little further.
+  const since = new Date(lastErrorCheck.getTime() - 3 * 60_000)
+  lastErrorCheck = new Date()
+  const e = schema.backendEvents
+  const firsts = await db
+    .select({fingerprint: e.fingerprint})
+    .from(e)
+    .where(inArray(e.kind, ['crash', 'error', 'syntax', 'db_error', 'unhandled']))
+    .groupBy(e.fingerprint)
+    .having(gt(sql`min(${e.firstAt})`, since))
+  const fresh = firsts.map((f) => f.fingerprint).filter((f) => !alertedFingerprints.has(f))
+  if (!fresh.length) return
+  const rows = await db
+    .selectDistinctOn([e.fingerprint], {fingerprint: e.fingerprint, kind: e.kind, title: e.title, detail: e.detail, client: e.client, source: e.source, sourceName: e.sourceName, serverId: e.serverId, server: schema.servers.name})
+    .from(e)
+    .leftJoin(schema.errorMarks, eq(schema.errorMarks.fingerprint, e.fingerprint))
+    .leftJoin(schema.servers, eq(schema.servers.id, e.serverId))
+    .where(and(inArray(e.fingerprint, fresh), notMuted))
+    .orderBy(e.fingerprint, e.firstAt)
+  for (const f of fresh) alertedFingerprints.add(f)
+  if (alertedFingerprints.size > 5000) alertedFingerprints.clear()
+  for (const r of rows.slice(0, 5))
+    await alertEvent(c, {
+      key: `new_error:${r.fingerprint}`,
+      kind: 'new_error',
+      title: `New ${r.kind === 'crash' ? 'crash' : r.kind === 'syntax' ? 'syntax error' : 'error'} from ${r.client ?? r.sourceName}${r.server ? ` on ${r.server}` : ''}`,
+      detail: `${r.title}${r.detail ? `\n\n${r.detail.slice(0, 800)}` : ''}`,
+      link: sourceLink(r),
+    })
+  if (rows.length > 5) await alertEvent(c, {key: `new_error:more:${Date.now()}`, kind: 'new_error', title: `${rows.length - 5} more new errors`, detail: 'See the Errors page.', link: '/errors'})
+}
+
 let ticking = false
 async function tick() {
   if (ticking) return
@@ -297,14 +366,18 @@ async function tick() {
     const c = await alertConfig()
     if (!c.enabled || !Object.values(channelsOf(c)).some(Boolean)) {
       lastTaskCheck = new Date()
+      lastErrorCheck = new Date()
       return
     }
-    for (const [rule, kind] of [['clientDown', 'client_down'], ['disk', 'disk'], ['serverOffline', 'server_offline']] as const)
+    for (const [rule, kind] of [['clientDown', 'client_down'], ['disk', 'disk'], ['serverOffline', 'server_offline'], ['crashLoop', 'crash_loop']] as const)
       if (!c.rules[rule]) await closeKind(kind)
     await checkServers(c)
     if (c.rules.clientDown) await checkClients(c)
     if (c.rules.taskFailed) await checkTasks(c)
     else lastTaskCheck = new Date()
+    if (c.rules.crashLoop) await checkCrashLoops(c)
+    if (c.rules.newError) await checkNewErrors(c)
+    else lastErrorCheck = new Date()
   } catch (e) {
     console.error('alert check failed', e)
   } finally {
