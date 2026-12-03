@@ -11,6 +11,7 @@ export const router = createRouter({
       children: [
         {path: '', name: 'overview', component: () => import('@/pages/Overview.vue')},
         {path: 'clients', name: 'clients', component: () => import('@/pages/Clients.vue')},
+        {path: 'clients/found/:codename', name: 'foundClient', component: () => import('@/pages/FoundClient.vue'), props: true},
         {path: 'clients/:codename', name: 'client', component: () => import('@/pages/ClientDetail.vue'), props: true},
         {path: 'servers', name: 'servers', component: () => import('@/pages/Servers.vue')},
         {path: 'servers/:id', name: 'server', component: () => import('@/pages/ServerDetail.vue'), props: true},

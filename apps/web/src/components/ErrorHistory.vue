@@ -140,7 +140,7 @@ const where = (a: (typeof items.value)[number]) =>
                 <template v-else>{{ dateTime(a.lastAt) }} ({{ ago(a.lastAt) }})</template>
               </p>
               <p class="flex gap-3">
-                <RouterLink v-if="a.client && a.source === 'container' && !client" :to="`/clients/${a.client}`" class="underline">Open the client</RouterLink>
+                <RouterLink v-if="a.client && !client" :to="a.source === 'container' ? `/clients/${a.client}` : `/clients/found/${a.client}`" class="underline">Open the client</RouterLink>
                 <RouterLink v-if="a.serverId && !serverId" :to="`/servers/${a.serverId}`" class="underline">Open the server</RouterLink>
               </p>
             </div>

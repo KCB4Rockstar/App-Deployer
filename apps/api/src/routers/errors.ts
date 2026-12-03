@@ -70,6 +70,17 @@ export const errorsRouter = router({
       }
     }),
 
+  /** How many problems each client had in the last 7 days, for the Clients list. */
+  byClient: protectedProcedure.query(async () => {
+    const e = schema.backendEvents
+    const rows = await db
+      .select({client: e.client, times: sql<number>`sum(${e.count})::int`, crashes: sql<number>`coalesce(sum(${e.count}) filter (where ${e.kind} in ('crash', 'syntax')), 0)::int`})
+      .from(e)
+      .where(and(isNotNull(e.client), gte(e.lastAt, new Date(Date.now() - 7 * 86400_000))))
+      .groupBy(e.client)
+    return Object.fromEntries(rows.map((r) => [r.client!, {times: r.times, crashes: r.crashes}])) as Record<string, {times: number; crashes: number}>
+  }),
+
   /** Where the history comes from, and what's missing: servers whose agent can't read logs yet, clusters without pg_stat_statements. */
   coverage: protectedProcedure.query(async () => {
     const servers = await db.select({id: schema.servers.id, name: schema.servers.name, agentVersion: schema.servers.agentVersion, inventory: schema.servers.inventory}).from(schema.servers).orderBy(schema.servers.name)

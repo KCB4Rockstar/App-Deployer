@@ -53,6 +53,8 @@ const issueCount = computed(
 // Clients the dashboard deploys (as opposed to the pm2/nginx ones discovered below).
 const managed = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), refetchInterval: 30_000})
 const newOpen = ref(false)
+const errCounts = useQuery({queryKey: ['errors.byClient'], queryFn: () => trpc.errors.byClient.query(), refetchInterval: 60_000})
+const errs = computed(() => errCounts.data.value ?? {})
 const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'bad' : s === 'stopped' ? 'neutral' : 'warn')
 </script>
 
@@ -115,13 +117,18 @@ const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'ba
       <Card v-for="c in clients" :key="c.codename" flush>
         <div class="flex items-center justify-between border-b border-border px-4 py-2.5">
           <div class="flex items-center gap-2">
-            <span class="font-semibold">{{ c.codename }}</span>
+            <RouterLink :to="{name: 'foundClient', params: {codename: c.codename}}" class="font-semibold hover:underline">{{ c.codename }}</RouterLink>
             <Badge v-for="sid in c.serverIds" :key="sid">{{ serverName.get(sid) }}</Badge>
             <Badge v-for="sid in c.oldServerIds" :key="'old' + sid" tone="neutral" title="Still has this client's nginx site, but DNS points elsewhere">
               {{ serverName.get(sid) }} · old
             </Badge>
           </div>
-          <Badge v-if="c.hostnames.some((h) => h.issues.length)" tone="warn"><AlertTriangle class="size-3" />needs a look</Badge>
+          <div class="flex items-center gap-2">
+            <RouterLink v-if="errs[c.codename]" :to="{name: 'foundClient', params: {codename: c.codename}}" :title="`${errs[c.codename]!.times} problems in the last 7 days`">
+              <Badge :tone="errs[c.codename]!.crashes ? 'bad' : 'warn'">{{ errs[c.codename]!.times }} {{ errs[c.codename]!.crashes ? 'errors, crashes' : 'errors' }} · 7d</Badge>
+            </RouterLink>
+            <Badge v-if="c.hostnames.some((h) => h.issues.length)" tone="warn"><AlertTriangle class="size-3" />needs a look</Badge>
+          </div>
         </div>
         <table class="w-full text-sm">
           <tbody>
