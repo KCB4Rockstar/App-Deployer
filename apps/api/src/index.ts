@@ -14,6 +14,7 @@ import {startNightlyBackups} from './deploy/nightly.ts'
 import {startAlerts} from './deploy/alerts.ts'
 import {startMetrics} from './deploy/metrics.ts'
 import {startBackendEvents} from './deploy/backendEvents.ts'
+import {startRequestStats} from './deploy/requests.ts'
 import {pauseInterruptedRollouts} from './deploy/rollouts.ts'
 import {seed} from './seed.ts'
 import {pool} from './db/index.ts'
@@ -85,3 +86,4 @@ startNightlyBackups()
 startAlerts()
 startMetrics()
 startBackendEvents()
+startRequestStats()

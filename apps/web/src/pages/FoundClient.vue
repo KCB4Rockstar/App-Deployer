@@ -11,6 +11,7 @@ import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Empty from '@/components/ui/Empty.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
+import RequestUsage from '@/components/RequestUsage.vue'
 
 const props = defineProps<{codename: string}>()
 const q = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discovery.query({fresh: false})})
@@ -105,4 +106,8 @@ const apps = computed(() => {
     <h2 class="mb-2 text-sm font-semibold">Errors and crashes</h2>
     <ErrorHistory :client="codename" />
   </section>
+
+  <Card title="Requests" description="Last 24 hours, from the server's access log." class="mt-6">
+    <RequestUsage :hours="24" :client="codename" compact />
+  </Card>
 </template>

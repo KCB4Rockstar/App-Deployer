@@ -20,6 +20,7 @@ import BackupList from '@/components/BackupList.vue'
 import MigrationPanel from '@/components/MigrationPanel.vue'
 import DomainList from '@/components/DomainList.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
+import RequestUsage from '@/components/RequestUsage.vue'
 
 const props = defineProps<{codename: string}>()
 const route = useRoute()
@@ -406,6 +407,10 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <h2 class="mb-2 text-sm font-semibold">Errors and crashes</h2>
           <ErrorHistory :client="d.data.value.client.codename" />
         </section>
+
+        <Card title="Requests" description="Last 24 hours, from the server's access log.">
+          <RequestUsage :hours="24" :client="d.data.value.client.codename" compact />
+        </Card>
       </div>
 
       <div class="space-y-6">

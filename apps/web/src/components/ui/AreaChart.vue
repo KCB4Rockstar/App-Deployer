@@ -14,12 +14,13 @@ const props = withDefaults(
     /** What the chart shows, for screen readers. */
     label: string
     height?: number
+    /** Points further apart than this break the line. */
+    gapMs?: number
   }>(),
-  {height: 120, reference: null, max: undefined},
+  {height: 120, reference: null, max: undefined, gapMs: 20 * 60_000},
 )
 
 const W = 600
-const GAP_MS = 20 * 60_000
 const pts = computed(() => props.points.map((p) => ({t: new Date(p.at).getTime(), v: p.value})))
 const t0 = computed(() => pts.value[0]?.t ?? 0)
 const t1 = computed(() => pts.value.at(-1)?.t ?? 1)
@@ -36,7 +37,7 @@ const runs = computed(() => {
   const out: {t: number; v: number}[][] = []
   for (const p of pts.value) {
     const last = out.at(-1)
-    if (last && p.t - last.at(-1)!.t <= GAP_MS) last.push(p)
+    if (last && p.t - last.at(-1)!.t <= props.gapMs) last.push(p)
     else out.push([p])
   }
   return out

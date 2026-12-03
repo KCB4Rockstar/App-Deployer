@@ -168,6 +168,7 @@ export const CommandName = z.enum([
   'readErrorLogs',
   'listImages',
   'setControlUrls',
+  'readRequestStats',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -329,6 +330,45 @@ export const DockerImage = z.object({
 })
 export type DockerImage = z.infer<typeof DockerImage>
 
+/**
+ * readRequestStats (agents from 0.9.0): per-minute request counts per hostname from Caddy's and nginx's access logs
+ * since `cursors` (what the last call returned, per log path), plus the server's network byte counters. Only counts
+ * leave the server. The result's data has one key, `stats`: a JSON RequestStats.
+ */
+export const ReadRequestStats = z.object({cursors: z.record(z.string(), z.string().max(100))})
+export const RequestStats = z.object({
+  buckets: z.array(
+    z.object({
+      minute: z.number(),
+      host: z.string(),
+      source: z.enum(['caddy', 'nginx']),
+      n: z.number(),
+      s3: z.number(),
+      s4: z.number(),
+      s5: z.number(),
+      bytes: z.number(),
+      msSum: z.number(),
+      msMax: z.number(),
+      timed: z.number(),
+    }),
+  ),
+  cursors: z.record(z.string(), z.string()),
+  sources: z.array(
+    z.object({
+      kind: z.enum(['caddy', 'nginx']),
+      path: z.string(),
+      hosts: z.array(z.string()).nullable(),
+      hasHost: z.boolean(),
+      hasTime: z.boolean(),
+      skipped: z.boolean(),
+      error: z.string().optional(),
+    }),
+  ),
+  netRx: z.number(),
+  netTx: z.number(),
+})
+export type RequestStats = z.infer<typeof RequestStats>
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -344,6 +384,7 @@ export const CommandArgs = z.object({
   pm2Action: Pm2Action.optional(),
   packLegacyFiles: PackLegacyFiles.optional(),
   packFiles: PackFiles.optional(),
+  readRequestStats: ReadRequestStats.optional(),
   unpackFiles: UnpackFiles.optional(),
   readErrorLogs: ReadErrorLogs.optional(),
   /**

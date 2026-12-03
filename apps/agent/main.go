@@ -314,6 +314,18 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r := result(m.ID, setControlURLs(cfg.Token, m.Args.ControlURLs))
 			sendLive(r)
 		}()
+	case "readRequestStats":
+		// Reads the access logs and sends back counts only, so it doesn't take the task slot.
+		go func() {
+			var spec requestStatsSpec
+			if m.Args.ReadRequestStats != nil {
+				spec = *m.Args.ReadRequestStats
+			}
+			data, err := readRequestStats(ctx, spec)
+			r := result(m.ID, err)
+			r.Data = data
+			sendLive(r)
+		}()
 	case "listImages":
 		// Reads only, for the cleanup report.
 		go func() {

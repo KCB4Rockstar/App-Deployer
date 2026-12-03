@@ -143,6 +143,7 @@ type commandArgs struct {
 	ReadLegacyEnv    *legacyEnvSpec         `json:"readLegacyEnv"`
 	Pm2Action        *pm2ActionSpec         `json:"pm2Action"`
 	PackLegacyFiles  *packFilesSpec         `json:"packLegacyFiles"`
+	ReadRequestStats *requestStatsSpec      `json:"readRequestStats"`
 	PackFiles        *packDeployedFilesSpec `json:"packFiles"`
 	UnpackFiles      *unpackFilesSpec       `json:"unpackFiles"`
 	ReadErrorLogs    *readLogsSpec          `json:"readErrorLogs"`

@@ -3,6 +3,7 @@ import {z} from 'zod'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {clusterHistory, clusterStorage, serverHistory} from '../deploy/metrics.ts'
+import {requestReport} from '../deploy/requests.ts'
 
 const Hours = z.union([z.literal(6), z.literal(24), z.literal(168), z.literal(720)]).default(24)
 const since = (hours: number) => new Date(Date.now() - hours * 3600_000)
@@ -14,6 +15,11 @@ export const metricsRouter = router({
     storageBytes: (await clusterStorage()).get(input.id) ?? null,
     samples: await clusterHistory(input.id, since(input.hours)),
   })),
+
+  /** Requests per hostname from the servers' access logs, and the servers' network traffic. */
+  requests: protectedProcedure
+    .input(z.object({hours: Hours, client: z.string().max(64).optional(), serverId: z.string().uuid().optional()}))
+    .query(({input}) => requestReport(input)),
 
   /** What the Analytics page lists: every server and cluster, by name. */
   resources: protectedProcedure.query(async () => ({

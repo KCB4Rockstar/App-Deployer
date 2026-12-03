@@ -5,6 +5,7 @@ import {sql} from 'drizzle-orm'
 import {
   bigint,
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -423,6 +424,47 @@ export const serverSamples = pgTable(
     diskTotalBytes: bigint('disk_total_bytes', {mode: 'number'}).notNull(),
   },
   (t) => [primaryKey({columns: [t.serverId, t.at]})],
+)
+
+/**
+ * Requests each hostname got, in 5-minute buckets, counted by the agent from Caddy's and nginx's access logs (agents
+ * from 0.9.0). `host` is '' when the log doesn't say which site a request was for. Kept 30 days.
+ */
+export const requestSamples = pgTable(
+  'request_samples',
+  {
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'cascade'}),
+    host: text('host').notNull(),
+    bucket: timestamp('bucket', {withTimezone: true}).notNull(),
+    requests: integer('requests').notNull().default(0),
+    s3: integer('s3').notNull().default(0),
+    s4: integer('s4').notNull().default(0),
+    s5: integer('s5').notNull().default(0),
+    bytes: bigint('bytes', {mode: 'number'}).notNull().default(0),
+    /** Response times, for the requests whose log line has one. */
+    timed: integer('timed').notNull().default(0),
+    msSum: doublePrecision('ms_sum').notNull().default(0),
+    msMax: doublePrecision('ms_max').notNull().default(0),
+    /** The busiest minute in the bucket. */
+    peakMinute: integer('peak_minute').notNull().default(0),
+  },
+  (t) => [primaryKey({columns: [t.serverId, t.host, t.bucket]}), index('request_samples_bucket').on(t.bucket)],
+)
+
+/** Bytes in and out of each server's network interfaces (all traffic), in 5-minute buckets. Kept 30 days. */
+export const serverTraffic = pgTable(
+  'server_traffic',
+  {
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'cascade'}),
+    bucket: timestamp('bucket', {withTimezone: true}).notNull(),
+    rxBytes: bigint('rx_bytes', {mode: 'number'}).notNull().default(0),
+    txBytes: bigint('tx_bytes', {mode: 'number'}).notNull().default(0),
+  },
+  (t) => [primaryKey({columns: [t.serverId, t.bucket]})],
 )
 
 /** A database cluster's size and connections, every 5 minutes while the dashboard runs. Kept 30 days. */

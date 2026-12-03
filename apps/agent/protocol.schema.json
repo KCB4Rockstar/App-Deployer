@@ -541,7 +541,8 @@
               "unpackFiles",
               "readErrorLogs",
               "listImages",
-              "setControlUrls"
+              "setControlUrls",
+              "readRequestStats"
             ]
           },
           "args": {
@@ -931,6 +932,25 @@
                   "component",
                   "partSize",
                   "partUrls"
+                ],
+                "additionalProperties": false
+              },
+              "readRequestStats": {
+                "type": "object",
+                "properties": {
+                  "cursors": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 100
+                    }
+                  }
+                },
+                "required": [
+                  "cursors"
                 ],
                 "additionalProperties": false
               },
