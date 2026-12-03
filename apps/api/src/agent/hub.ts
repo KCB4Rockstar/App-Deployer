@@ -265,6 +265,6 @@ export async function startAgentHub(port: number) {
     }
   }, HEARTBEAT_SECONDS * 1000).unref()
 
-  await app.listen({port, host: '0.0.0.0'})
+  await app.listen({port, host: env.AGENT_HOST})
   return app
 }

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +32,14 @@ const configPath = "/etc/vec-agent/config.json"
 type config struct {
 	URL   string `json:"url"`   // wss://…/agent/ws
 	Token string `json:"token"` // vecagt_…
+	// Other addresses of the control plane, tried in turn when `url` can't be reached. Set with setControlUrls
+	// before the dashboard moves to a new address, so agents follow it without anyone logging in to the servers.
+	FallbackURLs []string `json:"fallbackUrls,omitempty"`
+}
+
+// addresses: where to dial, in order.
+func (c config) addresses() []string {
+	return append([]string{c.URL}, c.FallbackURLs...)
 }
 
 func loadConfig() (config, error) {
@@ -96,9 +105,18 @@ func runAgent() {
 	defer stop()
 
 	backoff := time.Second
+	at := 0 // which of the control plane's addresses is being tried
 	for ctx.Err() == nil {
+		// Re-read each time, so addresses set with setControlUrls apply from the next connection.
+		if c, err := loadConfig(); err == nil {
+			cfg = c
+		}
+		addrs := cfg.addresses()
+		at %= len(addrs)
+		try := cfg
+		try.URL = addrs[at]
 		started := time.Now()
-		err := session(ctx, cfg, log)
+		err := session(ctx, try, log)
 		liveSend.Store(nil)
 		if ctx.Err() != nil {
 			break
@@ -111,6 +129,10 @@ func runAgent() {
 		}
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
+		} else if len(addrs) > 1 {
+			// Couldn't connect, or was dropped straight away: try the next address.
+			at++
+			log.Info("trying the next control plane address", "url", addrs[at%len(addrs)])
 		}
 		// Jitter so a control-plane restart doesn't get every agent reconnecting in the same instant.
 		wait := backoff + time.Duration(rand.Int64N(int64(backoff)))
@@ -287,6 +309,11 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
+	case "setControlUrls":
+		go func() {
+			r := result(m.ID, setControlURLs(cfg.Token, m.Args.ControlURLs))
+			sendLive(r)
+		}()
 	case "listImages":
 		// Reads only, for the cleanup report.
 		go func() {
@@ -334,4 +361,26 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 		return func(out io.Writer) error { return unpackFiles(ctx, u, out) }, nil
 	}
 	return nil, fmt.Errorf("%s without its arguments", m.Name)
+}
+
+// setControlURLs saves the control plane's addresses (the first is tried first). Takes effect at the next
+// reconnect; the current connection stays up.
+func setControlURLs(token string, urls []string) error {
+	if len(urls) == 0 || len(urls) > 5 {
+		return errors.New("give between 1 and 5 addresses")
+	}
+	for _, u := range urls {
+		if !(strings.HasPrefix(u, "wss://") || strings.HasPrefix(u, "ws://")) || !strings.HasSuffix(u, "/agent/ws") || len(u) > 300 {
+			return fmt.Errorf("%q isn't a control plane address (wss://host/agent/ws)", u)
+		}
+	}
+	b, err := json.MarshalIndent(config{URL: urls[0], Token: token, FallbackURLs: urls[1:]}, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := configPath + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, configPath)
 }

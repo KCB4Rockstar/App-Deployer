@@ -6,6 +6,7 @@ import DeployTab from './settings/DeployTab.vue'
 import ProvidersTab from './settings/ProvidersTab.vue'
 import SecurityTab from './settings/SecurityTab.vue'
 import AlertsTab from './settings/AlertsTab.vue'
+import HostingTab from './settings/HostingTab.vue'
 
 const props = defineProps<{tab?: string}>()
 const tabs = [
@@ -14,6 +15,7 @@ const tabs = [
   {key: 'providers', label: 'Providers & DNS', view: ProvidersTab},
   {key: 'alerts', label: 'Alerts', view: AlertsTab},
   {key: 'security', label: 'Security', view: SecurityTab},
+  {key: 'hosting', label: 'Hosting', view: HostingTab},
 ]
 const active = computed(() => tabs.find((t) => t.key === props.tab) ?? tabs[0]!)
 </script>

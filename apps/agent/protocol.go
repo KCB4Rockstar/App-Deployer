@@ -145,6 +145,7 @@ type commandArgs struct {
 	PackLegacyFiles  *packFilesSpec       `json:"packLegacyFiles"`
 	UnpackFiles      *unpackFilesSpec     `json:"unpackFiles"`
 	ReadErrorLogs    *readLogsSpec        `json:"readErrorLogs"`
+	ControlURLs      []string             `json:"controlUrls"` // setControlUrls
 }
 
 func strPtr(s string) *string {

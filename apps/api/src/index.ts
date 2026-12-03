@@ -79,7 +79,7 @@ if (existsSync(webDist + 'index.html')) {
   app.log.info(`serving the dashboard from ${webDist}`)
 }
 
-await app.listen({port: env.PORT, host: '127.0.0.1'})
+await app.listen({port: env.PORT, host: env.HOST})
 await startAgentHub(env.AGENT_PORT)
 startNightlyBackups()
 startAlerts()

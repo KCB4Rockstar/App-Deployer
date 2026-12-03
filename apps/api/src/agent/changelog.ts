@@ -8,5 +8,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.5.1', adds: 'Database backups to the backup bucket.'},
   {version: '0.6.1', adds: 'Database restores from a backup.'},
   {version: '0.7.1', adds: "Migrations off pm2: reads the old .env, copies the client's files, stops the old app at the switch."},
-  {version: '0.8.0', adds: 'Reads the backends\' error logs for the Errors page, and lists Docker images for the cleanup report. Both only read.'},
+  {version: '0.8.0', adds: "Reads the backends' error logs for the Errors page, and lists Docker images for the cleanup report (both only read). Can be given the dashboard's new address before it moves."},
 ]

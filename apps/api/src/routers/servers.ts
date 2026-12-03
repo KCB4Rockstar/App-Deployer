@@ -7,7 +7,8 @@ import {db, schema} from '../db/index.ts'
 import {hashToken, newAgentToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {env} from '../env.ts'
-import {isConnected, sendCommand} from '../agent/hub.ts'
+import {isConnected, runCommand, sendCommand} from '../agent/hub.ts'
+import {randomUUID} from 'node:crypto'
 import {startAgentTask} from '../agent/tasks.ts'
 import {agentRelease, compareVersions} from '../agent/release.ts'
 import {AGENT_CHANGES} from '../agent/changelog.ts'
@@ -20,6 +21,8 @@ function pendingSetup(inventory: Omit<Inventory, 'type'> | null) {
 
 /** Agents from 0.2.0 can replace themselves when asked; older ones need the install command run once. */
 const SELF_UPDATE_SINCE = '0.2.0'
+/** Agents from 0.8.0 can be given the dashboard's new address before it moves. */
+const CONTROL_URLS_SINCE = '0.8.0'
 const canSelfUpdate = (v: string | null) => !!v && compareVersions(v, SELF_UPDATE_SINCE) >= 0
 
 function updateAvailable(current: string | null, latest: string | null) {
@@ -158,6 +161,41 @@ export const serversRouter = router({
       }),
     }
   }),
+
+  /** Where this dashboard is reached, and which agents can be pointed at a new address before it moves. */
+  hosting: protectedProcedure.query(async () => {
+    const rows = await db.select({id: schema.servers.id, name: schema.servers.name, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name)
+    return {
+      webOrigin: env.WEB_ORIGIN,
+      agentUrl: env.AGENT_PUBLIC_URL,
+      since: CONTROL_URLS_SINCE,
+      servers: rows.map((s) => ({
+        ...s,
+        connected: isConnected(s.id),
+        canFollow: compareVersions(s.agentVersion ?? '0', CONTROL_URLS_SINCE) >= 0,
+      })),
+    }
+  }),
+
+  /**
+   * Before the dashboard moves: tells every connected agent to try `url` first from its next reconnect, and this
+   * dashboard's current address after it. Nothing reconnects now; once this dashboard stops, agents find the new one.
+   */
+  pointAgentsTo: protectedProcedure
+    .input(z.object({url: z.string().regex(/^wss:\/\/[a-z0-9.-]+(:\d+)?\/agent\/ws$/i, 'Use the form wss://host/agent/ws')}))
+    .mutation(async ({ctx, input}) => {
+      const rows = await db.select({id: schema.servers.id, name: schema.servers.name, agentVersion: schema.servers.agentVersion}).from(schema.servers)
+      const urls = [...new Set([input.url, env.AGENT_PUBLIC_URL])]
+      const results = await Promise.all(
+        rows.map(async (s) => {
+          if (compareVersions(s.agentVersion ?? '0', CONTROL_URLS_SINCE) < 0) return {name: s.name, ok: false, error: `Needs agent ${CONTROL_URLS_SINCE} or later`}
+          const r = await runCommand(s.id, randomUUID(), 'setControlUrls', {controlUrls: urls}, 30_000)
+          return {name: s.name, ok: r.ok, error: r.error}
+        }),
+      )
+      await audit(ctx.user, 'server.point_agents', 'servers', {url: input.url, results}, ctx.ip)
+      return results
+    }),
 
   /** Has the agent replace itself with the version this control plane serves, then restart. */
   updateAgent: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {

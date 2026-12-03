@@ -539,7 +539,8 @@
               "packLegacyFiles",
               "unpackFiles",
               "readErrorLogs",
-              "listImages"
+              "listImages",
+              "setControlUrls"
             ]
           },
           "args": {
@@ -959,6 +960,15 @@
                   "sources"
                 ],
                 "additionalProperties": false
+              },
+              "controlUrls": {
+                "minItems": 1,
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^wss?:\\/\\/[^\\s]+\\/agent\\/ws$"
+                }
               }
             },
             "additionalProperties": false

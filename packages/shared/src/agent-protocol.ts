@@ -166,6 +166,7 @@ export const CommandName = z.enum([
   'unpackFiles',
   'readErrorLogs',
   'listImages',
+  'setControlUrls',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -335,6 +336,11 @@ export const CommandArgs = z.object({
   packLegacyFiles: PackLegacyFiles.optional(),
   unpackFiles: UnpackFiles.optional(),
   readErrorLogs: ReadErrorLogs.optional(),
+  /**
+   * setControlUrls (agents from 0.8.0): the control plane's addresses, tried in order at each reconnect. Used before
+   * the dashboard moves to a new address: the new one first, the current one after it.
+   */
+  controlUrls: z.array(z.string().regex(/^wss?:\/\/[^\s]+\/agent\/ws$/)).min(1).max(5).optional(),
 })
 export type CommandArgs = z.infer<typeof CommandArgs>
 
