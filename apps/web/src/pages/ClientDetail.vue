@@ -18,6 +18,7 @@ import Modal from '@/components/ui/Modal.vue'
 import BackupList from '@/components/BackupList.vue'
 import MigrationPanel from '@/components/MigrationPanel.vue'
 import DomainList from '@/components/DomainList.vue'
+import ErrorHistory from '@/components/ErrorHistory.vue'
 
 const props = defineProps<{codename: string}>()
 const route = useRoute()
@@ -374,6 +375,11 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </template>
           <BackupList :backups="backups.data.value ?? []" can-restore :busy="!!running || !d.data.value.server.online" @started="started" />
         </Card>
+
+        <section>
+          <h2 class="mb-2 text-sm font-semibold">Errors and crashes</h2>
+          <ErrorHistory :client="d.data.value.client.codename" />
+        </section>
       </div>
 
       <div class="space-y-6">

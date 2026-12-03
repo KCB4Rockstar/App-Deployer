@@ -275,6 +275,18 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = env
 			sendLive(r)
 		}()
+	case "readErrorLogs":
+		// Reads only, and quickly, so it doesn't take the task slot either.
+		go func() {
+			if m.Args.ReadErrorLogs == nil {
+				sendLive(result(m.ID, errors.New("readErrorLogs without its arguments")))
+				return
+			}
+			data, err := readErrorLogs(ctx, *m.Args.ReadErrorLogs)
+			r := result(m.ID, err)
+			r.Data = data
+			sendLive(r)
+		}()
 	case "pm2Action":
 		if m.Args.Pm2Action == nil {
 			sendLive(result(m.ID, errors.New("pm2Action without its arguments")))

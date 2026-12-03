@@ -537,7 +537,8 @@
               "readLegacyEnv",
               "pm2Action",
               "packLegacyFiles",
-              "unpackFiles"
+              "unpackFiles",
+              "readErrorLogs"
             ]
           },
           "args": {
@@ -916,6 +917,45 @@
                   "code",
                   "component",
                   "url"
+                ],
+                "additionalProperties": false
+              },
+              "readErrorLogs": {
+                "type": "object",
+                "properties": {
+                  "sources": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "pm2",
+                            "container"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                        },
+                        "cursor": {
+                          "type": "string",
+                          "maxLength": 100
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name",
+                        "cursor"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "sources"
                 ],
                 "additionalProperties": false
               }

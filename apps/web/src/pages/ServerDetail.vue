@@ -16,9 +16,15 @@ import CopyBlock from '@/components/ui/CopyBlock.vue'
 import ServerSetup from '@/components/ServerSetup.vue'
 import ServerUsage from '@/components/ServerUsage.vue'
 import RangeSwitch from '@/components/RangeSwitch.vue'
+import ErrorHistory from '@/components/ErrorHistory.vue'
 
 const props = defineProps<{id: string}>()
 const usageHours = ref<6 | 24 | 168 | 720>(24)
+/** Agents from 0.8.0 read the backends' error logs. */
+const logsOk = (v: string | null) => {
+  const [major = 0, minor = 0] = (v ?? '0').split('.').map(Number)
+  return major > 0 || minor >= 8
+}
 const router = useRouter()
 const qc = useQueryClient()
 const server = useQuery({
@@ -114,6 +120,14 @@ const sortedSites = computed(() =>
       <template #actions><RangeSwitch v-model="usageHours" /></template>
       <ServerUsage :server-id="s.id" :name="s.name" :hours="usageHours" />
     </Card>
+
+    <section v-if="s.agentStatus !== 'never_connected'">
+      <h2 class="mb-1 text-sm font-semibold">Errors and crashes</h2>
+      <p class="mb-2 text-xs text-fg-muted">
+        Crashes and restarts of the backends on this server<template v-if="!logsOk(s.agentVersion)">. Errors from their logs show once the agent is on 0.8.0 or later (it's on {{ s.agentVersion ?? 'an unknown version' }})</template><template v-else>, and the errors they log</template>.
+      </p>
+      <ErrorHistory :server-id="s.id" />
+    </section>
 
     <Empty
       v-if="!inv"

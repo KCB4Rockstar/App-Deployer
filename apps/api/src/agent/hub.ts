@@ -1,6 +1,7 @@
 // The agent endpoint. Each server's agent dials in over one WebSocket with its own bearer token, then sends
 // hello → heartbeats → inventories. This listener runs on its own port (AGENT_PORT), so it can be public while the
 // dashboard API stays on Tailscale.
+import {observeInventory} from '../deploy/backendEvents.ts'
 import {randomUUID} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {env} from '../env.ts'
@@ -203,10 +204,12 @@ export async function startAgentHub(port: number) {
           }
           case 'inventory': {
             const {type: _t, ...inventory} = msg
+            const [before] = await db.select({inventory: s.inventory}).from(s).where(eq(s.id, server.id))
             await db
               .update(s)
               .set({inventory, inventoryAt: now, agentStatus: 'online', lastSeenAt: now})
               .where(eq(s.id, server.id))
+            void observeInventory(server.id, before?.inventory ?? null, msg).catch((e) => log.error({err: e}, 'reading crashes from the inventory failed'))
             break
           }
           case 'commandOutput': {

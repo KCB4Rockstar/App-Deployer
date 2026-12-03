@@ -51,6 +51,8 @@ type Pm2Process struct {
 	CPUPercent    float64  `json:"cpuPercent"`
 	Port          *int     `json:"port"`
 	User          *string  `json:"user"`
+	// Where pm2 writes the app's error output; for readErrorLogs, not sent in the inventory.
+	errLog string
 }
 
 type NginxSite struct {
@@ -142,6 +144,7 @@ type commandArgs struct {
 	Pm2Action        *pm2ActionSpec       `json:"pm2Action"`
 	PackLegacyFiles  *packFilesSpec       `json:"packLegacyFiles"`
 	UnpackFiles      *unpackFilesSpec     `json:"unpackFiles"`
+	ReadErrorLogs    *readLogsSpec        `json:"readErrorLogs"`
 }
 
 func strPtr(s string) *string {

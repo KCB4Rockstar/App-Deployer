@@ -93,6 +93,7 @@ const remove = useMutation({
             <RangeSwitch v-model="usageHours" />
           </div>
           <ClusterUsage :cluster-id="c.id" :name="c.name" :hours="usageHours" />
+          <RouterLink :to="{name: 'errors', query: {cluster: c.id}}" class="mt-2 inline-block text-xs underline">Slow queries on this cluster</RouterLink>
         </div>
         <p v-if="inspect.isLoading.value" class="text-sm text-fg-muted">Connecting…</p>
         <p v-else-if="inspect.error.value" class="text-sm text-bad">{{ errorMessage(inspect.error.value) }}</p>

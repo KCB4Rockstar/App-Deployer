@@ -16,6 +16,7 @@ export const router = createRouter({
         {path: 'servers/:id', name: 'server', component: () => import('@/pages/ServerDetail.vue'), props: true},
         {path: 'analytics', name: 'analytics', component: () => import('@/pages/Analytics.vue')},
         {path: 'alerts', name: 'alerts', component: () => import('@/pages/Alerts.vue')},
+        {path: 'errors', name: 'errors', component: () => import('@/pages/Errors.vue')},
         {path: 'rollouts', name: 'rollouts', component: () => import('@/pages/Rollouts.vue')},
         {path: 'migrations', name: 'migrations', component: () => import('@/pages/Migrations.vue')},
         {path: 'clusters', name: 'clusters', component: () => import('@/pages/Clusters.vue')},

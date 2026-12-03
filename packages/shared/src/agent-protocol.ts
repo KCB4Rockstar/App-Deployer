@@ -164,6 +164,7 @@ export const CommandName = z.enum([
   'pm2Action',
   'packLegacyFiles',
   'unpackFiles',
+  'readErrorLogs',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -282,6 +283,28 @@ export type PackLegacyFiles = z.infer<typeof PackLegacyFiles>
 export const UnpackFiles = z.object({code: Codename, component: ComponentKey, url: SpacesUrl})
 export type UnpackFiles = z.infer<typeof UnpackFiles>
 
+/**
+ * readErrorLogs (agents from 0.8.0): what client backends wrote to their error output since `cursor` (what the last
+ * call returned; empty the first time). A pm2 app's error log file, or the stderr of a container the agent started.
+ * Only reads. The result's data has one key, `logs`: a JSON array of LogChunk.
+ */
+export const ReadErrorLogs = z.object({
+  sources: z
+    .array(z.object({kind: z.enum(['pm2', 'container']), name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/), cursor: z.string().max(100)}))
+    .max(100),
+})
+export type ReadErrorLogs = z.infer<typeof ReadErrorLogs>
+export const LogChunk = z.object({
+  kind: z.enum(['pm2', 'container']),
+  name: z.string(),
+  cursor: z.string(),
+  text: z.string(),
+  /** More was written than one call returns, so some lines in between weren't read. */
+  skipped: z.boolean(),
+  error: z.string().optional(),
+})
+export type LogChunk = z.infer<typeof LogChunk>
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -297,6 +320,7 @@ export const CommandArgs = z.object({
   pm2Action: Pm2Action.optional(),
   packLegacyFiles: PackLegacyFiles.optional(),
   unpackFiles: UnpackFiles.optional(),
+  readErrorLogs: ReadErrorLogs.optional(),
 })
 export type CommandArgs = z.infer<typeof CommandArgs>
 

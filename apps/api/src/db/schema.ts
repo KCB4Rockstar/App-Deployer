@@ -5,6 +5,7 @@ import {sql} from 'drizzle-orm'
 import {
   bigint,
   boolean,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -438,4 +439,50 @@ export const clusterSamples = pgTable(
     maxConnections: integer('max_connections').notNull(),
   },
   (t) => [primaryKey({columns: [t.clusterId, t.at]})],
+)
+
+/**
+ * What went wrong in a client's backend: crashes and restarts (from what the agent reports anyway), errors from the
+ * backend's own log (agents from 0.8.0), and queries that ran long (from the database cluster). The same problem
+ * repeating is one row with a count while it keeps happening within an hour. Kept 30 days.
+ */
+export const backendEvents = pgTable(
+  'backend_events',
+  {
+    id: id(),
+    kind: text('kind', {enum: ['crash', 'restart', 'unhealthy', 'error', 'syntax', 'db_error', 'unhandled', 'slow_query']}).notNull(),
+    /** Where it was seen: a pm2 app, a container, or a database. */
+    source: text('source', {enum: ['pm2', 'container', 'database']}).notNull(),
+    /** The pm2 app, container or database name. */
+    sourceName: text('source_name').notNull(),
+    serverId: uuid('server_id').references(() => servers.id, {onDelete: 'cascade'}),
+    clusterId: uuid('cluster_id').references(() => dbClusters.id, {onDelete: 'cascade'}),
+    /** The client's codename, when it's known. */
+    client: text('client'),
+    title: text('title').notNull(),
+    detail: text('detail'),
+    /** Same problem, same place: repeats within the hour add to `count` instead of a new row. */
+    fingerprint: text('fingerprint').notNull(),
+    count: integer('count').notNull().default(1),
+    /** For a slow query: the longest it ran, in milliseconds. */
+    durationMs: integer('duration_ms'),
+    firstAt: timestamp('first_at', {withTimezone: true}).notNull().defaultNow(),
+    lastAt: timestamp('last_at', {withTimezone: true}).notNull().defaultNow(),
+  },
+  (t) => [index('backend_events_last_at').on(t.lastAt), index('backend_events_fingerprint').on(t.fingerprint, t.lastAt)],
+)
+
+/** How far each backend log has been read, so a log line is only taken once. */
+export const logCursors = pgTable(
+  'log_cursors',
+  {
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'cascade'}),
+    /** pm2:<name> or container:<name> */
+    key: text('key').notNull(),
+    cursor: text('cursor').notNull(),
+    updatedAt: timestamp('updated_at', {withTimezone: true}).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({columns: [t.serverId, t.key]})],
 )
