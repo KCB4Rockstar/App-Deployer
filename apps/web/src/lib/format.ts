@@ -28,3 +28,9 @@ export function duration(seconds: number | null | undefined): string {
 }
 
 export const pct = (used: number, total: number) => (total ? Math.round((used / total) * 100) : 0)
+
+/** Exact local date and time with seconds, e.g. "3 Dec 2026, 02:14:55". */
+export function dateTime(iso: string | Date | null | undefined): string {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString(undefined, {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false})
+}

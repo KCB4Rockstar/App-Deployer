@@ -22,6 +22,7 @@ import {
   serverNotReady,
   setDeploymentSetting,
 } from '../deploy/deployments.ts'
+import {backupTarget} from '../deploy/spaces.ts'
 
 /** Components the dashboard can deploy in this milestone. The form takes a list so more can be added. */
 const DEPLOYABLE = new Set(['backend', 'admin'])
@@ -360,6 +361,11 @@ export const deploymentsRouter = router({
       const d = await deploymentOrThrow(input.id)
       if (input.confirm !== d.client.codename)
         throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
+      if (d.deployment.databaseName && !(await backupTarget()))
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'Deleting backs up the database first. Set up the backup bucket in Settings → Deploy → Backups.',
+        })
       const r = await startJob(
         {
           serverId: d.server.id,
@@ -368,7 +374,7 @@ export const deploymentsRouter = router({
           args: {removeDeployment: {code: d.client.codename, deleteFiles: true}},
           requestedBy: ctx.user.email,
         },
-        (job) => removeDeployment(job, input.id),
+        (job) => removeDeployment(job, input.id, ctx.user.email),
       )
       await audit(ctx.user, 'client.remove', `deployment:${input.id}`, {codename: d.client.codename, database: d.deployment.databaseName, task: r.taskId}, ctx.ip)
       return r

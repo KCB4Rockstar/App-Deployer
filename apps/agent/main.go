@@ -255,7 +255,7 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 				os.Exit(0)
 			}
 		})
-	case "deploy", "componentAction", "removeDeployment":
+	case "deploy", "componentAction", "removeDeployment", "backupDatabase", "restoreDatabase":
 		fn, err := deployCommand(ctx, m)
 		if err != nil {
 			sendLive(result(m.ID, err))
@@ -280,6 +280,12 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 	case m.Name == "removeDeployment" && m.Args.RemoveDeployment != nil:
 		r := *m.Args.RemoveDeployment
 		return func(out io.Writer) error { return removeDeploymentFiles(ctx, r, out) }, nil
+	case m.Name == "backupDatabase" && m.Args.BackupDatabase != nil:
+		b := *m.Args.BackupDatabase
+		return func(out io.Writer) error { return backupDatabase(ctx, b, out) }, nil
+	case m.Name == "restoreDatabase" && m.Args.RestoreDatabase != nil:
+		r := *m.Args.RestoreDatabase
+		return func(out io.Writer) error { return restoreDatabase(ctx, r, out) }, nil
 	}
 	return nil, fmt.Errorf("%s without its arguments", m.Name)
 }

@@ -109,6 +109,8 @@ func startTask(id string, log *slog.Logger, fn func(out io.Writer) error, onDone
 		if err != nil {
 			log.Warn("task failed", "id", id, "err", err)
 		}
+		// Free up before reporting: the control plane often sends the next command the moment it hears back.
+		busy.Store(false)
 		sendLive(result(id, err))
 		if onDone != nil {
 			onDone(err)

@@ -9,6 +9,7 @@ import {dnsRouter} from './dns.ts'
 import {componentsRouter} from './components.ts'
 import {deploymentsRouter} from './deployments.ts'
 import {deploySettingsRouter} from './deploySettings.ts'
+import {backupsRouter} from './backups.ts'
 
 export const appRouter = router({
   servers: serversRouter,
@@ -18,6 +19,7 @@ export const appRouter = router({
   components: componentsRouter,
   deployments: deploymentsRouter,
   deploySettings: deploySettingsRouter,
+  backups: backupsRouter,
 
   me: protectedProcedure.query(async ({ctx}) => {
     const [{passkeys}] = (await db

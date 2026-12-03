@@ -10,6 +10,7 @@ import {providerToken} from '../routers/providers.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
 import {ensureTenantDatabase, dropTenantDatabase} from './postgres.ts'
+import {backupDeployment} from './backups.ts'
 import {MANAGED_KEYS, registryCredentials, sharedEnv} from './settings.ts'
 
 /** Agents that know the deploy commands. */
@@ -302,10 +303,15 @@ export async function componentAction(job: Job, deploymentId: string, componentK
  * Removes a deployment for good: containers, Caddy routes, search key and index, its folder on the server, DNS
  * records pointing at the server, then the database and role. The client row goes last.
  */
-export async function removeDeployment(job: Job, deploymentId: string) {
+export async function removeDeployment(job: Job, deploymentId: string, by: string) {
   const d = await loadDeployment(deploymentId)
   const {deployment, server, client} = d
   await job.log(`## Removing ${client.codename} from ${server.name}`)
+  // Nothing is touched unless the backup made it to the bucket: backupDeployment throws otherwise.
+  if (deployment.dbClusterId && deployment.databaseName) {
+    await backupDeployment(job, deploymentId, 'pre-delete', by, 'Automatic, before deleting the client')
+    await job.log('The backup is kept after the client is deleted (Settings → Deploy → Backups).\n')
+  }
   await job.agent('removeDeployment', {removeDeployment: {code: client.codename, deleteFiles: true}}, 5 * 60_000)
 
   await job.log('\n### DNS')

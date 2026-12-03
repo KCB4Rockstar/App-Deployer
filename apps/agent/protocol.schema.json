@@ -515,7 +515,9 @@
               "updateAgent",
               "deploy",
               "componentAction",
-              "removeDeployment"
+              "removeDeployment",
+              "backupDatabase",
+              "restoreDatabase"
             ]
           },
           "args": {
@@ -703,6 +705,111 @@
                 "required": [
                   "code",
                   "deleteFiles"
+                ],
+                "additionalProperties": false
+              },
+              "backupDatabase": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "host": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9.-]+$"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                  },
+                  "username": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$"
+                  },
+                  "password": {
+                    "type": "string"
+                  },
+                  "ssl": {
+                    "type": "boolean"
+                  },
+                  "partSize": {
+                    "type": "integer",
+                    "minimum": 5242880,
+                    "maximum": 536870912
+                  },
+                  "partUrls": {
+                    "minItems": 1,
+                    "maxItems": 2000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9.-]+\\.digitaloceanspaces\\.com\\/"
+                    }
+                  }
+                },
+                "required": [
+                  "code",
+                  "host",
+                  "port",
+                  "database",
+                  "username",
+                  "password",
+                  "ssl",
+                  "partSize",
+                  "partUrls"
+                ],
+                "additionalProperties": false
+              },
+              "restoreDatabase": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "host": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9.-]+$"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                  },
+                  "username": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$"
+                  },
+                  "password": {
+                    "type": "string"
+                  },
+                  "ssl": {
+                    "type": "boolean"
+                  },
+                  "url": {
+                    "type": "string",
+                    "pattern": "^https:\\/\\/[a-z0-9.-]+\\.digitaloceanspaces\\.com\\/"
+                  }
+                },
+                "required": [
+                  "code",
+                  "host",
+                  "port",
+                  "database",
+                  "username",
+                  "password",
+                  "ssl",
+                  "url"
                 ],
                 "additionalProperties": false
               }

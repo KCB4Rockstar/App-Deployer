@@ -5,6 +5,7 @@ import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
+import {BUCKET_NAME, KEY_PREFIX, SPACES_REGION, backupTarget, checkTarget} from '../deploy/spaces.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, listTags, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
 
 async function backendImage() {
@@ -19,7 +20,20 @@ export const deploySettingsRouter = router({
     const reg = rows.filter((r) => r.scope === 'registry')
     const env = rows.filter((r) => r.scope === 'env')
     const keys = [...new Set([...KNOWN_SHARED.map((k) => k.key), ...env.map((r) => r.key)])]
+    const bk = rows.filter((r) => r.scope === 'backup')
+    const plain = (k: string) => {
+      const r = bk.find((x) => x.key === k)
+      return r ? decryptSecret(r.valueEnc) : null
+    }
     return {
+      backup: {
+        region: plain('region'),
+        bucket: plain('bucket'),
+        prefix: plain('prefix') ?? 'vec-deploy-backups',
+        accessKeyId: plain('accessKeyId'),
+        hasSecret: bk.some((r) => r.key === 'secretAccessKey'),
+        updatedAt: bk.find((r) => r.key === 'secretAccessKey')?.updatedAt ?? null,
+      },
       registry: {
         username: (() => {
           const u = reg.find((r) => r.key === 'username')
@@ -45,6 +59,36 @@ export const deploySettingsRouter = router({
       }),
     }
   }),
+
+  /**
+   * Saves the Spaces bucket backups go to, after writing and removing a test object with the key. Leave the secret
+   * empty to keep the stored one.
+   */
+  setBackup: protectedProcedure
+    .input(
+      z.object({
+        region: z.string().regex(SPACES_REGION, 'A Spaces region like nyc3 or fra1'),
+        bucket: z.string().regex(BUCKET_NAME, 'A bucket name: lowercase letters, digits and dashes'),
+        prefix: z.string().regex(KEY_PREFIX, 'Folder names separated by /').max(200),
+        accessKeyId: z.string().min(10).max(200),
+        secretAccessKey: z.string().max(200),
+      }),
+    )
+    .mutation(async ({ctx, input}) => {
+      const stored = await backupTarget()
+      const secretAccessKey = input.secretAccessKey || stored?.secretAccessKey
+      if (!secretAccessKey) throw new TRPCError({code: 'BAD_REQUEST', message: 'Enter the secret key'})
+      const target = {...input, secretAccessKey}
+      try {
+        await checkTarget(target)
+      } catch (e) {
+        throw new TRPCError({code: 'BAD_REQUEST', message: `Spaces didn't accept it: ${(e as Error).message}`})
+      }
+      for (const k of ['region', 'bucket', 'prefix', 'accessKeyId'] as const)
+        await setShared('backup', k, target[k], false, ctx.user.email)
+      await setShared('backup', 'secretAccessKey', secretAccessKey, true, ctx.user.email)
+      await audit(ctx.user, 'settings.backup', 'settings:backup', {region: input.region, bucket: input.bucket, prefix: input.prefix}, ctx.ip)
+    }),
 
   /** Saves GHCR pull credentials after checking they can list the backend's tags. */
   setRegistry: protectedProcedure

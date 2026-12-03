@@ -55,8 +55,17 @@ export async function startJob(
     serverId: opts.serverId,
     log,
     async agent(name, args, timeoutMs) {
-      const r = await runCommand(opts.serverId, taskId, name, args, timeoutMs)
-      if (!r.ok) throw new JobError(r.error ?? `${name} failed`)
+      // Agents before 0.6.2 report a command finished a moment before they accept the next one, so a step sent
+      // straight after another can be turned away as busy. It wasn't run, so it's safe to send again.
+      for (let attempt = 1; ; attempt++) {
+        const r = await runCommand(opts.serverId, taskId, name, args, timeoutMs)
+        if (r.ok) return
+        if (attempt < 10 && r.error === 'another task is already running on this server') {
+          await new Promise((res) => setTimeout(res, 500))
+          continue
+        }
+        throw new JobError(r.error ?? `${name} failed`)
+      }
     },
   }
 
@@ -90,4 +99,8 @@ export async function failOrphanedJobs() {
   await db.update(schema.deployments).set({status: 'failed'}).where(eq(schema.deployments.status, 'provisioning'))
   // A deploy only moves traffic once the new version is healthy, so the old one may well still be serving.
   await db.update(schema.deployments).set({status: 'degraded'}).where(eq(schema.deployments.status, 'deploying'))
+  await db
+    .update(schema.backups)
+    .set({status: 'failed', error: 'The control plane restarted while this was running.', finishedAt: new Date()})
+    .where(eq(schema.backups.status, 'running'))
 }

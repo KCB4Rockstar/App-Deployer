@@ -1,0 +1,2 @@
+ALTER TABLE "backups" ADD COLUMN "restore_of" uuid;--> statement-breakpoint
+ALTER TABLE "backups" ADD CONSTRAINT "backups_restore_of_backups_id_fk" FOREIGN KEY ("restore_of") REFERENCES "public"."backups"("id") ON DELETE set null ON UPDATE no action;

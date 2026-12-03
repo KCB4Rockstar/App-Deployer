@@ -6,7 +6,7 @@ import {ArrowUpCircle, CheckCircle2, CircleDashed, Ban, Wrench} from 'lucide-vue
 import type {SetupCheck, SetupStep} from '@vec/shared'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago} from '@/lib/format'
-import {taskLabel, taskTone} from '@/lib/tasks'
+import {taskClient, taskLabel, taskTone} from '@/lib/tasks'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
@@ -170,6 +170,13 @@ const tone = taskTone
           @click="openTaskId = t.id"
         >
           <Badge :tone="tone(t.status)">{{ t.status }}</Badge>
+          <span
+            class="w-24 shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-center text-xs"
+            :class="taskClient(t) ? 'font-mono' : 'text-fg-muted'"
+            :title="taskClient(t) ? `For client ${taskClient(t)}` : 'The server itself'"
+          >
+            {{ taskClient(t) ?? 'server' }}
+          </span>
           <span class="font-medium">{{ taskLabel(t) }}</span>
           <span v-if="t.error" class="min-w-0 truncate text-xs text-bad" :title="t.error">{{ t.error }}</span>
           <span class="ml-auto shrink-0 text-xs text-fg-muted">{{ t.requestedBy }} · {{ ago(t.createdAt) }}</span>

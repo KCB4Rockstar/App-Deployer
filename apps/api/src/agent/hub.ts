@@ -28,7 +28,7 @@ const connections = new Map<string, WebSocket>()
 const pending = new Map<string, {taskId: string; resolve: (r: {ok: boolean; error: string | null}) => void}>()
 
 /** Task kinds run by the control plane itself (they call agent commands along the way). */
-export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment'] as const
+export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment', 'backup', 'restore'] as const
 
 /**
  * Runs an agent command as one step of a job and waits for its result. The command's output goes into the job's

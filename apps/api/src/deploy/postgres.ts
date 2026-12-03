@@ -86,3 +86,88 @@ export async function dropTenantDatabase(clusterId: string, name: string, log: L
     await client.end().catch(() => {})
   }
 }
+
+// ---- restores: the backup goes into an empty copy, which replaces the live database only once it's complete
+
+async function terminate(client: pg.Client, name: string) {
+  await client.query('select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()', [name])
+}
+
+/** Drops one database (not its role), closing its connections first. No-op if it doesn't exist. */
+export async function dropDatabase(clusterId: string, name: string, log: Log) {
+  const q = ident(name)
+  const client = await connect(clusterId)
+  try {
+    const exists = await client.query('select 1 from pg_database where datname = $1', [name])
+    if (!exists.rowCount) return
+    await terminate(client, name)
+    await client.query(`drop database ${q}`)
+    await log(`Dropped database ${name}`)
+  } finally {
+    await client.end().catch(() => {})
+  }
+}
+
+/**
+ * Creates `copy`, an empty database owned by `owner` (the client's role) with the same extensions and grants as the
+ * live one, for a backup to be restored into. A leftover copy from an earlier attempt is dropped first.
+ */
+export async function createRestoreCopy(clusterId: string, owner: string, copy: string, log: Log) {
+  const o = ident(owner)
+  const q = ident(copy)
+  await dropDatabase(clusterId, copy, log)
+  let client: pg.Client = await connect(clusterId)
+  try {
+    await client.query(`grant ${o} to current_user`).catch(() => {})
+    await client.query(`create database ${q} owner ${o}`)
+    await client.query(`revoke all on database ${q} from public`)
+    await client.query(`grant connect, temporary on database ${q} to ${o}`)
+    await log(`Created empty database ${copy}`)
+  } finally {
+    await client.end().catch(() => {})
+  }
+  client = await connect(clusterId, copy)
+  try {
+    for (const ext of ['uuid-ossp', 'pg_trgm']) await client.query(`create extension if not exists "${ext}"`)
+  } finally {
+    await client.end().catch(() => {})
+  }
+}
+
+/**
+ * Renames `live` to `old` and `copy` to `live`, so the restored copy takes the live database's name. Anything still
+ * connected to the live database is disconnected first (the backend should already be stopped). If the second rename
+ * fails, the first is undone.
+ */
+export async function swapInCopy(clusterId: string, live: string, copy: string, old: string, log: Log) {
+  const [l, c, o] = [ident(live), ident(copy), ident(old)]
+  const client = await connect(clusterId)
+  try {
+    const leftover = await client.query('select 1 from pg_database where datname = $1', [old])
+    if (leftover.rowCount) {
+      await terminate(client, old)
+      await client.query(`drop database ${o}`)
+    }
+    for (let attempt = 1; ; attempt++) {
+      await terminate(client, live)
+      try {
+        await client.query(`alter database ${l} rename to ${o}`)
+        break
+      } catch (e) {
+        // Something reconnected between closing the connections and renaming: try again a couple of times.
+        if (attempt >= 3 || !/being accessed by other users/.test((e as Error).message)) throw e
+        await new Promise((r) => setTimeout(r, 1000))
+      }
+    }
+    try {
+      await terminate(client, copy)
+      await client.query(`alter database ${c} rename to ${l}`)
+    } catch (e) {
+      await client.query(`alter database ${o} rename to ${l}`).catch(() => {})
+      throw e
+    }
+    await log(`${copy} is now ${live}; the previous database is ${old} until the backend is back up`)
+  } finally {
+    await client.end().catch(() => {})
+  }
+}

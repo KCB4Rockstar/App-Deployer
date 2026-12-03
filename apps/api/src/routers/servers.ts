@@ -140,7 +140,7 @@ export const serversRouter = router({
     return startTask(ctx, input.id, 'agentUpdate', 'updateAgent', {version: release.version, sha256})
   }),
 
-  /** Recent tasks, without their output. */
+  /** Recent tasks, without their output, with the client each was for (null for the server's own tasks). */
   tasks: protectedProcedure.input(z.object({id: z.string().uuid()})).query(({input}) => {
     const t = schema.serverTasks
     return db
@@ -153,8 +153,11 @@ export const serversRouter = router({
         requestedBy: t.requestedBy,
         createdAt: t.createdAt,
         finishedAt: t.finishedAt,
+        client: schema.clients.codename,
       })
       .from(t)
+      .leftJoin(schema.deployments, eq(schema.deployments.id, t.deploymentId))
+      .leftJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
       .where(eq(t.serverId, input.id))
       .orderBy(desc(t.createdAt))
       .limit(15)

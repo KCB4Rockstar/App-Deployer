@@ -3,6 +3,7 @@
 // releases, jobs and rollouts arrive with the deploy pipeline in Phase 2.
 import {sql} from 'drizzle-orm'
 import {
+  bigint,
   boolean,
   integer,
   jsonb,
@@ -13,6 +14,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import type {CommandArgs, HostFacts, Heartbeat, Inventory} from '@vec/shared'
 
@@ -175,7 +177,7 @@ export const deploymentComponents = pgTable(
 export const sharedSettings = pgTable(
   'shared_settings',
   {
-    scope: text('scope', {enum: ['env', 'registry']}).notNull(),
+    scope: text('scope', {enum: ['env', 'registry', 'backup']}).notNull(),
     key: text('key').notNull(),
     valueEnc: text('value_enc').notNull(),
     secret: boolean('secret').notNull().default(true),
@@ -234,6 +236,33 @@ export const serverTasks = pgTable('server_tasks', {
   status: taskStatus('status').notNull().default('running'),
   output: text('output').notNull().default(''),
   error: text('error'),
+  requestedBy: text('requested_by'),
+  createdAt: createdAt(),
+  finishedAt: timestamp('finished_at', {withTimezone: true}),
+})
+
+export const backupStatus = pgEnum('backup_status', ['running', 'succeeded', 'failed'])
+
+/**
+ * A database backup (pg_dump custom format) stored in the Spaces bucket from Settings → Deploy. Kept when its
+ * deployment is deleted, so the codename and database name are copied in.
+ */
+export const backups = pgTable('backups', {
+  id: id(),
+  deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
+  codename: text('codename').notNull(),
+  databaseName: text('database_name').notNull(),
+  reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-cutover']}).notNull(),
+  /** Why it was made: typed by whoever asked for a manual backup, written by the dashboard for automatic ones. */
+  description: text('description'),
+  /** For a pre-restore backup: the backup that was being restored. */
+  restoreOf: uuid('restore_of').references((): AnyPgColumn => backups.id, {onDelete: 'set null'}),
+  bucket: text('bucket').notNull(),
+  objectKey: text('object_key').notNull(),
+  sizeBytes: bigint('size_bytes', {mode: 'number'}),
+  status: backupStatus('status').notNull().default('running'),
+  error: text('error'),
+  taskId: uuid('task_id').references(() => serverTasks.id, {onDelete: 'set null'}),
   requestedBy: text('requested_by'),
   createdAt: createdAt(),
   finishedAt: timestamp('finished_at', {withTimezone: true}),

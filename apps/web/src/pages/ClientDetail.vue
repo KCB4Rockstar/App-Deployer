@@ -15,6 +15,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
+import BackupList from '@/components/BackupList.vue'
 
 const props = defineProps<{codename: string}>()
 const route = useRoute()
@@ -53,6 +54,7 @@ function reload() {
   qc.invalidateQueries({queryKey: ['deployments.tasks']})
   qc.invalidateQueries({queryKey: ['deployments.health']})
   qc.invalidateQueries({queryKey: ['deployments.settings']})
+  qc.invalidateQueries({queryKey: ['backups.list']})
 }
 
 // ---- tasks
@@ -139,6 +141,23 @@ const saveSetting = useMutation({
 const removeSetting = useMutation({
   mutationFn: (key: string) => trpc.deployments.removeSetting.mutate({id: d.data.value!.id, key}),
   onSuccess: () => qc.invalidateQueries({queryKey: ['deployments.settings']}),
+})
+
+// ---- backups
+const backups = useQuery({
+  queryKey: computed(() => ['backups.list', d.data.value?.id]),
+  queryFn: () => trpc.backups.list.query({deploymentId: d.data.value!.id}),
+  enabled: computed(() => !!d.data.value),
+  refetchInterval: (q) => (q.state.data?.some((b) => b.status === 'running') ? 3000 : false),
+})
+const backupOpen = ref(false)
+const backupWhy = ref('')
+const backupNow = useMutation({
+  mutationFn: () => trpc.backups.create.mutate({deploymentId: d.data.value!.id, description: backupWhy.value.trim()}),
+  onSuccess: (r) => {
+    backupOpen.value = false
+    started(r)
+  },
 })
 
 // ---- removal
@@ -244,17 +263,6 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <p v-else-if="d.data.value.server.notReady" class="px-4 pb-3 text-sm text-warn">{{ d.data.value.server.notReady }}</p>
         </Card>
 
-        <Card v-if="tasks.data.value?.length" title="History" flush>
-          <ul class="divide-y divide-border">
-            <li v-for="t in tasks.data.value" :key="t.id" class="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm hover:bg-muted/60" @click="openTaskId = t.id">
-              <Badge :tone="taskTone(t.status)">{{ t.status }}</Badge>
-              <span class="font-medium">{{ taskLabel(t) }}</span>
-              <span v-if="t.error" class="min-w-0 truncate text-xs text-bad" :title="t.error">{{ t.error }}</span>
-              <span class="ml-auto shrink-0 text-xs text-fg-muted">{{ t.requestedBy }} · {{ ago(t.createdAt) }}</span>
-            </li>
-          </ul>
-        </Card>
-
         <Card title="Environment" description="This deployment's own values and the shared ones it inherits. Changes apply at the next deploy." flush>
           <template #actions>
             <Button size="sm" variant="secondary" @click="editing = {key: '', value: '', secret: true}">Add or override</Button>
@@ -301,6 +309,14 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </table>
           <p v-if="saveSetting.error.value || reveal.error.value" class="px-4 pb-3 text-sm text-bad">{{ errorMessage(saveSetting.error.value ?? reveal.error.value) }}</p>
         </Card>
+        <Card title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush>
+          <template #actions>
+            <Button size="sm" variant="secondary" :disabled="!!running || !d.data.value.server.online" @click="(backupOpen = true), (backupWhy = ''), backupNow.reset()">
+              Back up now
+            </Button>
+          </template>
+          <BackupList :backups="backups.data.value ?? []" can-restore :busy="!!running || !d.data.value.server.online" @started="started" />
+        </Card>
       </div>
 
       <div class="space-y-6">
@@ -345,8 +361,24 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </dl>
         </Card>
 
+        <Card v-if="tasks.data.value?.length" title="History" flush>
+          <ul class="max-h-[32rem] divide-y divide-border overflow-y-auto">
+            <li v-for="t in tasks.data.value" :key="t.id" class="cursor-pointer px-4 py-2.5 text-sm hover:bg-muted/60" @click="openTaskId = t.id">
+              <div class="flex items-center gap-2">
+                <Badge :tone="taskTone(t.status)">{{ t.status }}</Badge>
+                <span class="min-w-0 truncate font-medium" :title="taskLabel(t)">{{ taskLabel(t) }}</span>
+              </div>
+              <div v-if="t.error" class="mt-1 truncate text-xs text-bad" :title="t.error">{{ t.error }}</div>
+              <div class="mt-0.5 truncate text-xs text-fg-muted">{{ t.requestedBy }} · {{ ago(t.createdAt) }}</div>
+            </li>
+          </ul>
+        </Card>
+
         <Card title="Delete client">
-          <p class="mb-3 text-sm text-fg-muted">Removes its containers, files, search index, DNS records, and its database and role. This can't be undone.</p>
+          <p class="mb-3 text-sm text-fg-muted">
+            Deletes <strong class="text-fg">every app of this client</strong> ({{ d.data.value.components.map((c) => c.name).join(', ') }})
+            <strong class="text-fg">and its database</strong>. The database is backed up first; nothing is deleted if that backup fails.
+          </p>
           <Button variant="danger" :disabled="!!running" @click="(deleteOpen = true), (confirmText = '')"><Trash2 class="size-4" />Delete {{ d.data.value.client.codename }}</Button>
         </Card>
       </div>
@@ -354,16 +386,39 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
     <TaskModal v-model:task-id="openTaskId" @finished="taskFinished" />
 
-    <Modal v-model:open="deleteOpen" :title="`Delete ${d.data.value.client.codename}?`">
-      <ul class="mb-3 list-disc space-y-0.5 pl-5 text-sm text-fg-muted">
-        <li>drops database and role <span class="font-mono">{{ d.data.value.databaseName }}</span> on {{ d.data.value.clusterName }}</li>
-        <li>removes its containers and its folder on {{ d.data.value.server.name }}</li>
-        <li>deletes its search index and DNS records</li>
-      </ul>
-      <p class="mb-2 text-sm">There's no backup step yet, so the data is gone for good. Type <span class="font-mono font-medium">{{ d.data.value.client.codename }}</span> to confirm.</p>
+    <Modal v-model:open="backupOpen" title="Back up the database" description="Say why this backup is being made. It's shown in the backups list.">
+      <form @submit.prevent="backupNow.mutate()">
+        <Input v-model="backupWhy" placeholder="e.g. Before importing last year's orders" autocomplete="off" maxlength="500" />
+        <div class="mt-3 flex gap-2">
+          <Button type="submit" :disabled="backupWhy.trim().length < 3" :loading="backupNow.isPending.value">Back up now</Button>
+          <Button type="button" variant="ghost" @click="backupOpen = false">Cancel</Button>
+        </div>
+        <p v-if="backupNow.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(backupNow.error.value) }}</p>
+      </form>
+    </Modal>
+
+    <Modal v-model:open="deleteOpen" :title="`Delete ${d.data.value.client.displayName} (${d.data.value.client.codename})?`">
+      <div class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
+        <p class="mb-1 font-medium text-bad">This deletes the client's apps AND its database.</p>
+        <ul class="list-disc space-y-0.5 pl-5">
+          <li>
+            <strong>Apps:</strong> {{ d.data.value.components.map((c) => c.name).join(', ') }}: their containers, files and Caddy routes on
+            {{ d.data.value.server.name }}, plus the DNS records {{ d.data.value.components.flatMap((c) => c.hostnames).join(', ') }}
+          </li>
+          <li>
+            <strong>Database:</strong> <span class="font-mono">{{ d.data.value.databaseName }}</span> and its role on {{ d.data.value.clusterName }},
+            and its search index
+          </li>
+        </ul>
+      </div>
+      <p class="mb-3 text-sm text-fg-muted">
+        First the database is backed up to the backup bucket. If the backup fails, nothing is deleted. The backup is kept and stays
+        downloadable from Settings → Deploy → Backups.
+      </p>
+      <p class="mb-2 text-sm">Type <span class="font-mono font-medium">{{ d.data.value.client.codename }}</span> to confirm.</p>
       <Input v-model="confirmText" mono autocomplete="off" />
       <div class="mt-3 flex gap-2">
-        <Button variant="danger" :disabled="confirmText !== d.data.value.client.codename" :loading="remove.isPending.value" @click="remove.mutate()">Delete for good</Button>
+        <Button variant="danger" :disabled="confirmText !== d.data.value.client.codename" :loading="remove.isPending.value" @click="remove.mutate()">Back up, then delete apps and database</Button>
         <Button variant="ghost" @click="deleteOpen = false">Cancel</Button>
       </div>
       <p v-if="remove.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(remove.error.value) }}</p>

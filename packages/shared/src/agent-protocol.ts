@@ -156,6 +156,8 @@ export const CommandName = z.enum([
   'deploy',
   'componentAction',
   'removeDeployment',
+  'backupDatabase',
+  'restoreDatabase',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -205,6 +207,44 @@ export type ComponentAction = z.infer<typeof ComponentAction>
 export const RemoveDeployment = z.object({code: Codename, deleteFiles: z.boolean()})
 export type RemoveDeployment = z.infer<typeof RemoveDeployment>
 
+/**
+ * backupDatabase: runs pg_dump (custom format) in a throwaway postgres container on the server and streams the dump
+ * straight into the backup bucket, one part per pre-signed URL, so nothing is written to the server's disk and the
+ * bucket's keys never reach the server. The control plane completes the upload once the agent reports success.
+ */
+export const BackupDatabase = z.object({
+  code: Codename,
+  host: z.string().regex(/^[A-Za-z0-9.-]+$/),
+  port: z.number().int().min(1).max(65535),
+  database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+  username: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}$/),
+  /** Travels only over the agent's TLS connection; given to pg_dump through its environment. */
+  password: z.string(),
+  ssl: z.boolean(),
+  partSize: z.number().int().min(5 * 1024 * 1024).max(512 * 1024 * 1024),
+  /** Pre-signed PUT URLs for parts 1..n of the upload, on DigitalOcean Spaces only. */
+  partUrls: z.array(z.string().url().regex(/^https:\/\/[a-z0-9.-]+\.digitaloceanspaces\.com\//)).min(1).max(2000),
+})
+export type BackupDatabase = z.infer<typeof BackupDatabase>
+
+/**
+ * restoreDatabase: streams a backup from the bucket (one pre-signed GET URL) into pg_restore, run in a throwaway
+ * postgres container, into the given database. The control plane points it at an empty copy, never the live one.
+ */
+export const RestoreDatabase = z.object({
+  code: Codename,
+  host: z.string().regex(/^[A-Za-z0-9.-]+$/),
+  port: z.number().int().min(1).max(65535),
+  database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+  username: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}$/),
+  /** Travels only over the agent's TLS connection; given to pg_restore through its environment. */
+  password: z.string(),
+  ssl: z.boolean(),
+  /** Pre-signed GET URL of the dump, on DigitalOcean Spaces only. */
+  url: z.string().url().regex(/^https:\/\/[a-z0-9.-]+\.digitaloceanspaces\.com\//),
+})
+export type RestoreDatabase = z.infer<typeof RestoreDatabase>
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -214,6 +254,8 @@ export const CommandArgs = z.object({
   deploy: DeploySpec.optional(),
   componentAction: ComponentAction.optional(),
   removeDeployment: RemoveDeployment.optional(),
+  backupDatabase: BackupDatabase.optional(),
+  restoreDatabase: RestoreDatabase.optional(),
 })
 export type CommandArgs = z.infer<typeof CommandArgs>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// GHCR pull credentials and the environment values every deployment shares.
+// GHCR pull credentials, the backup bucket, and the environment values every deployment shares.
 import {computed, ref} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {Eye, EyeOff, Lock} from 'lucide-vue-next'
@@ -10,6 +10,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Field from '@/components/ui/Field.vue'
+import BackupSettings from '@/components/BackupSettings.vue'
 
 const qc = useQueryClient()
 const q = useQuery({queryKey: ['deploySettings.get'], queryFn: () => trpc.deploySettings.get.query()})
@@ -92,6 +93,8 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
         </p>
       </template>
     </Card>
+
+    <BackupSettings />
 
     <Card
       title="Shared environment"

@@ -17,10 +17,26 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
     case 'componentAction':
       return `${capitalize(a.componentAction?.action ?? 'action')} ${a.componentAction?.component ?? ''}`.trim()
     case 'removeDeployment':
-      return `Remove ${a.removeDeployment?.code ?? 'deployment'}`
+      return `Back up and remove ${a.removeDeployment?.code ?? 'deployment'}`
+    case 'backup':
+      return 'Back up the database'
+    case 'restore':
+      return 'Restore the database from a backup'
     default:
       return t.kind
   }
+}
+
+const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory'])
+
+/**
+ * Who a task was for: a client's codename, or null for the server's own tasks. Falls back to the codename kept in
+ * the task's args, for clients that have since been deleted.
+ */
+export function taskClient(t: {kind: string; args: CommandArgs | null; client?: string | null}) {
+  if (SERVER_KINDS.has(t.kind)) return null
+  const a = t.args ?? {}
+  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code ?? '(deleted client)'
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

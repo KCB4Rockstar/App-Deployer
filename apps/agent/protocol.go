@@ -135,6 +135,8 @@ type commandArgs struct {
 	Deploy           *deploySpec          `json:"deploy"`
 	ComponentAction  *componentActionSpec `json:"componentAction"`
 	RemoveDeployment *removeSpec          `json:"removeDeployment"`
+	BackupDatabase   *backupSpec          `json:"backupDatabase"`
+	RestoreDatabase  *restoreSpec         `json:"restoreDatabase"`
 }
 
 func strPtr(s string) *string {
