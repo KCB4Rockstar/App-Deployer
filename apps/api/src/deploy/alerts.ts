@@ -175,6 +175,33 @@ async function probe(url: string) {
   }
 }
 
+/**
+ * For an app behind nginx that may not have /healthz (older pm2 backends): any answer from the app counts, even a 404.
+ * Only nginx saying it can't reach the app (502/503/504), or no answer at all, means it's down.
+ */
+async function probeProxied(url: string) {
+  try {
+    const res = await fetch(url, {redirect: 'manual', signal: AbortSignal.timeout(10_000)})
+    return [502, 503, 504].includes(res.status) ? `answered ${res.status}` : null
+  } catch (e) {
+    const cause = (e as {cause?: {code?: string}}).cause?.code
+    return cause ?? ((e as Error).name === 'TimeoutError' ? 'no answer in 10 s' : (e as Error).message)
+  }
+}
+
+/** The API address of each client still on pm2: live (DNS points at that server), proxied by nginx, not a dashboard deployment. */
+async function pm2ApiHosts() {
+  const {discoverClients} = await import('../routers/dns.ts')
+  const {result, servers} = await discoverClients(false).catch(() => ({result: null, servers: []}))
+  const serverName = new Map(servers.map((s) => [s.id, s.name]))
+  const out: {codename: string; hostname: string; server: string; pm2Name: string | null}[] = []
+  for (const c of result?.clients ?? [])
+    for (const h of c.hostnames)
+      if (h.componentKey === 'backend' && h.live && !h.managed && h.serverId && h.nginx?.proxyPass)
+        out.push({codename: c.codename, hostname: h.hostname, server: serverName.get(h.serverId) ?? 'its server', pm2Name: h.pm2?.name ?? null})
+  return out
+}
+
 async function checkServers(c: AlertConfig) {
   const servers = await db.select().from(schema.servers)
   for (const s of servers) {
@@ -253,7 +280,7 @@ async function checkClients(c: AlertConfig) {
   // A client stopped or removed in the dashboard isn't checked; a problem open for it ends quietly, as it's on purpose.
   const checked = new Set(rows.map((r) => r.deploymentId))
   for (const a of await db.select().from(schema.alerts).where(and(eq(schema.alerts.kind, 'client_down'), eq(schema.alerts.status, 'firing')))) {
-    if (checked.has(a.key.split(':')[1]!)) continue
+    if (a.key.startsWith('down:pm2:') || checked.has(a.key.split(':')[1]!)) continue
     await db.update(schema.alerts).set({status: 'resolved', resolvedAt: new Date(), detail: `${a.detail ?? ''}\nClosed: the client was stopped or removed in the dashboard.`}).where(eq(schema.alerts.id, a.id))
     streak.delete(a.key)
   }
@@ -263,9 +290,38 @@ async function checkClients(c: AlertConfig) {
   )
   const migrating = new Set((await db.select({d: schema.migrations.deploymentId, stage: schema.migrations.stage}).from(schema.migrations)).filter((m) => m.stage !== 'live').map((m) => m.d))
   const targets = rows.filter((r) => r.hostnames[0] && !busy.has(r.deploymentId) && !migrating.has(r.deploymentId))
-  const results = await Promise.all(targets.map((t) => probe(`https://${t.hostnames[0]}${t.kind === 'api' ? '/healthz' : '/'}`)))
+  const pm2Targets = await pm2ApiHosts()
+  const [results, pm2Results] = await Promise.all([
+    Promise.all(targets.map((t) => probe(`https://${t.hostnames[0]}${t.kind === 'api' ? '/healthz' : '/'}`))),
+    Promise.all(pm2Targets.map((t) => probeProxied(`https://${t.hostname}/`))),
+  ])
   // Everything failing at once is more likely this dashboard's own connection than every client together.
-  if (results.length > 2 && results.every(Boolean)) return
+  const all = [...results, ...pm2Results]
+  if (all.length > 2 && all.every(Boolean)) return
+  for (const [i, t] of pm2Targets.entries()) {
+    const key = `down:pm2:${t.codename}:${t.hostname}`
+    await observe(
+      c,
+      'client_down',
+      key,
+      !!pm2Results[i],
+      () => ({
+        key,
+        kind: 'client_down',
+        title: `${t.codename}: its backend isn't answering`,
+        detail: `https://${t.hostname}/ ${pm2Results[i]}. nginx on ${t.server} can't reach the app behind it (pm2${t.pm2Name ? ` app ${t.pm2Name}` : ''}); it may have crashed without pm2 noticing.`,
+        link: `/clients/found/${t.codename}`,
+      }),
+      `${t.codename}: its backend answers again.`,
+    )
+  }
+  // A pm2 client that moved to the dashboard, or whose site went away, isn't checked this way any more.
+  const pm2Keys = new Set(pm2Targets.map((t) => `down:pm2:${t.codename}:${t.hostname}`))
+  for (const a of await db.select().from(schema.alerts).where(and(eq(schema.alerts.kind, 'client_down'), eq(schema.alerts.status, 'firing'), like(schema.alerts.key, 'down:pm2:%')))) {
+    if (pm2Keys.has(a.key)) continue
+    await db.update(schema.alerts).set({status: 'resolved', resolvedAt: new Date(), detail: `${a.detail ?? ''}\nClosed: this address isn't served by pm2 here any more.`}).where(eq(schema.alerts.id, a.id))
+    streak.delete(a.key)
+  }
   for (const [i, t] of targets.entries()) {
     const key = `down:${t.deploymentId}:${t.componentKey}`
     const url = `https://${t.hostnames[0]}${t.kind === 'api' ? '/healthz' : '/'}`

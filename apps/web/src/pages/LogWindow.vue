@@ -44,7 +44,9 @@ async function poll() {
         if (!('retry' in r && r.retry)) return // nothing will change by asking again
       } else if ('lines' in r) {
         if (r.skipped && cursor) add([{s: 'note', t: '… more was written than one read takes; some lines in between were skipped …'}])
-        add(r.lines.map((l) => ({s: l.s, ts: l.ts, t: l.t})))
+        // Terminal colour codes (nodemon, chalk) would show as raw characters.
+        // eslint-disable-next-line no-control-regex
+        add(r.lines.map((l) => ({s: l.s, ts: l.ts, t: l.t.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')})))
         cursor = r.cursor
         status.value = {text: `live · ${r.server}`, tone: 'ok'}
       }
