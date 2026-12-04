@@ -144,6 +144,8 @@ export const LocalDatabase = z.object({
   database: z.string(),
   username: z.string(),
   onMachine: z.boolean(),
+  /** Used by a pm2 for Windows app (agents from 0.14.1): backed up with Windows' own pg_dump; not restored from here. */
+  windows: z.boolean().optional(),
   sizeBytes: z.number().nullable(),
   sizeError: z.string().nullable(),
   dumps: z.array(z.object({file: z.string(), sizeBytes: z.number(), createdAt: z.string()})),

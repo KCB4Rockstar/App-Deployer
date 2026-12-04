@@ -164,6 +164,60 @@ func winChildren(ctx context.Context) map[int][]int {
 	return kids
 }
 
+// winPgTool finds the newest Postgres client program installed on Windows (psql.exe, pg_dump.exe), for databases
+// the Windows apps use: Windows' own Postgres answers on its localhost, which WSL can't reach.
+func winPgTool(name string) (string, error) {
+	paths, _ := filepath.Glob("/mnt/c/Program Files/PostgreSQL/*/bin/" + name + ".exe")
+	sort.Slice(paths, func(i, j int) bool { return pgVersionOf(paths[i]) > pgVersionOf(paths[j]) })
+	if len(paths) == 0 {
+		return "", fmt.Errorf("%s.exe isn't installed on Windows (C:\\Program Files\\PostgreSQL\\<version>\\bin)", name)
+	}
+	return paths[0], nil
+}
+
+// pgCommand runs a Postgres client program for c: Linux's, or Windows' through interop for a Windows app's database.
+// The password goes through the environment, never the command line (WSLENV passes it on to Windows).
+func (c dbConn) pgCommand(ctx context.Context, tool string, args ...string) (*exec.Cmd, error) {
+	if !c.windows {
+		path, err := pgTool(tool)
+		if err != nil {
+			return nil, err
+		}
+		cmd := exec.CommandContext(ctx, path, args...)
+		cmd.Env = c.env()
+		return cmd, nil
+	}
+	path, err := winPgTool(tool)
+	if err != nil {
+		return nil, err
+	}
+	sock := interopSocket()
+	if sock == "" {
+		return nil, fmt.Errorf("WSL's interop socket isn't there (/run/WSL)")
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Dir = "/mnt/c/"
+	wslenv := "PGPASSWORD/u:PGSSLMODE/u:PGCONNECT_TIMEOUT/u"
+	if v := os.Getenv("WSLENV"); v != "" {
+		wslenv = v + ":" + wslenv
+	}
+	cmd.Env = append(c.env(), "WSL_INTEROP="+sock, "WSLENV="+wslenv)
+	return cmd, nil
+}
+
+// winPgDumpVersion reports Windows' pg_dump, for a machine whose apps run on Windows.
+func winPgDumpVersion(ctx context.Context) *string {
+	p, err := winPgTool("pg_dump")
+	if err != nil {
+		return nil
+	}
+	out, err := winRun(ctx, p, "--version")
+	if err != nil {
+		return nil
+	}
+	return strPtr(strings.TrimSpace(string(out)) + " (Windows)")
+}
+
 // collectWindowsPm2 lists the apps pm2 for Windows runs, or nil when this isn't WSL. An error is only returned when
 // Windows is there but its pm2 couldn't be read.
 func collectWindowsPm2(ctx context.Context) ([]Pm2Process, *string) {
@@ -249,4 +303,17 @@ func collectWindowsPm2(ctx context.Context) ([]Pm2Process, *string) {
 		procs = append(procs, p)
 	}
 	return procs, nil
+}
+
+// anyPgDumpVersion is the pg_dump backups here use: Linux's, or Windows' when the apps run under pm2 for Windows.
+func anyPgDumpVersion(ctx context.Context, pm2 []Pm2Process) *string {
+	for _, p := range pm2 {
+		if p.Windows {
+			if v := winPgDumpVersion(ctx); v != nil {
+				return v
+			}
+			break
+		}
+	}
+	return pgDumpVersion(ctx)
 }

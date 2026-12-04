@@ -423,6 +423,6 @@ func collectInventory(ctx context.Context) Inventory {
 		Deployments: collectDeployments(ctx),
 		Tunnel:      collectTunnel(ctx),
 		Databases:   collectDatabases(ctx, pm2),
-		PgDump:      pgDumpVersion(ctx),
+		PgDump:      anyPgDumpVersion(ctx, pm2),
 	}
 }

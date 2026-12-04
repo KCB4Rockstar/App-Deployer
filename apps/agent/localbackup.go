@@ -39,7 +39,10 @@ type LocalDatabase struct {
 	Database string   `json:"database"`
 	Username string   `json:"username"`
 	// OnMachine: the host is this machine (localhost or one of its addresses).
-	OnMachine bool        `json:"onMachine"`
+	OnMachine bool `json:"onMachine"`
+	// Windows: used by a pm2 for Windows app; backed up with Windows' own pg_dump. Restores and staging copies
+	// (which need Postgres's superuser) aren't done for it.
+	Windows   bool        `json:"windows,omitempty"`
 	SizeBytes *int64      `json:"sizeBytes"`
 	SizeError *string     `json:"sizeError"`
 	Dumps     []LocalDump `json:"dumps"`
@@ -72,6 +75,8 @@ var reDumpFile = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}-\d{8}-\d{6}-(nightly
 type dbConn struct {
 	host, user, password, database, sslmode string
 	port                                    int
+	// windows: a Windows app's database, reached with Windows' own Postgres programs (see windows.go).
+	windows bool
 }
 
 func connFromEnv(env map[string]string) (dbConn, bool) {
@@ -104,10 +109,17 @@ func (c dbConn) args() []string {
 // apps count (vec-core-backend and other vec-* repos, which have their own .env): a .env anywhere else, such as a
 // copy kept in /root that another app happens to start from, isn't an app's settings.
 func appEnv(p Pm2Process) map[string]string {
-	if p.Windows || p.Cwd == nil || *p.Cwd == "" || !strings.HasPrefix(filepath.Base(*p.Cwd), "vec-") {
+	if p.Cwd == nil || *p.Cwd == "" {
 		return nil
 	}
-	path := filepath.Join(*p.Cwd, ".env")
+	dir := *p.Cwd
+	if p.Windows {
+		dir = linuxPath(dir) // C:\VEC\vec-core-backend -> /mnt/c/VEC/vec-core-backend
+	}
+	if dir == "" || !strings.HasPrefix(filepath.Base(dir), "vec-") {
+		return nil
+	}
+	path := filepath.Join(dir, ".env")
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
 		return nil
@@ -194,13 +206,12 @@ func databaseSize(ctx context.Context, c dbConn) (*int64, *string) {
 		return e.size, e.err
 	}
 	e = sizeEntry{at: time.Now()}
-	psql, err := pgTool("psql")
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd, err := c.pgCommand(cctx, "psql", append([]string{"-X", "-At", "-c", "select pg_database_size(current_database())"}, c.args()...)...)
 	if err != nil {
 		e.err = strPtr(err.Error())
 	} else {
-		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		cmd := exec.CommandContext(cctx, psql, append([]string{"-X", "-At", "-c", "select pg_database_size(current_database())"}, c.args()...)...)
-		cmd.Env = c.env()
 		cmd.WaitDelay = 5 * time.Second
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -245,13 +256,15 @@ func collectDatabases(ctx context.Context, pm2 []Pm2Process) []LocalDatabase {
 		if !ok {
 			continue
 		}
+		c.windows = p.Windows
 		k := c.host + "/" + c.key()
 		if i, seen := index[k]; seen {
 			out[i].Pm2Names = append(out[i].Pm2Names, p.Name)
 			continue
 		}
 		index[k] = len(out)
-		d := LocalDatabase{Pm2Names: []string{p.Name}, Host: c.host, Port: c.port, Database: c.database, Username: c.user, OnMachine: isThisMachine(c.host)}
+		// A Windows app's localhost is Windows itself: the same machine, reached through Windows' own programs.
+		d := LocalDatabase{Pm2Names: []string{p.Name}, Host: c.host, Port: c.port, Database: c.database, Username: c.user, OnMachine: isThisMachine(c.host), Windows: c.windows}
 		if d.OnMachine {
 			d.SizeBytes, d.SizeError = databaseSize(ctx, c)
 		}
@@ -297,7 +310,8 @@ func localBackup(ctx context.Context, s localBackupSpec, out io.Writer) (map[str
 	if s.KeepDays < 1 || s.KeepDays > 365 {
 		return nil, errors.New("bad number of days to keep")
 	}
-	p, err := findPm2(ctx, s.Pm2Name)
+	// A backup only reads, so pm2 for Windows's apps count too (their database is dumped with Windows' pg_dump).
+	p, err := findPm2Any(ctx, s.Pm2Name)
 	if err != nil {
 		return nil, err
 	}
@@ -309,10 +323,14 @@ func localBackup(ctx context.Context, s localBackupSpec, out io.Writer) (map[str
 	if !ok {
 		return nil, fmt.Errorf("the database settings (DB2_*) in %s's .env aren't complete", s.Pm2Name)
 	}
+	c.windows = p.Windows
 	if c.database != s.Database {
 		return nil, fmt.Errorf("%s's .env now names database %s, not %s; refresh the page", s.Pm2Name, c.database, s.Database)
 	}
 	pgDump, err := pgTool("pg_dump")
+	if c.windows {
+		pgDump, err = winPgTool("pg_dump")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -339,16 +357,35 @@ func localBackup(ctx context.Context, s localBackupSpec, out io.Writer) (map[str
 	} else if sizeErr != nil {
 		fmt.Fprintf(out, "Database %s on %s:%d (size unknown: %s)\n", c.database, c.host, c.port, *sizeErr)
 	}
-	ver, _ := run(ctx, 5*time.Second, pgDump, "--version")
-	fmt.Fprintf(out, "Using %s (%s)\n", pgDump, strings.TrimSpace(string(ver)))
+	if c.windows {
+		ver, _ := winRun(ctx, pgDump, "--version")
+		fmt.Fprintf(out, "Using Windows' %s (%s)\n", pgDump, strings.TrimSpace(string(ver)))
+	} else {
+		ver, _ := run(ctx, 5*time.Second, pgDump, "--version")
+		fmt.Fprintf(out, "Using %s (%s)\n", pgDump, strings.TrimSpace(string(ver)))
+	}
 
 	name := fmt.Sprintf("%s-%s-%s.dump", c.database, time.Now().UTC().Format("20060102-150405"), s.Reason)
 	final := filepath.Join(dir, name)
 	partial := final + ".partial"
-	cmd := exec.CommandContext(ctx, pgDump, append([]string{"--format=custom", "--no-owner", "--no-acl", "--file", partial}, c.args()...)...)
-	cmd.Env = c.env() // the password reaches pg_dump through its environment, never the command line
-	cmd.Stdout = out
+	// The password reaches pg_dump through its environment, never the command line.
+	cmd, err := c.pgCommand(ctx, "pg_dump", append([]string{"--format=custom", "--no-owner", "--no-acl"}, c.args()...)...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Stderr = out
+	if c.windows {
+		// Windows' pg_dump can't write into WSL's folders: it writes to its output, which goes into the file here.
+		f, err := os.OpenFile(partial, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		cmd.Stdout = f
+	} else {
+		cmd.Args = append(cmd.Args, "--file", partial)
+		cmd.Stdout = out
+	}
 	cmd.WaitDelay = 10 * time.Second
 	started := time.Now()
 	fmt.Fprintf(out, "\n==> Dumping to %s\n", final)

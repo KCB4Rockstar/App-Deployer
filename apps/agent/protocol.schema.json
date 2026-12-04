@@ -548,6 +548,9 @@
                     "onMachine": {
                       "type": "boolean"
                     },
+                    "windows": {
+                      "type": "boolean"
+                    },
                     "sizeBytes": {
                       "type": [
                         "number",

@@ -86,7 +86,7 @@ function askRestore(b: LocalBackupRow) {
 /** Whether a backup can be restored: its database is still backed up and on the machine, and the dump is somewhere. */
 function restorable(b: LocalBackupRow) {
   const d = data.value?.databases.find((x) => x.tracked?.id === b.localDatabaseId)
-  return b.status === 'succeeded' && !!d?.found?.onMachine && (b.onServer || b.offsite === 'uploaded')
+  return b.status === 'succeeded' && !!d?.found?.onMachine && !d.found.windows && (b.onServer || b.offsite === 'uploaded')
 }
 const restoringApps = computed(() => data.value?.databases.find((x) => x.tracked?.id === restoring.value?.localDatabaseId)?.found?.pm2Names.filter((n) => !/^meil/i.test(n)) ?? [])
 
@@ -155,6 +155,12 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
               <p class="text-xs text-fg-muted">
                 {{ d.found?.host ?? d.tracked?.host }}:{{ d.found?.port ?? d.tracked?.port }}
                 <template v-if="d.found"> · {{ d.found.pm2Names.join(', ') }}</template>
+                <Badge
+                  v-if="d.found?.windows"
+                  class="ml-1"
+                  title="Windows' own Postgres, used by a pm2 for Windows app. Backed up with Windows' pg_dump; restoring it from here isn't supported."
+                  >Windows</Badge
+                >
                 <Badge v-if="d.found && !d.found.onMachine" tone="warn" class="ml-1" title="The .env points at another machine. It can still be backed up from here if this machine can reach it.">not on this machine</Badge>
                 <Badge v-if="!d.found" tone="warn" class="ml-1">no longer in any .env</Badge>
               </p>

@@ -135,6 +135,7 @@ export async function restoreLocalBackup(job: Job, backupId: string, by: string,
     throw new JobError(`Restoring local backups needs agent ${LOCAL_RESTORE_AGENT_SINCE} or later on ${server.name}. Update it on the server's page.`)
   const found = (server.inventory?.databases ?? []).find((f) => f.database === ldb.database && f.port === ldb.port && f.host === ldb.host)
   if (!found) throw new JobError(`The agent doesn't report ${ldb.database} on ${server.name} any more`)
+  if (found.windows) throw new JobError(`${ldb.database} is Windows' own Postgres; restoring it from here isn't supported`)
   if (!found.onMachine) throw new JobError(`${ldb.database} is on ${found.host}, not ${server.name} itself; only databases on the machine can be restored`)
   // The apps that use it (a Meilisearch started from the same folder doesn't).
   const apps = found.pm2Names.filter((n) => !/^meil/i.test(n))
