@@ -1,0 +1,2 @@
+ALTER TABLE "local_databases" ADD COLUMN "deployment_id" uuid;--> statement-breakpoint
+ALTER TABLE "local_databases" ADD CONSTRAINT "local_databases_deployment_id_deployments_id_fk" FOREIGN KEY ("deployment_id") REFERENCES "public"."deployments"("id") ON DELETE set null ON UPDATE no action;

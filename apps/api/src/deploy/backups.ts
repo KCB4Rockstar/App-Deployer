@@ -34,6 +34,12 @@ export async function backupDeployment(
 ) {
   const d = await loadDeployment(deploymentId)
   const code = d.client.codename
+  // A client in containers on a local machine uses the machine's own Postgres: a local backup instead.
+  if (d.server.kind === 'local' && !d.deployment.dbClusterId) {
+    const {backupLocalClient} = await import('./localbackups.ts')
+    await backupLocalClient(job, deploymentId, reason === 'nightly', by, description)
+    return null
+  }
   const target = await backupTarget()
   if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
   if (!d.deployment.dbClusterId || !d.deployment.databaseName) throw new JobError('This client has no database to back up')
@@ -121,6 +127,8 @@ export async function restoreDeployment(job: Job, deploymentId: string, backupId
   if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
   const clusterId = d.deployment.dbClusterId
   const live = d.deployment.databaseName
+  if (d.server.kind === 'local' && !clusterId)
+    throw new JobError(`${d.client.codename}'s database is ${d.server.name}'s own Postgres; restore it from its backups on the client page's Database card`)
   if (!clusterId || !live) throw new JobError('This client has no database')
   if (compareVersions(d.server.agentVersion ?? '0', RESTORE_AGENT_SINCE) < 0)
     throw new JobError(`Restores need agent ${RESTORE_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)

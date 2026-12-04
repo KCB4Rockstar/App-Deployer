@@ -18,6 +18,7 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
 import BackupList from '@/components/BackupList.vue'
+import LocalDatabases from '@/components/LocalDatabases.vue'
 import MigrationPanel from '@/components/MigrationPanel.vue'
 import DomainList from '@/components/DomainList.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
@@ -454,7 +455,15 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </table>
           <p v-if="saveSetting.error.value || reveal.error.value" class="px-4 pb-3 text-sm text-bad">{{ errorMessage(saveSetting.error.value ?? reveal.error.value) }}</p>
         </Card>
-        <Card title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush scroll>
+        <LocalDatabases
+          v-if="d.data.value.localDatabase"
+          :server-id="d.data.value.server.id"
+          :online="d.data.value.server.online"
+          :database="d.data.value.databaseName!"
+          title="Backups"
+          :description="`This client's database is ${d.data.value.server.name}'s own Postgres, so its backups are kept on the machine (/var/backups/vec-agent) and uploaded to the backup bucket when Off-site is on for the server. Nightly and Off-site are the server's switches. Backups before updates and deletes still happen.`"
+        />
+        <Card v-else title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush scroll>
           <template #actions>
             <label
               class="flex items-center gap-2 text-xs text-fg-muted"
@@ -512,7 +521,10 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
               <Badge :tone="d.data.value.server.online ? 'ok' : 'bad'" class="ml-2">{{ d.data.value.server.online ? 'online' : 'offline' }}</Badge>
             </dd>
             <dt class="text-fg-muted">Database</dt>
-            <dd class="col-span-2 font-mono text-xs">{{ d.data.value.databaseName }} <span class="font-sans text-fg-muted">on {{ d.data.value.clusterName }}</span></dd>
+            <dd class="col-span-2 font-mono text-xs">
+              {{ d.data.value.databaseName }}
+              <span class="font-sans text-fg-muted">on {{ d.data.value.clusterName ?? (d.data.value.localDatabase ? `${d.data.value.server.name}'s own Postgres` : '—') }}</span>
+            </dd>
             <dt class="text-fg-muted">Running</dt>
             <dd class="col-span-2 space-y-0.5">
               <div v-for="c in d.data.value.containers" :key="c.container" class="font-mono text-xs">

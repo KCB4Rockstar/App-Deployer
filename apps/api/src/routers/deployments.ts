@@ -190,9 +190,12 @@ export const deploymentsRouter = router({
         id: d.server.id,
         name: d.server.name,
         publicIp: d.server.publicIp,
+        kind: d.server.kind,
         online: isConnected(d.server.id),
         notReady: serverNotReady(d.server),
       },
+      /** The database is the machine's own Postgres (a client in containers on a local server): local backups. */
+      localDatabase: d.server.kind === 'local' && !d.deployment.dbClusterId && !!d.deployment.databaseName,
       components: d.components.map((c) => ({
         key: c.component.key,
         name: c.component.name,

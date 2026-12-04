@@ -2,7 +2,7 @@
 // agent dumps the database to the machine's own disk with its own pg_dump, reading the connection and password from
 // the app's .env there, then (when off-site copies are on for it) uploads the dump to the backup bucket in parts.
 // A site's slow internet only slows the upload: the dump on the machine is there either way.
-import {eq} from 'drizzle-orm'
+import {and, eq} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
@@ -13,6 +13,27 @@ const MIN_PART = 5 * 1024 * 1024
 const MAX_PARTS = 9000
 /** A slow site can take a long time to upload a big dump; the server runs nothing else meanwhile. */
 const UPLOAD_HOURS = 12
+
+/** Agents that read a moved client's database settings from its deployment (see settingsFor). */
+export const LOCAL_CONTAINER_DB_SINCE = '0.15.0'
+
+type LocalDb = typeof schema.localDatabases.$inferSelect
+
+/**
+ * Where the agent reads a local database's settings: the pm2 app's .env, or, once its client has moved into
+ * containers on the machine, that deployment's env file (so backups don't depend on the stopped pm2 app being kept).
+ * Also the client's codename and backend components, which a restore stops instead of pm2 apps.
+ */
+export async function settingsFor(ldb: LocalDb, agentVersion: string | null) {
+  if (!ldb.deploymentId) return {args: {pm2Name: ldb.pm2Name}, code: null, apis: [] as string[]}
+  const {loadDeployment} = await import('./deployments.ts')
+  const d = await loadDeployment(ldb.deploymentId)
+  const apis = d.components.filter((c) => c.component.kind === 'api').map((c) => c.component.key)
+  if (!apis.length) throw new JobError(`${d.client.codename} has no backend, so its database settings aren't on the machine`)
+  if (compareVersions(agentVersion ?? '0', LOCAL_CONTAINER_DB_SINCE) < 0)
+    throw new JobError(`Backing up ${d.client.codename}'s database from its containers' settings needs agent ${LOCAL_CONTAINER_DB_SINCE} or later. Update it on the server's page.`)
+  return {args: {pm2Name: ldb.pm2Name, code: d.client.codename, component: apis[0]!}, code: d.client.codename, apis}
+}
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'server'
 
@@ -55,7 +76,8 @@ export async function backupLocalDatabase(
 
   let data: Record<string, string> | null
   try {
-    data = await job.agent('localBackup', {localBackup: {pm2Name: ldb.pm2Name, database: ldb.database, reason, keepDays}}, 6 * 3600_000)
+    const {args} = await settingsFor(ldb, server.agentVersion)
+    data = await job.agent('localBackup', {localBackup: {...args, database: ldb.database, reason, keepDays}}, 6 * 3600_000)
   } catch (e) {
     await db
       .update(schema.localBackups)
@@ -137,15 +159,10 @@ export async function restoreLocalBackup(job: Job, backupId: string, by: string,
   if (!found) throw new JobError(`The agent doesn't report ${ldb.database} on ${server.name} any more`)
   if (found.windows) throw new JobError(`${ldb.database} is Windows' own Postgres; restoring it from here isn't supported`)
   if (!found.onMachine) throw new JobError(`${ldb.database} is on ${found.host}, not ${server.name} itself; only databases on the machine can be restored`)
-  // The apps that use it (a Meilisearch started from the same folder doesn't).
+  // What uses it: pm2 apps (a Meilisearch started from the same folder doesn't), and the client's backend containers
+  // once it has moved off pm2.
+  const settings = await settingsFor(ldb, server.agentVersion)
   const apps = found.pm2Names.filter((n) => !/^meil/i.test(n))
-  const moved = (
-    await db
-      .select({pm2Name: schema.migrations.pm2Name, stage: schema.migrations.stage})
-      .from(schema.migrations)
-      .where(eq(schema.migrations.sourceServerId, server.id))
-  ).find((m) => apps.includes(m.pm2Name) && m.stage === 'live')
-  if (moved) throw new JobError(`${moved.pm2Name} has moved to containers, which use this database now; this restore only stops pm2 apps`)
 
   const onServer = !!bk.file && found.dumps.some((d) => d.file === bk.file)
   let source: {file: string} | {url: string}
@@ -159,7 +176,7 @@ export async function restoreLocalBackup(job: Job, backupId: string, by: string,
   const live = ldb.database
   const when = bk.createdAt.toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
   const cmd = (action: 'restore' | 'swap' | 'cleanup', extra: object = {}) =>
-    job.agent('localDatabase', {localDatabase: {action, pm2Name: ldb.pm2Name, database: live, ...extra}}, action === 'restore' ? 6 * 3600_000 : 5 * 60_000)
+    job.agent('localDatabase', {localDatabase: {action, ...settings.args, database: live, ...extra}}, action === 'restore' ? 6 * 3600_000 : 5 * 60_000)
 
   await job.log(`## Restoring ${live} on ${server.name} from the backup of ${when}`)
   await job.log('file' in source ? `From the dump on the machine: ${bk.file}` : 'From its off-site copy (the dump is no longer on the machine)')
@@ -177,18 +194,31 @@ export async function restoreLocalBackup(job: Job, backupId: string, by: string,
 
   // 3. Swap it in with the apps stopped, so nothing writes to the old database during the switch.
   await job.log('\n### Switching to the restored database')
-  const online = new Set((server.inventory?.pm2 ?? []).filter((p) => p.status === 'online').map((p) => p.name))
-  const running = apps.filter((a) => online.has(a))
-  const pm2 = (name: string, action: 'stop' | 'start') => job.agent('pm2Action', {pm2Action: {pm2Name: name, action}}, 2 * 60_000)
+  const online = new Set((server.inventory?.pm2 ?? []).filter((p) => p.status === 'online' && !p.windows).map((p) => p.name))
+  const stoppers: {name: string; act: (a: 'stop' | 'start') => Promise<unknown>}[] = apps
+    .filter((a) => online.has(a))
+    .map((a) => ({name: `pm2 app ${a}`, act: (action) => job.agent('pm2Action', {pm2Action: {pm2Name: a, action}}, 2 * 60_000)}))
+  if (settings.code) {
+    const running = (server.inventory?.deployments ?? []).filter((c) => c.code === settings.code && c.state === 'running').map((c) => c.component)
+    for (const component of settings.apis.filter((c) => running.includes(c)))
+      stoppers.push({
+        name: `${settings.code}'s ${component} container`,
+        act: (action) => job.agent('componentAction', {componentAction: {code: settings.code!, component, action}}, 3 * 60_000),
+      })
+  }
   let swapped = false
   let startError: Error | null = null
   try {
-    for (const a of running) await pm2(a, 'stop')
+    for (const s of stoppers) {
+      await job.log(`Stopping ${s.name}`)
+      await s.act('stop')
+    }
     await cmd('swap')
     swapped = true
   } finally {
-    for (const a of running) {
-      await pm2(a, 'start').catch((e: Error) => {
+    for (const s of stoppers) {
+      await job.log(`Starting ${s.name}`)
+      await s.act('start').catch((e: Error) => {
         startError ??= e
       })
     }
@@ -196,8 +226,50 @@ export async function restoreLocalBackup(job: Job, backupId: string, by: string,
   }
   if (startError) {
     await job.log(`The previous database is kept as ${live}_before_restore for now.`)
-    throw new JobError(`The database was restored, but pm2 didn't start the app again: ${(startError as Error).message}. Start it on the server.`)
+    throw new JobError(`The database was restored, but the app didn't start again: ${(startError as Error).message}. Start it on the server.`)
   }
   await cmd('cleanup')
   await job.log(`✓ ${live} now holds the backup of ${when}. What was there before is in the "pre-restore" backup.`)
+}
+
+/**
+ * A backup of a client that runs in containers on a local machine (its database is the machine's own Postgres, not
+ * a cluster): a local backup of that database, kept on the machine and uploaded like the rest. The database is set
+ * up for backups (and linked to the client) if it isn't yet.
+ */
+export async function backupLocalClient(job: Job, deploymentId: string, nightly: boolean, by: string, why: string) {
+  const {loadDeployment} = await import('./deployments.ts')
+  const {nightlyConfig} = await import('./nightly.ts')
+  const d = await loadDeployment(deploymentId)
+  const name = d.deployment.databaseName
+  if (!name) throw new JobError('This client has no database to back up')
+  const found = (d.server.inventory?.databases ?? []).find((f) => f.database === name && f.onMachine)
+  let [ldb] = await db
+    .select()
+    .from(schema.localDatabases)
+    .where(and(eq(schema.localDatabases.serverId, d.server.id), eq(schema.localDatabases.database, name)))
+  if (!ldb) {
+    if (!found) throw new JobError(`The agent doesn't report ${name} on ${d.server.name}, so it can't be backed up; refresh the inventory`)
+    const [m] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
+    ;[ldb] = await db
+      .insert(schema.localDatabases)
+      .values({
+        serverId: d.server.id,
+        pm2Name: m?.pm2Name ?? found.pm2Names[0] ?? d.client.codename,
+        host: found.host,
+        port: found.port,
+        database: name,
+        deploymentId,
+        label: d.client.displayName,
+      })
+      .onConflictDoNothing()
+      .returning()
+    if (!ldb) throw new JobError(`${name} couldn't be set up for backups`)
+  } else if (!ldb.deploymentId) {
+    await db.update(schema.localDatabases).set({deploymentId}).where(eq(schema.localDatabases.id, ldb.id))
+    ldb = {...ldb, deploymentId}
+  }
+  await job.log(`${d.client.codename}'s database is ${d.server.name}'s own Postgres, so this is a local backup kept on the machine (${why}).`)
+  const {localKeepDays} = await nightlyConfig()
+  await backupLocalDatabase(job, ldb.id, nightly ? 'nightly' : 'manual', by, localKeepDays)
 }

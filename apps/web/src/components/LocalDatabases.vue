@@ -12,7 +12,14 @@ import Modal from '@/components/ui/Modal.vue'
 import Input from '@/components/ui/Input.vue'
 import TaskModal from '@/components/TaskModal.vue'
 
-const props = defineProps<{serverId: string; online: boolean}>()
+const props = defineProps<{
+  serverId: string
+  online: boolean
+  /** Only this database and its backups (a client's page, for a client in containers on a local machine). */
+  database?: string
+  title?: string
+  description?: string
+}>()
 const qc = useQueryClient()
 const q = useQuery({
   queryKey: computed(() => ['localBackups.server', props.serverId]),
@@ -20,7 +27,15 @@ const q = useQuery({
   refetchInterval: (q) =>
     q.state.data?.backups.some((b) => b.status === 'running' || b.offsite === 'uploading' || b.offsite === 'waiting') ? 5000 : 30_000,
 })
-const data = computed(() => q.data.value)
+const data = computed(() => {
+  const v = q.data.value
+  if (!v || !props.database) return v
+  return {
+    ...v,
+    databases: v.databases.filter((d) => (d.tracked?.database ?? d.found?.database) === props.database),
+    backups: v.backups.filter((b) => b.databaseName === props.database),
+  }
+})
 const reload = () => qc.invalidateQueries({queryKey: ['localBackups.server', props.serverId]})
 const taskId = ref<string | null>(null)
 function started(r: {taskId: string}) {
@@ -88,7 +103,10 @@ function restorable(b: LocalBackupRow) {
   const d = data.value?.databases.find((x) => x.tracked?.id === b.localDatabaseId)
   return b.status === 'succeeded' && !!d?.found?.onMachine && !d.found.windows && (b.onServer || b.offsite === 'uploaded')
 }
-const restoringApps = computed(() => data.value?.databases.find((x) => x.tracked?.id === restoring.value?.localDatabaseId)?.found?.pm2Names.filter((n) => !/^meil/i.test(n)) ?? [])
+const restoringApps = computed(() => {
+  const f = data.value?.databases.find((x) => x.tracked?.id === restoring.value?.localDatabaseId)?.found
+  return [...(f?.pm2Names.filter((n) => !/^meil/i.test(n)).map((n) => `pm2 app ${n}`) ?? []), ...(f?.deployments ?? []).map((c) => `${c}'s backend container`)]
+})
 
 // Another task on the server turns a new one away with a message; this only greys out the obvious cases.
 const canRun = computed(() => props.online && !!data.value?.agentReady && !data.value.backups.some((b) => b.status === 'running' || b.offsite === 'uploading'))
@@ -103,8 +121,8 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
 
 <template>
   <Card
-    title="Databases"
-    description="Found in the .env files of this server's pm2 apps. The ones being backed up are dumped to this machine's disk (/var/backups/vec-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine."
+    :title="title ?? 'Databases'"
+    :description="description ?? `Found in the .env files of this server's pm2 apps (and the settings of clients in containers here). The ones being backed up are dumped to this machine's disk (/var/backups/vec-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine.`"
     flush
   >
     <template v-if="data" #actions>
@@ -282,7 +300,7 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
         <li>The database as it is now is backed up first (listed as "pre-restore"), so this can be undone by restoring that one.</li>
         <li>The backup is restored into a separate copy on the same Postgres while the apps keep running. If that fails, nothing changes.</li>
         <li>
-          pm2 stops <span class="font-mono">{{ restoringApps.join(', ') || 'the apps using it' }}</span> for a few seconds while the copy takes the database's
+          It stops <span class="font-mono">{{ restoringApps.join(', ') || 'the apps using it' }}</span> for a few seconds while the copy takes the database's
           place, then starts them again.
         </li>
       </ol>

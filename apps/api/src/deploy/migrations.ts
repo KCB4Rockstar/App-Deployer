@@ -292,7 +292,7 @@ export async function stageMigration(job: Job, migrationId: string, versions: Re
     const backup = await backupDeployment(job, m.deploymentId, 'pre-staging', by, 'Automatic, copy of the live database for testing the migration')
     await job.log(`\n### Copying it to ${m.stagingDatabase}`)
     const env = await deploymentEnv(m.deploymentId)
-    const [bk] = await db.select().from(schema.backups).where(eq(schema.backups.id, backup.backupId))
+    const [bk] = await db.select().from(schema.backups).where(eq(schema.backups.id, backup!.backupId))
     await restoreInto(job, d.client.codename, clusterId, env, bk!, m.stagingDatabase)
     await useSettings(m, 'staging', by)
     await job.log(`Staging uses ${m.stagingDatabase}; ${m.liveDatabase} is untouched and the old backend keeps using it`)

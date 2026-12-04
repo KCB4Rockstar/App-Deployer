@@ -165,6 +165,7 @@ export async function switchOverLocal(job: Job, migrationId: string, by: string)
     await job.log(`! Couldn't drop ${m.stagingDatabase}: ${err.message}`)
   })
   await setStage(m.id, 'live', {switchedAt: new Date()})
+  await linkLocalDatabase(m, d.server.id, m.deploymentId)
   await job.log(`\n✓ ${d.client.codename} now runs in containers on ${d.server.name}. pm2 app ${m.pm2Name} is stopped, not removed.`)
 }
 
@@ -188,6 +189,17 @@ async function backupBeforeSwitch(job: Job, m: Migration, d: Awaited<ReturnType<
   await backupLocalDatabase(job, ldb.id, 'manual', by, localKeepDays)
 }
 
+/**
+ * Its database's backups follow the client: once it runs in containers they read the deployment's settings (and a
+ * restore stops its containers); back on pm2 they read the pm2 app's .env again.
+ */
+async function linkLocalDatabase(m: Migration, serverId: string, deploymentId: string | null) {
+  await db
+    .update(schema.localDatabases)
+    .set({deploymentId})
+    .where(and(eq(schema.localDatabases.serverId, serverId), eq(schema.localDatabases.database, m.liveDatabase)))
+}
+
 /** Back to pm2: it's started, the tunnel goes back to it, and the containers' backend is stopped. */
 export async function switchBackLocal(job: Job, migrationId: string, by: string) {
   const m = await loadMigration(migrationId)
@@ -206,6 +218,7 @@ export async function switchBackLocal(job: Job, migrationId: string, by: string)
   }
   await setStatus(m.deploymentId, 'stopped')
   await setStage(m.id, 'verified', {switchedAt: null, verifiedBy: by, verifiedAt: new Date()})
+  await linkLocalDatabase(m, d.server.id, null)
   await job.log(`\n✓ pm2 serves ${d.client.codename} again. Switch over again from the client's page when ready.`)
 }
 

@@ -90,6 +90,8 @@ async function tick() {
     const startedOn = new Set<string>()
     for (const {deployment: d, server, codename} of rows) {
       if (['legacy', 'provisioning'].includes(d.status) || !d.autoBackup) continue
+      // A client in containers on a local machine: its database is the machine's own, backed up with the rest of them below.
+      if (server.kind === 'local' && !d.dbClusterId) continue
       if (done.some((b) => b.deploymentId === d.id) || tried.get(d.id) === due.getTime()) continue
       if (migrating.some((m) => m.deploymentId === d.id && m.stage !== 'live')) continue
       if (startedOn.has(server.id) || !isConnected(server.id) || (await serverBusy(server.id))) continue

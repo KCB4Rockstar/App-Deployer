@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,8 @@ type LocalDatabase struct {
 	// Windows: used by a pm2 for Windows app; backed up with Windows' own pg_dump. Restores and staging copies
 	// (which need Postgres's superuser) aren't done for it.
 	Windows   bool        `json:"windows,omitempty"`
+	// Deployments: dashboard clients in containers here whose settings name it (from 0.15.0).
+	Deployments []string `json:"deployments,omitempty"`
 	SizeBytes *int64      `json:"sizeBytes"`
 	SizeError *string     `json:"sizeError"`
 	Dumps     []LocalDump `json:"dumps"`
@@ -54,8 +57,50 @@ type LocalDump struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+var reComponentKey = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
+
+// connFor finds a local database's settings: from a dashboard deployment's env file (code and component: a client
+// that moved off pm2 into containers here, from agent 0.14.4), or from a pm2 app's .env. pm2 for Windows's apps
+// only count when windows is allowed (reading their database is fine; acting on it isn't). `from` names the source
+// for messages.
+func connFor(ctx context.Context, pm2Name, code, component string, windows bool) (c dbConn, from string, err error) {
+	var env map[string]string
+	if code != "" {
+		if !reCode.MatchString(code) || !reComponentKey.MatchString(component) {
+			return c, "", errors.New("bad deployment code or component")
+		}
+		from = fmt.Sprintf("%s's %s settings", code, component)
+		f, err := os.Open(envFilePath(code, component))
+		if err != nil {
+			return c, "", fmt.Errorf("%s aren't on this machine (%w)", from, err)
+		}
+		defer f.Close()
+		env = parseEnv(f)
+	} else {
+		from = pm2Name + "'s .env"
+		p, err := findPm2In(ctx, pm2Name, windows)
+		if err != nil {
+			return c, "", err
+		}
+		if env = appEnv(p); env == nil {
+			return c, "", fmt.Errorf("no readable .env in %s's folder (only vec-* app folders are read)", pm2Name)
+		}
+		c.windows = p.Windows
+	}
+	w := c.windows
+	c, ok := connFromEnv(env)
+	if !ok {
+		return c, "", fmt.Errorf("the database settings (DB2_*) in %s aren't complete", from)
+	}
+	c.windows = w
+	return c, from, nil
+}
+
 type localBackupSpec struct {
-	Pm2Name  string `json:"pm2Name"`
+	// Where the database's settings are: a pm2 app's .env, or a deployment's env file (code + component).
+	Code      string `json:"code,omitempty"`
+	Component string `json:"component,omitempty"`
+	Pm2Name   string `json:"pm2Name"`
 	Database string `json:"database"`
 	Reason   string `json:"reason"`   // nightly | manual | pre-restore
 	KeepDays int    `json:"keepDays"` // dumps older than this are deleted after a new one succeeds
@@ -271,6 +316,41 @@ func collectDatabases(ctx context.Context, pm2 []Pm2Process) []LocalDatabase {
 		d.Dumps = listDumps(c.key())
 		out = append(out, d)
 	}
+	// On a local machine, clients that moved into containers keep using its Postgres: their deployments' settings
+	// name the database (the pm2 app that used it may be stopped or gone).
+	if hostNet() {
+		files, _ := filepath.Glob(filepath.Join(deploymentsDir, "*", "*.env"))
+		for _, file := range files {
+			code := filepath.Base(filepath.Dir(file))
+			f, err := os.Open(file)
+			if err != nil {
+				continue
+			}
+			env := parseEnv(f)
+			f.Close()
+			if env["DB2_DATABASE"] == "" {
+				continue
+			}
+			c, ok := connFromEnv(env)
+			if !ok {
+				continue
+			}
+			k := c.host + "/" + c.key()
+			if i, seen := index[k]; seen {
+				if !slices.Contains(out[i].Deployments, code) {
+					out[i].Deployments = append(out[i].Deployments, code)
+				}
+				continue
+			}
+			index[k] = len(out)
+			d := LocalDatabase{Pm2Names: []string{}, Deployments: []string{code}, Host: c.host, Port: c.port, Database: c.database, Username: c.user, OnMachine: isThisMachine(c.host)}
+			if d.OnMachine {
+				d.SizeBytes, d.SizeError = databaseSize(ctx, c)
+			}
+			d.Dumps = listDumps(c.key())
+			out = append(out, d)
+		}
+	}
 	return out
 }
 
@@ -311,21 +391,12 @@ func localBackup(ctx context.Context, s localBackupSpec, out io.Writer) (map[str
 		return nil, errors.New("bad number of days to keep")
 	}
 	// A backup only reads, so pm2 for Windows's apps count too (their database is dumped with Windows' pg_dump).
-	p, err := findPm2Any(ctx, s.Pm2Name)
+	c, from, err := connFor(ctx, s.Pm2Name, s.Code, s.Component, true)
 	if err != nil {
 		return nil, err
 	}
-	env := appEnv(p)
-	if env == nil {
-		return nil, fmt.Errorf("no readable .env in %s's folder (only vec-* app folders are read)", s.Pm2Name)
-	}
-	c, ok := connFromEnv(env)
-	if !ok {
-		return nil, fmt.Errorf("the database settings (DB2_*) in %s's .env aren't complete", s.Pm2Name)
-	}
-	c.windows = p.Windows
 	if c.database != s.Database {
-		return nil, fmt.Errorf("%s's .env now names database %s, not %s; refresh the page", s.Pm2Name, c.database, s.Database)
+		return nil, fmt.Errorf("%s now name database %s, not %s; refresh the page", from, c.database, s.Database)
 	}
 	pgDump, err := pgTool("pg_dump")
 	if c.windows {

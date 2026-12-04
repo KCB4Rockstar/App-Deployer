@@ -102,10 +102,20 @@ export const localBackupsRouter = router({
       if (!f) throw new TRPCError({code: 'NOT_FOUND', message: "The agent doesn't report that database any more; refresh the inventory"})
       // Several apps can share one .env's database (on one machine, Meilisearch was started from the folder holding
       // the backend's .env); read the backend's own.
-      const app = f.pm2Names.find((n) => !/meili/i.test(n)) ?? f.pm2Names[0]!
+      // A client in containers here (its pm2 app may be gone) is backed up from its deployment's settings.
+      const code = f.deployments?.[0]
+      const [dep] = code
+        ? await db
+            .select({id: schema.deployments.id})
+            .from(schema.deployments)
+            .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+            .where(and(eq(schema.clients.codename, code), eq(schema.deployments.serverId, s.id)))
+        : []
+      const app = f.pm2Names.find((n) => !/meili/i.test(n)) ?? f.pm2Names[0] ?? code
+      if (!app) throw new TRPCError({code: 'NOT_FOUND', message: 'No app on the server uses that database'})
       const [row] = await db
         .insert(ld)
-        .values({serverId: s.id, pm2Name: app, host: f.host, port: f.port, database: f.database, label: input.label || null})
+        .values({serverId: s.id, pm2Name: app, host: f.host, port: f.port, database: f.database, deploymentId: dep?.id ?? null, label: input.label || null})
         .onConflictDoNothing()
         .returning({id: ld.id})
       if (!row) throw new TRPCError({code: 'CONFLICT', message: 'That database is already backed up'})

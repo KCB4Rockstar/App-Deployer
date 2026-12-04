@@ -551,6 +551,12 @@
                     "windows": {
                       "type": "boolean"
                     },
+                    "deployments": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "sizeBytes": {
                       "type": [
                         "number",
@@ -1311,6 +1317,12 @@
               "localBackup": {
                 "type": "object",
                 "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "component": {
+                    "type": "string"
+                  },
                   "pm2Name": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
@@ -1460,6 +1472,12 @@
                       "swap",
                       "cleanup"
                     ]
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "component": {
+                    "type": "string"
                   },
                   "pm2Name": {
                     "type": "string",

@@ -146,6 +146,8 @@ export const LocalDatabase = z.object({
   onMachine: z.boolean(),
   /** Used by a pm2 for Windows app (agents from 0.14.1): backed up with Windows' own pg_dump; not restored from here. */
   windows: z.boolean().optional(),
+  /** Dashboard clients in containers on the machine whose settings name it (agents from 0.15.0). */
+  deployments: z.array(z.string()).optional(),
   sizeBytes: z.number().nullable(),
   sizeError: z.string().nullable(),
   dumps: z.array(z.object({file: z.string(), sizeBytes: z.number(), createdAt: z.string()})),
@@ -462,6 +464,9 @@ export type ApplyTunnel = z.infer<typeof ApplyTunnel>
  * the .env on the server and never sent. The result's data: file, sizeBytes, database, port, host.
  */
 export const LocalBackup = z.object({
+  /** From 0.15.0: read the settings from this deployment's env file instead of the pm2 app's .env (a client moved to containers). */
+  code: z.string().optional(),
+  component: z.string().optional(),
   pm2Name: Pm2Name,
   database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
   reason: z.enum(['nightly', 'manual', 'pre-restore']),
@@ -511,6 +516,9 @@ export const CopyLegacyFiles = z.object({pm2Name: Pm2Name, code: Codename, compo
 /** localDatabase: staging copies (clone, drop) and restores (restore from file or url, swap, cleanup); see the agent's localdb.go. */
 export const LocalDatabaseCmd = z.object({
   action: z.enum(['clone', 'drop', 'restore', 'swap', 'cleanup']),
+  /** From 0.15.0: read the settings from this deployment's env file instead of the pm2 app's .env. */
+  code: z.string().optional(),
+  component: z.string().optional(),
   pm2Name: Pm2Name,
   database: z.string().regex(/^[a-z_][a-z0-9_]{0,47}$/),
   file: z.string().optional(),

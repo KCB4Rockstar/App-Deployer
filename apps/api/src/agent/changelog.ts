@@ -29,4 +29,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.14.2', adds: "Windows' Postgres programs start properly from WSL (they showed \"could not find a psql.exe to execute\", so a Windows app's database had no size and couldn't be backed up)."},
   {version: '0.14.3', adds: "Windows' Postgres programs never wait at a password prompt (nothing answers it, so they hung until killed); they fail at once with Postgres's own message instead."},
   {version: '0.14.4', adds: "Hands the database password to Windows' Postgres programs through cmd.exe's input instead of the environment, which WSL didn't pass on (\"no password supplied\"). It still never appears on a command line or on disk."},
+  {version: '0.15.0', adds: "Backs up and restores the database of a client that moved into containers on a local machine from its deployment's own settings, so it doesn't depend on the stopped pm2 app being kept. The inventory lists those clients next to the database they use."},
 ]

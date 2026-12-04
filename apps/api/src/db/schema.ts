@@ -304,6 +304,11 @@ export const localDatabases = pgTable(
     host: text('host').notNull(),
     port: integer('port').notNull(),
     database: text('database').notNull(),
+    /**
+     * The dashboard client that uses it now, once it has moved off pm2 into containers on the machine: its backups and
+     * restores read the deployment's settings and stop its containers instead of the pm2 app.
+     */
+    deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
     /** Who it belongs to, typed in (a local server's pm2 apps aren't clients on the dashboard). */
     label: text('label'),
     createdAt: createdAt(),

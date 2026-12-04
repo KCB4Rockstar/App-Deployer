@@ -33,8 +33,11 @@ import (
 // what's left once the app is back.
 
 type localDatabaseSpec struct {
-	Action   string `json:"action"` // clone | drop (staging) | restore | swap | cleanup (restores)
-	Pm2Name  string `json:"pm2Name"`
+	Action string `json:"action"` // clone | drop (staging) | restore | swap | cleanup (restores)
+	// Where the database's settings are: a pm2 app's .env, or a deployment's env file (code + component).
+	Code      string `json:"code,omitempty"`
+	Component string `json:"component,omitempty"`
+	Pm2Name   string `json:"pm2Name"`
 	Database string `json:"database"`
 	// restore: one of the agent's own dumps of this database (a file name in its backup folder), or an off-site copy.
 	File string `json:"file,omitempty"`
@@ -64,23 +67,16 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 			return fmt.Errorf("the database name %s is too long to keep a copy of it alongside", s.Database)
 		}
 	}
-	p, err := findPm2(ctx, s.Pm2Name)
+	// Copies and restores need Postgres's superuser through the local socket, so pm2 for Windows's apps don't count.
+	c, from, err := connFor(ctx, s.Pm2Name, s.Code, s.Component, false)
 	if err != nil {
 		return err
 	}
-	env := appEnv(p)
-	if env == nil {
-		return fmt.Errorf("no readable .env in %s's folder (only vec-* app folders are read)", s.Pm2Name)
-	}
-	c, ok := connFromEnv(env)
-	if !ok {
-		return fmt.Errorf("the database settings (DB2_*) in %s's .env aren't complete", s.Pm2Name)
-	}
 	if c.database != s.Database {
-		return fmt.Errorf("%s's .env names database %s, not %s", s.Pm2Name, c.database, s.Database)
+		return fmt.Errorf("%s name database %s, not %s", from, c.database, s.Database)
 	}
 	if !isThisMachine(c.host) {
-		return fmt.Errorf("%s's database is on %s, not this machine", s.Pm2Name, c.host)
+		return fmt.Errorf("the database in %s is on %s, not this machine", from, c.host)
 	}
 	switch s.Action {
 	case "drop":
