@@ -471,7 +471,8 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         </Card>
 
         <section>
-          <h2 class="mb-2 text-sm font-semibold">Errors and crashes</h2>
+          <h2 class="mb-1 text-sm font-semibold">Errors and crashes</h2>
+          <p class="mb-3 text-xs text-fg-muted">Crashes and restarts of this client's backend, and the errors it logs.</p>
           <ErrorHistory :client="d.data.value.client.codename" scroll />
         </section>
 

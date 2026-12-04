@@ -186,18 +186,19 @@ const sortedSites = computed(() =>
       <LocalDatabases :server-id="s.id" :online="s.connected" />
     </div>
 
-    <Card v-if="s.agentStatus !== 'never_connected'" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">
+    <Card v-if="s.agentStatus !== 'never_connected'" class="mb-6" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">
       <template #actions><RangeSwitch v-model="usageHours" /></template>
       <ServerUsage :server-id="s.id" :name="s.name" :hours="usageHours" />
     </Card>
 
-    <Card v-if="s.agentStatus !== 'never_connected'" title="Requests" description="From this server's access logs (Caddy and nginx), read every 2 minutes.">
+    <Card v-if="s.agentStatus !== 'never_connected'" class="mb-6" title="Requests" description="From this server's access logs (Caddy and nginx), read every 2 minutes.">
       <template #actions><RangeSwitch v-model="requestHours" /></template>
       <RequestUsage :server-id="s.id" :hours="requestHours" :table="false" />
     </Card>
 
     <Card
       v-if="s.agentStatus !== 'never_connected'"
+      class="mb-6"
       title="Requests by client"
       description="Every client and hostname this server answered for, over the same range. Click a column to sort."
       flush
@@ -205,9 +206,9 @@ const sortedSites = computed(() =>
       <RequestBreakdown :server-id="s.id" :hours="requestHours" />
     </Card>
 
-    <section v-if="s.agentStatus !== 'never_connected'">
+    <section v-if="s.agentStatus !== 'never_connected'" class="mb-6">
       <h2 class="mb-1 text-sm font-semibold">Errors and crashes</h2>
-      <p class="mb-2 text-xs text-fg-muted">
+      <p class="mb-3 text-xs text-fg-muted">
         Crashes and restarts of the backends on this server<template v-if="!logsOk(s.agentVersion)">. Errors from their logs show once the agent is on 0.8.0 or later (it's on {{ s.agentVersion ?? 'an unknown version' }})</template><template v-else>, and the errors they log</template>.
       </p>
       <ErrorHistory :server-id="s.id" scroll />

@@ -112,7 +112,8 @@ const apps = computed(() => {
   </div>
 
   <section>
-    <h2 class="mb-2 text-sm font-semibold">Errors and crashes</h2>
+    <h2 class="mb-1 text-sm font-semibold">Errors and crashes</h2>
+    <p class="mb-3 text-xs text-fg-muted">Crashes and restarts of this client's pm2 apps, and the errors they log.</p>
     <ErrorHistory :client="codename" scroll />
   </section>
 
