@@ -399,6 +399,7 @@ func collectTunnel(ctx context.Context) *TunnelStatus {
 		st.FrpcVersion = &v
 	}
 	if unitErr == nil {
+		refreshWSLTargets(ctx)
 		st.Active = unitActive(ctx, tunnelUnit)
 		if st.Active {
 			if p, err := frpcProxies(ctx); err == nil {
@@ -539,4 +540,47 @@ func defaultGateway() net.IP {
 		return net.IPv4(byte(v), byte(v>>8), byte(v>>16), byte(v>>24)).To4()
 	}
 	return nil
+}
+
+// refreshWSLTargets keeps vec-tunnel pointed at the right address inside WSL. With WSL's default (NAT) networking the
+// Windows host's address changes on every Windows restart, so a proxy written with the old one stops working. When a
+// proxy's address no longer answers and another one does, the config is rewritten and frpc restarted. Never while the
+// app itself is down (nothing answers), so a stopped app doesn't cause restarts.
+func refreshWSLTargets(ctx context.Context) {
+	if !isWSL() {
+		return
+	}
+	b, err := os.ReadFile(frpcConf)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(string(b), "\n")
+	changed := false
+	ipLine := -1
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		switch {
+		case t == "[[proxies]]":
+			ipLine = -1
+		case strings.HasPrefix(t, "localIP = "):
+			ipLine = i
+		case strings.HasPrefix(t, "localPort = ") && ipLine >= 0:
+			port, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(t, "localPort = ")))
+			cur := strings.Trim(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[ipLine]), "localIP = ")), `"`)
+			if err == nil && !canConnect(cur, port) {
+				if next := localTarget(port); next != cur && canConnect(next, port) {
+					lines[ipLine] = fmt.Sprintf("localIP = %q", next)
+					changed = true
+				}
+			}
+			ipLine = -1
+		}
+	}
+	if !changed {
+		return
+	}
+	if err := writeFileAtomic(frpcConf, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		return
+	}
+	_, _ = run(ctx, 60*time.Second, "systemctl", "restart", tunnelUnit)
 }

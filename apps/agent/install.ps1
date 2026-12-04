@@ -8,19 +8,30 @@
 #      from any other WSL distro on the machine, with systemd on.
 #   3. Installs the same vec-agent the cloud servers run, inside "vec".
 #   4. Adds a startup task that keeps "vec" running without anyone logged in.
+#   On Windows 11 it turns on WSL's mirrored networking, unless %USERPROFILE%\.wslconfig already sets one or Docker
+#   Desktop is installed (the file is backed up first, and only missing settings are added).
 #   5. With WSL's default networking (Windows 10), allows WSL to reach this machine's own apps on ports 1000-1099 and
 #      3015-3114, so the tunnel can publish apps run by Windows (pm2). Only from the WSL network adapter.
 # It doesn't touch the apps already running on this machine, other WSL distros, or Docker Desktop.
 param(
   [Parameter(Mandatory = $true)][string]$Token,
   [string]$Distro = "vec",
-  # Optional cap on WSL's memory, in GB (writes %USERPROFILE%\.wslconfig only if there isn't one yet).
-  [int]$MemoryGB = 0
+  # Optional cap on WSL's memory, in GB (added to %USERPROFILE%\.wslconfig unless a limit is already set there).
+  [int]$MemoryGB = 0,
+  # auto: mirrored networking on Windows 11 unless .wslconfig already sets one or Docker Desktop is installed.
+  [ValidateSet("auto", "mirrored", "keep")][string]$Networking = "auto"
 )
 $ErrorActionPreference = "Stop"
 $ControlPlane = "__CONTROL_PLANE__"
 $env:WSL_UTF8 = "1" # wsl.exe prints UTF-16 otherwise
 
+function Get-WslDistros([switch]$Running) {
+  # Names of the WSL distros (or only the running ones). wsl.exe fails when there are none, which here means an empty list.
+  $a = @("--list", "--quiet"); if ($Running) { $a += "--running" }
+  $out = (& wsl.exe @a 2>$null | Out-String) -replace "`0", ""
+  if ($LASTEXITCODE -ne 0) { return @() }
+  return @($out -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Wsl {
   # Runs wsl.exe and throws on failure, with its output.
@@ -51,8 +62,48 @@ Step "Updating WSL (systemd support needs a recent WSL)"
 & wsl.exe --update
 & wsl.exe --set-default-version 2 *> $null
 
+# ---- WSL settings in %USERPROFILE%\.wslconfig: only adds settings that aren't there, never changes one that is
+$wslConfig = Join-Path $env:USERPROFILE ".wslconfig"
+$wslText = if (Test-Path $wslConfig) { [System.IO.File]::ReadAllText($wslConfig) } else { "" }
+function Get-WslSetting($key) {
+  $m = [regex]::Match($wslText, "(?im)^[ \t]*$([regex]::Escape($key))[ \t]*=[ \t]*(\S+)")
+  if ($m.Success) { return $m.Groups[1].Value } else { return $null }
+}
+$want = [ordered]@{}
+# Mirrored networking (Windows 11 22H2 and later): WSL reaches apps run by Windows itself on 127.0.0.1, including apps
+# that only listen on localhost, which WSL's default networking can't reach. Not with Docker Desktop, which runs in WSL
+# too and is set up for the default networking.
+$dockerDesktop = Test-Path (Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe")
+$current = Get-WslSetting "networkingMode"
+if ($Networking -eq "auto") {
+  $Networking = if ($build -ge 22621 -and -not $dockerDesktop -and -not $current) { "mirrored" } else { "keep" }
+}
+if ($Networking -eq "mirrored" -and -not $current) { $want["networkingMode"] = "mirrored" }
+if ($current) { Write-Host "Keeping WSL's networking as set in $wslConfig ($current)." }
+elseif ($Networking -ne "mirrored") { Write-Host "WSL keeps its default networking. Apps run by Windows need to listen on all addresses (not only localhost) to be published." }
+if ($MemoryGB -gt 0) {
+  if (Get-WslSetting "memory") { Write-Host "Keeping the memory limit already set in $wslConfig." } else { $want["memory"] = "${MemoryGB}GB" }
+}
+if ($want.Count) {
+  Step "Setting $(($want.Keys | ForEach-Object { "$_=$($want[$_])" }) -join ', ') in $wslConfig"
+  $lines = [System.Collections.Generic.List[string]]($wslText -split "\r?\n")
+  if ($wslText) { Copy-Item $wslConfig "$wslConfig.bak-$(Get-Date -Format yyyyMMddHHmmss)" }
+  $at = -1
+  for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[wsl2\]\s*$') { $at = $i; break } }
+  $new = @($want.Keys | ForEach-Object { "$_=$($want[$_])" })
+  if ($at -ge 0) { $lines.InsertRange($at + 1, [string[]]$new) } else { if ($wslText.Trim()) { $lines.Add("") }; $lines.Add("[wsl2]"); $lines.AddRange([string[]]$new) }
+  [System.IO.File]::WriteAllText($wslConfig, (($lines -join "`r`n").TrimEnd() + "`r`n"))
+  # WSL reads .wslconfig when it starts. Restart it now only if nothing else runs in it.
+  $running = Get-WslDistros -Running | Where-Object { $_ -ne $Distro }
+  if ($running) {
+    Write-Host "Other WSL distros are running ($($running -join ', ')), so WSL wasn't restarted. The settings apply after the next Windows restart." -ForegroundColor Yellow
+  } else {
+    & wsl.exe --shutdown
+  }
+}
+
 # ---- 2. The vec distro
-$distros = (Wsl --list --quiet) -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+$distros = Get-WslDistros
 if ($distros -notcontains $Distro) {
   $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
   $base = "https://cloud-images.ubuntu.com/wsl/releases/24.04/current"
@@ -107,17 +158,6 @@ if ($wslAdapter) {
     Step "Allowing WSL to reach this machine's apps on ports 1000-1099 and 3015-3114 (WSL adapter only)"
     New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol TCP `
       -LocalPort @("1000-1099", "3015-3114") -InterfaceAlias $wslAdapter.Name | Out-Null
-  }
-}
-
-# ---- optional memory cap
-if ($MemoryGB -gt 0) {
-  $cfg = Join-Path $env:USERPROFILE ".wslconfig"
-  if (Test-Path $cfg) {
-    Write-Host "Keeping the existing $cfg (set memory= in it yourself if needed)."
-  } else {
-    [System.IO.File]::WriteAllText($cfg, "[wsl2]`r`nmemory=${MemoryGB}GB`r`n")
-    Write-Host "WSL memory capped at $MemoryGB GB ($cfg). It applies after: wsl --shutdown"
   }
 }
 
