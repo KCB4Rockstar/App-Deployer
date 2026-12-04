@@ -4,6 +4,7 @@
 import {observeInventory} from '../deploy/backendEvents.ts'
 import {randomUUID} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
+import {agentRelease} from './release.ts'
 import {env} from '../env.ts'
 import Fastify from 'fastify'
 import websocket from '@fastify/websocket'
@@ -131,14 +132,29 @@ export async function startAgentHub(port: number) {
     const base = env.AGENT_PUBLIC_URL.replace(/^ws/, 'http').replace(/\/agent\/ws$/, '')
     reply.type('text/plain; charset=utf-8').send(script.replaceAll('__CONTROL_PLANE__', base))
   })
+  // Served in parts on request (Range), so a machine on a slow link whose connection gets cut can continue where it
+  // stopped instead of starting over. The result is checked against /agent/sha256/:arch (install.sh) or the sha256 sent
+  // with the update command (the agent).
   app.get<{Params: {arch: string}}>('/agent/download/:arch', async (req, reply) => {
     if (!['amd64', 'arm64'].includes(req.params.arch)) return reply.code(404).send()
+    let bin: Buffer
     try {
-      const bin = await readFile(new URL(`bin/vec-agent-linux-${req.params.arch}`, agentDir))
-      reply.type('application/octet-stream').send(bin)
+      bin = await readFile(new URL(`bin/vec-agent-linux-${req.params.arch}`, agentDir))
     } catch {
-      reply.code(404).send({error: 'agent binary not built; run `make` in apps/agent'})
+      return reply.code(404).send({error: 'agent binary not built; run `make` in apps/agent'})
     }
+    reply.header('accept-ranges', 'bytes').type('application/octet-stream')
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
+    if (!range) return reply.send(bin)
+    const start = Number(range[1])
+    const end = range[2] ? Math.min(Number(range[2]), bin.length - 1) : bin.length - 1
+    if (start >= bin.length || start > end) return reply.code(416).header('content-range', `bytes */${bin.length}`).send()
+    return reply.code(206).header('content-range', `bytes ${start}-${end}/${bin.length}`).send(bin.subarray(start, end + 1))
+  })
+  app.get<{Params: {arch: string}}>('/agent/sha256/:arch', async (req, reply) => {
+    const sha = (await agentRelease())?.sha256[req.params.arch as 'amd64' | 'arm64']
+    if (!sha) return reply.code(404).send()
+    return reply.type('text/plain').send(`${sha}\n`)
   })
 
   app.get('/agent/ws', {

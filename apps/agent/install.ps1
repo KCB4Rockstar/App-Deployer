@@ -37,8 +37,10 @@ function Get-WslDistros([switch]$Running) {
 }
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Wsl {
-  # Runs wsl.exe and throws on failure, with its output.
-  $out = & wsl.exe @args 2>&1 | Out-String
+  # Runs wsl.exe and throws on failure, with its output. Windows PowerShell 5.1 would otherwise stop at the first line
+  # wsl.exe writes to stderr, before the exit code and the full message are known.
+  $ErrorActionPreference = "Continue"
+  $out = & wsl.exe @args 2>&1 | ForEach-Object { "$_" } | Out-String
   if ($LASTEXITCODE -ne 0) { throw "wsl $($args -join ' ') failed ($LASTEXITCODE): $($out.Trim())" }
   return ($out -replace "`0", "")
 }
@@ -64,6 +66,40 @@ if ($LASTEXITCODE -ne 0) {
 Step "Updating WSL (systemd support needs a recent WSL)"
 & wsl.exe --update
 & wsl.exe --set-default-version 2 *> $null
+
+# WSL 2 runs Ubuntu in a small virtual machine. That needs two Windows features (the wsl command can be installed
+# without them) and virtualization turned on in the BIOS/UEFI.
+Step "Checking virtualization"
+$needRestart = @()
+foreach ($f in @("VirtualMachinePlatform", "Microsoft-Windows-Subsystem-Linux")) {
+  $state = (Get-WindowsOptionalFeature -Online -FeatureName $f).State
+  if ($state -eq "Enabled") { continue }
+  if ($state -ne "EnablePending") {
+    Step "Turning on the Windows feature $f"
+    Enable-WindowsOptionalFeature -Online -FeatureName $f -All -NoRestart | Out-Null
+  }
+  $needRestart += $f
+}
+if ($needRestart) {
+  Write-Host ""
+  Write-Host "Turned on $($needRestart -join ' and '). Windows needs a restart to finish. Restart this machine, then run the same command again." -ForegroundColor Yellow
+  exit 0
+}
+$hypervisor = (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+if (-not $hypervisor) {
+  $firmware = (Get-CimInstance Win32_Processor | Select-Object -First 1).VirtualizationFirmwareEnabled
+  if (-not $firmware) {
+    throw "Virtualization is turned off in this machine's BIOS/UEFI, and WSL 2 needs it. Restart into the BIOS setup and turn on 'SVM Mode' (AMD) or 'Intel Virtualization Technology (VT-x)', then run this again. Nothing else was changed."
+  }
+  # No hypervisorlaunchtype line means the default (Auto).
+  $launch = $null
+  $line = try { & bcdedit /enum "{current}" 2>$null | Select-String -Pattern 'hypervisorlaunchtype\s+(\S+)' | Select-Object -First 1 } catch { $null }
+  if ($line) { $launch = $line.Matches[0].Groups[1].Value }
+  if ($launch -and $launch -ne "Auto") {
+    throw "Windows is set not to start its hypervisor (hypervisorlaunchtype is $launch), which WSL 2 needs. Something else may have switched it off on purpose (older VirtualBox or VMware). If that's fine, run: bcdedit /set hypervisorlaunchtype auto, restart, then run this again."
+  }
+  Write-Host "Windows' hypervisor isn't running yet. If creating the distro fails below, restart this machine and run this again." -ForegroundColor Yellow
+}
 
 # ---- WSL settings in %USERPROFILE%\.wslconfig: only adds settings that aren't there, never changes one that is
 $wslConfig = Join-Path $env:USERPROFILE ".wslconfig"
@@ -169,7 +205,14 @@ if ($distros -notcontains $Distro) {
     }
   }
   Step "Creating the $Distro distro in $dir"
-  Wsl --import $Distro $dir $tar --version 2 | Out-Null
+  try {
+    Wsl --import $Distro $dir $tar --version 2 | Out-Null
+  } catch {
+    if ("$_" -match "HCS_E_SERVICE_NOT_AVAILABLE|virtualization|HCS_E_HYPERV_NOT_INSTALLED") {
+      throw "WSL couldn't start its virtual machine. Restart this machine (Windows features turned on earlier finish on a restart) and run this again; the downloaded Ubuntu is kept. If it still fails, check that virtualization (SVM on AMD, VT-x on Intel) is on in the BIOS. Details: $_"
+    }
+    throw
+  }
   if (-not $keepTar) { Remove-Item $tar -Force }
 } else {
   Step "The $Distro distro already exists; keeping it"

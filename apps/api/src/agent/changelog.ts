@@ -17,4 +17,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.10.1', adds: "On Windows (WSL), the tunnel follows the Windows host's new address after a restart instead of losing the apps run by Windows."},
   {version: '0.10.2', adds: "Won't take over a tunnel set up by hand if it publishes anything besides the front end and API (such as SSH added by hand), so taking over can't cut off remote access."},
   {version: '0.10.3', adds: "Downloads (its own updates, and the tunnel program) work on very slow links: they only give up when nothing arrives for 2 minutes, instead of after 5 minutes in all, and show their progress."},
+  {version: '0.10.4', adds: "A download whose connection gets cut (some routes close long downloads after a few minutes) continues where it stopped instead of failing."},
 ]

@@ -25,12 +25,37 @@ case "$(uname -m)" in
   *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
-tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT
-curl -fsSL "$CONTROL_PLANE/agent/download/$ARCH" -o "$tmp"
+# The download continues where it stopped: a site on a slow link (a few KB/s) can take a quarter of an hour for the
+# agent, and a long connection may be cut on the way. Kept in /var/tmp, so running this again continues it too. The
+# result is checked against the checksum the dashboard publishes for it.
+URL="$CONTROL_PLANE/agent/download/$ARCH"
+WANT="$(curl -fsSL --retry 5 "$CONTROL_PLANE/agent/sha256/$ARCH" | tr -d '[:space:]')"
+printf '%s' "$WANT" | grep -Eq '^[0-9a-f]{64}$' || { echo "the dashboard didn't give a checksum for the agent ($CONTROL_PLANE/agent/sha256/$ARCH)" >&2; exit 1; }
+PART="/var/tmp/vec-agent-$ARCH.download"
+matches() { [ -f "$PART" ] && [ "$(sha256sum "$PART" | cut -d' ' -f1)" = "$WANT" ]; }
+PROGRESS="-sS"
+[ -t 2 ] && PROGRESS="-#"
+echo "Downloading vec-agent ($ARCH)..."
+for round in 1 2; do
+  for try in $(seq 1 60); do
+    matches && break
+    if curl -fL -C - --connect-timeout 30 --speed-limit 1 --speed-time 120 $PROGRESS -o "$PART" "$URL"; then
+      break
+    fi
+    matches && break
+    echo "The download was interrupted; continuing in 10 seconds (try $try of 60)..." >&2
+    sleep 10
+  done
+  matches && break
+  # Doesn't match: a new agent was published mid-download, or the file was damaged. Start it once more from zero.
+  rm -f "$PART"
+  [ "$round" -eq 1 ] && echo "The download didn't match its checksum; downloading it again from the start." >&2
+done
+matches || { echo "couldn't download the agent completely; run this command again (it continues where it stopped)" >&2; exit 1; }
 # Swap the binary with a rename, which works while the old one is running.
-install -m 0755 "$tmp" /usr/local/bin/.vec-agent.new
+install -m 0755 "$PART" /usr/local/bin/.vec-agent.new
 mv -f /usr/local/bin/.vec-agent.new /usr/local/bin/vec-agent
+rm -f "$PART"
 
 WS_URL="$(printf '%s' "$CONTROL_PLANE" | sed 's#^http#ws#')/agent/ws"
 if [ -n "$TOKEN" ]; then
