@@ -169,6 +169,13 @@
       "when": 1796385735359,
       "tag": "0023_local_backups",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796388332160,
+      "tag": "0024_server_backup_switches",
+      "breakpoints": true
     }
   ]
 }

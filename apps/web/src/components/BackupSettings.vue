@@ -122,7 +122,7 @@ const saveNightly = useMutation({
   <Card
     v-if="q.data.value && configured"
     title="Nightly backups"
-    description="Every client with a database (unless its Nightly backups switch is off) and every local-server database ticked for it is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted; other backups are only deleted by hand."
+    description="Every client with a database (unless its Nightly backups switch is off) and every database backed up on a local server (unless that server's Nightly switch is off) is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted; other backups are only deleted by hand."
   >
     <div v-if="!nightlyEditing" class="flex flex-wrap items-center gap-3 text-sm">
       <template v-if="cfg!.nightly.enabled">

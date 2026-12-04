@@ -28,7 +28,7 @@ export async function backupLocalDatabase(job: Job, localDatabaseId: string, rea
   if (compareVersions(server.agentVersion ?? '0', LOCAL_BACKUP_AGENT_SINCE) < 0)
     throw new JobError(`Local backups need agent ${LOCAL_BACKUP_AGENT_SINCE} or later on ${server.name}. Update it on the server's page.`)
   const target = await backupTarget()
-  const offsite = ldb.offsite && !!target
+  const offsite = server.backupOffsite && !!target
 
   await job.log(`### Backup of ${ldb.database} on ${server.name} (${reason})`)
   const [bk] = await db
@@ -64,7 +64,7 @@ export async function backupLocalDatabase(job: Job, localDatabaseId: string, rea
     .where(eq(schema.localBackups.id, backupId))
   await job.log(`✓ Saved on ${server.name}: ${data?.file} (${(size / 1e6).toFixed(1)} MB)`)
   if (!offsite) {
-    await job.log(ldb.offsite ? 'Not uploaded: the backup bucket is not set up.' : 'Not uploaded: off-site copies are off for this database.')
+    await job.log(server.backupOffsite ? 'Not uploaded: the backup bucket is not set up.' : `Not uploaded: off-site copies are off for ${server.name}.`)
     return
   }
   await uploadLocalBackup(job, backupId)

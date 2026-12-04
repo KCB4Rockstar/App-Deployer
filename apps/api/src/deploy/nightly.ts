@@ -6,7 +6,7 @@
 // busy server just gets its turn a minute later. A client is tried once per night: a failure shows up in its
 // History and in the backups list, and is tried again the next night. A client whose auto backup is off is skipped.
 //
-// Local servers' databases (localbackups.ts) that have nightly backups on are done the same way. Their dumps on the
+// Local servers' databases (localbackups.ts), on servers whose nightly backups are on, are done the same way. Their dumps on the
 // server are kept `localKeepDays`; their rows and off-site copies `keepDays`, like the clients' nightly backups.
 import {and, eq, gte, inArray, lt, sql} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
@@ -107,7 +107,7 @@ async function tick() {
       .select({ldb: schema.localDatabases, server: schema.servers})
       .from(schema.localDatabases)
       .innerJoin(schema.servers, eq(schema.servers.id, schema.localDatabases.serverId))
-      .where(eq(schema.localDatabases.nightly, true))
+      .where(eq(schema.servers.backupNightly, true))
     const localDone = await db
       .select({id: schema.localBackups.localDatabaseId})
       .from(schema.localBackups)

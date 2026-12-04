@@ -48,6 +48,10 @@ export const servers = pgTable(
     kind: text('kind', {enum: ['droplet', 'local']}).notNull().default('droplet'),
     /** For a local server: where it is (the client's premises), free text. */
     location: text('location'),
+    /** Local servers: its databases are backed up every night (when nightly backups are on in Settings). */
+    backupNightly: boolean('backup_nightly').notNull().default(true),
+    /** Local servers: each backup is also uploaded to the backup bucket. Off for a site whose internet can't take it. */
+    backupOffsite: boolean('backup_offsite').notNull().default(true),
     providerId: uuid('provider_id').references(() => providers.id, {onDelete: 'set null'}),
     externalId: text('external_id'), // droplet id etc.
     region: text('region'),
@@ -302,10 +306,6 @@ export const localDatabases = pgTable(
     database: text('database').notNull(),
     /** Who it belongs to, typed in (a local server's pm2 apps aren't clients on the dashboard). */
     label: text('label'),
-    /** Backed up every night (when nightly backups are on in Settings). */
-    nightly: boolean('nightly').notNull().default(true),
-    /** Each backup is also uploaded to the backup bucket. Off for a site whose internet can't take it. */
-    offsite: boolean('offsite').notNull().default(true),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('local_databases_server_db').on(t.serverId, t.host, t.port, t.database)],
@@ -326,7 +326,7 @@ export const localBackups = pgTable('local_backups', {
   sizeBytes: bigint('size_bytes', {mode: 'number'}),
   status: backupStatus('status').notNull().default('running'),
   error: text('error'),
-  /** off: not uploaded (turned off). waiting/uploading/uploaded/failed: the copy in the bucket. */
+  /** off: not uploaded (off for its server). waiting/uploading/uploaded/failed: the copy in the bucket. */
   offsite: text('offsite', {enum: ['off', 'waiting', 'uploading', 'uploaded', 'failed']}).notNull().default('off'),
   offsiteError: text('offsite_error'),
   bucket: text('bucket'),

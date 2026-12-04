@@ -43,6 +43,9 @@ export const localBackupsRouter = router({
       pgDump: s.inventory?.pgDump ?? null,
       bucket: !!(await backupTarget()),
       nightly: {enabled: cfg.enabled, hourUtc: cfg.hourUtc, keepDays: cfg.keepDays, localKeepDays: cfg.localKeepDays},
+      /** This server's own switches. */
+      serverNightly: s.backupNightly,
+      serverOffsite: s.backupOffsite,
       databases: [
         ...tracked.map((t) => {
           const f = found.find((f) => same(t, f)) ?? null
@@ -68,7 +71,19 @@ export const localBackupsRouter = router({
     }
   }),
 
-  /** Starts backing up a database the agent found. Nightly and off-site copies start on; change them after. */
+  /** Turns nightly backups, or uploading them off-site, on or off for every database on the server. */
+  setServer: protectedProcedure
+    .input(z.object({serverId: z.string().uuid(), nightly: z.boolean().optional(), offsite: z.boolean().optional()}))
+    .mutation(async ({ctx, input}) => {
+      const s = await loadServer(input.serverId)
+      await db
+        .update(schema.servers)
+        .set({backupNightly: input.nightly ?? s.backupNightly, backupOffsite: input.offsite ?? s.backupOffsite})
+        .where(eq(schema.servers.id, s.id))
+      await audit(ctx.user, 'server.backups', `server:${s.id}`, {nightly: input.nightly, offsite: input.offsite}, ctx.ip)
+    }),
+
+  /** Starts backing up a database the agent found, under the server's nightly and off-site switches. */
   add: protectedProcedure
     .input(
       z.object({
@@ -83,19 +98,22 @@ export const localBackupsRouter = router({
       const s = await loadServer(input.serverId)
       const f = (s.inventory?.databases ?? []).find((d) => d.database === input.database && d.host === input.host && d.port === input.port)
       if (!f) throw new TRPCError({code: 'NOT_FOUND', message: "The agent doesn't report that database any more; refresh the inventory"})
+      // Several apps can share one .env's database (on one machine, Meilisearch was started from the folder holding
+      // the backend's .env); read the backend's own.
+      const app = f.pm2Names.find((n) => !/meili/i.test(n)) ?? f.pm2Names[0]!
       const [row] = await db
         .insert(ld)
-        .values({serverId: s.id, pm2Name: f.pm2Names[0]!, host: f.host, port: f.port, database: f.database, label: input.label || null})
+        .values({serverId: s.id, pm2Name: app, host: f.host, port: f.port, database: f.database, label: input.label || null})
         .onConflictDoNothing()
         .returning({id: ld.id})
       if (!row) throw new TRPCError({code: 'CONFLICT', message: 'That database is already backed up'})
-      await audit(ctx.user, 'localdb.add', `server:${s.id}`, {database: f.database, host: f.host, port: f.port, app: f.pm2Names[0]}, ctx.ip)
+      await audit(ctx.user, 'localdb.add', `server:${s.id}`, {database: f.database, host: f.host, port: f.port, app}, ctx.ip)
       return row
     }),
 
-  /** Turns nightly backups or off-site copies on or off for one database, or renames it. */
+  /** Renames a database's label. */
   update: protectedProcedure
-    .input(z.object({id: z.string().uuid(), nightly: z.boolean().optional(), offsite: z.boolean().optional(), label: z.string().trim().max(80).nullable().optional()}))
+    .input(z.object({id: z.string().uuid(), label: z.string().trim().max(80).nullable()}))
     .mutation(async ({ctx, input}) => {
       const t = await loadTracked(input.id)
       const {id, ...set} = input
@@ -131,7 +149,7 @@ export const localBackupsRouter = router({
     return r
   }),
 
-  /** Uploads a dump that's on the server but whose upload failed (or that was made with off-site copies off). */
+  /** Uploads a dump that's on the server but whose upload failed (or that was made with off-site copies off), by hand. */
   upload: protectedProcedure.input(z.object({backupId: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const [b] = await db.select().from(lb).where(eq(lb.id, input.backupId))
     if (!b || b.status !== 'succeeded' || !b.serverId) throw new TRPCError({code: 'NOT_FOUND', message: 'No finished backup with that id'})

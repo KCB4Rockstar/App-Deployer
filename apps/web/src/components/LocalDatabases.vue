@@ -42,8 +42,8 @@ const add = useMutation({
     void reload()
   },
 })
-const update = useMutation({
-  mutationFn: (v: {id: string; nightly?: boolean; offsite?: boolean}) => trpc.localBackups.update.mutate(v),
+const setServer = useMutation({
+  mutationFn: (v: {nightly?: boolean; offsite?: boolean}) => trpc.localBackups.setServer.mutate({serverId: props.serverId, ...v}),
   onSuccess: () => reload(),
   onError,
 })
@@ -81,9 +81,19 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
 <template>
   <Card
     title="Databases"
-    description="Found in the .env files of this server's pm2 apps. Ticked ones are dumped to this machine's disk (/var/backups/vec-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine."
+    description="Found in the .env files of this server's pm2 apps. The ones being backed up are dumped to this machine's disk (/var/backups/vec-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine."
     flush
   >
+    <template v-if="data" #actions>
+      <label class="flex items-center gap-2 text-xs" title="Back this server's databases up every night (when nightly backups are on in Settings)">
+        <input type="checkbox" :checked="data.serverNightly" :disabled="setServer.isPending.value" @change="setServer.mutate({nightly: ($event.target as HTMLInputElement).checked})" />
+        Nightly
+      </label>
+      <label class="flex items-center gap-2 text-xs" title="Upload each backup to the backup bucket. Turn off for a site whose internet can't take it; backups are still saved on the machine.">
+        <input type="checkbox" :checked="data.serverOffsite" :disabled="setServer.isPending.value" @change="setServer.mutate({offsite: ($event.target as HTMLInputElement).checked})" />
+        Off-site
+      </label>
+    </template>
     <template v-if="data">
       <div class="space-y-2 px-4 pt-3 text-sm empty:hidden">
         <p v-if="!data.agentReady" class="rounded-md bg-warn/10 px-3 py-2 text-warn">
@@ -96,6 +106,8 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
           Nightly backups are off for the whole dashboard (Settings → Deploy → Backups), so only Back up now runs.
         </p>
         <p v-if="!data.bucket" class="text-xs text-fg-muted">The backup bucket isn't set up, so dumps stay on this machine only.</p>
+        <p v-else-if="!data.serverOffsite" class="text-xs text-fg-muted">Off-site is off for this server: backups stay on this machine only.</p>
+        <p v-if="!data.serverNightly" class="text-xs text-fg-muted">Nightly is off for this server: only Back up now runs.</p>
         <p v-if="actionError" class="text-bad">{{ actionError }}</p>
       </div>
 
@@ -108,8 +120,7 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
             <th class="px-4 py-2 font-medium">Database</th>
             <th class="px-4 py-2 font-medium">Size</th>
             <th class="px-4 py-2 font-medium">Last backup</th>
-            <th class="px-4 py-2 font-medium">Nightly</th>
-            <th class="px-4 py-2 font-medium">Off-site</th>
+            <th class="px-4 py-2 font-medium">Off-site copy</th>
             <th class="px-4 py-2"></th>
           </tr>
         </thead>
@@ -140,27 +151,11 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
                 {{ d.lastFailed.status === 'failed' ? 'last backup failed' : 'last upload failed' }} {{ ago(d.lastFailed.createdAt) }}
               </p>
             </td>
-            <td class="px-4 py-2.5">
-              <input
-                v-if="d.tracked"
-                type="checkbox"
-                :checked="d.tracked.nightly"
-                :aria-label="`Nightly backups of ${d.tracked.database}`"
-                title="Back this database up every night"
-                @change="update.mutate({id: d.tracked.id, nightly: ($event.target as HTMLInputElement).checked})"
-              />
-            </td>
-            <td class="px-4 py-2.5">
+            <td class="px-4 py-2.5 text-xs">
               <template v-if="d.tracked">
-                <input
-                  type="checkbox"
-                  :checked="d.tracked.offsite"
-                  :aria-label="`Upload ${d.tracked.database}'s backups off-site`"
-                  title="Upload each backup to the backup bucket. Turn off for a site whose internet can't take it."
-                  @change="update.mutate({id: d.tracked.id, offsite: ($event.target as HTMLInputElement).checked})"
-                />
-                <span v-if="d.lastOffsite" class="ml-2 text-xs text-fg-muted" :title="dateTime(d.lastOffsite.uploadedAt)">last copy {{ ago(d.lastOffsite.uploadedAt) }}</span>
-                <span v-else-if="d.tracked.offsite && d.lastBackup" class="ml-2 text-xs text-warn">no copy yet</span>
+                <span v-if="d.lastOffsite" class="text-fg-muted" :title="dateTime(d.lastOffsite.uploadedAt)">{{ ago(d.lastOffsite.uploadedAt) }}</span>
+                <span v-else-if="data.serverOffsite && data.bucket && d.lastBackup" class="text-warn">none yet</span>
+                <span v-else class="text-fg-muted">—</span>
               </template>
             </td>
             <td class="px-4 py-2.5 text-right whitespace-nowrap">
@@ -225,7 +220,7 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
   <Modal
     :open="!!adding"
     title="Back up this database"
-    :description="adding ? `${adding.database} on ${adding.host}:${adding.port}, used by ${adding.apps.join(', ')}. It's backed up every night, and each backup is uploaded off-site; either can be turned off in the table.` : ''"
+    :description="adding ? `${adding.database} on ${adding.host}:${adding.port}, used by ${adding.apps.join(', ')}. It follows this server's Nightly and Off-site switches.` : ''"
     @update:open="(v) => !v && (adding = null)"
   >
     <form @submit.prevent="add.mutate()">
