@@ -379,6 +379,8 @@ export const migrations = pgTable('migrations', {
    * goes to the local Caddy instead of DNS moving. Null for a move between cloud servers.
    */
   tunnelId: uuid('tunnel_id').references(() => tunnels.id, {onDelete: 'set null'}),
+  /** The old pm2 Meilisearch apps stopped after this switch-over (nobody used them any more); switching back starts them. */
+  stoppedSearch: text('stopped_search').array(),
   verifiedBy: text('verified_by'),
   verifiedAt: timestamp('verified_at', {withTimezone: true}),
   switchedAt: timestamp('switched_at', {withTimezone: true}),

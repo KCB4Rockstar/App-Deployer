@@ -3,6 +3,7 @@ import {z} from 'zod'
 import {eq} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {Codename} from '@vec/shared'
+import {oldSearchOn, stopOldSearch} from '../deploy/oldSearch.ts'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
@@ -199,7 +200,26 @@ export const migrationsRouter = router({
     return {
       ...m,
       source: source ? {id: source.id, name: source.name, publicIp: source.publicIp, notReady: sourceNotReady(source)} : null,
+      /** After the switch-over: the source server's pm2 Meilisearch, and the pm2 apps there that may still use it. */
+      oldSearch: m.stage === 'live' && source ? await oldSearchOn(source) : null,
     }
+  }),
+
+  /** Stops the old pm2 Meilisearch on the source server once nothing running there uses it; switching back starts it. */
+  stopOldSearch: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    const m = await migrationOrThrow(input.id)
+    if (m.stage !== 'live') fail('PRECONDITION_FAILED', 'This client has not switched over')
+    const source = await serverOrThrow(m.sourceServerId ?? fail('PRECONDITION_FAILED', 'The old server is gone'))
+    const notReady = sourceNotReady(source)
+    if (notReady) fail('PRECONDITION_FAILED', notReady)
+    const old = await oldSearchOn(source)
+    if (old?.usedBy.length) fail('PRECONDITION_FAILED', `Still running on ${source.name} and may use it: ${old.usedBy.join(', ')}`)
+    const r = await startJob(
+      {serverId: source.id, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.label},
+      (job) => stopOldSearch(job, m.id),
+    )
+    await audit(ctx.user, 'migration.stopOldSearch', `deployment:${m.deploymentId}`, {on: source.name, apps: old?.apps.map((a) => a.name), task: r.taskId}, ctx.ip)
+    return r
   }),
 
   /** Step 2 (and refresh): copy the live database and deploy on the staging hostnames. */

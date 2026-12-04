@@ -129,6 +129,13 @@ const switchBack = useMutation({
     done(r)
   },
 })
+
+const runningSearch = computed(() => m.value?.oldSearch?.apps.filter((a) => a.status === 'online').map((a) => a.name) ?? [])
+const stopSearch = useMutation({mutationFn: () => trpc.migrations.stopOldSearch.mutate({id: m.value!.id}), onSuccess: done})
+function askStopSearch() {
+  if (window.confirm(`Stop ${runningSearch.value.join(', ')} under pm2 on ${m.value?.source?.name}? Nothing is deleted, and switching back starts it again.`))
+    stopSearch.mutate()
+}
 defineExpose({refresh})
 </script>
 
@@ -226,6 +233,36 @@ defineExpose({refresh})
         <Button v-if="m.source" variant="secondary" :disabled="busy || !!m.source.notReady" @click="ask('back')">
           {{ m.tunnelId ? `Switch back to pm2 app ${m.pm2Name}…` : `Switch back to ${m.source.name}…` }}
         </Button>
+
+        <!-- the old pm2 Meilisearch, once nothing there needs it -->
+        <div v-if="m.oldSearch" class="rounded-md border border-border p-3">
+          <p class="font-medium">Old search service</p>
+          <template v-if="runningSearch.length">
+            <p class="mt-1 text-fg-muted">
+              pm2 still runs <span class="font-mono">{{ runningSearch.join(', ') }}</span> (Meilisearch) on {{ m.source?.name }}. This client now searches
+              with {{ m.tunnelId ? "the machine's" : "the new server's" }} own Meilisearch, which the backend fills from the database when it starts.
+            </p>
+            <p v-if="m.oldSearch.usedBy.length" class="mt-1 text-fg-muted">
+              Leave it running for now: <span class="font-mono">{{ m.oldSearch.usedBy.join(', ') }}</span>
+              {{ m.oldSearch.usedBy.length === 1 ? 'is' : 'are' }} still running under pm2 there and may search with it. Once
+              {{ m.oldSearch.usedBy.length === 1 ? 'it has' : 'they have' }} moved too, it can be stopped here.
+            </p>
+            <template v-else>
+              <p class="mt-1 text-fg-muted">
+                Nothing else running under pm2 there uses it. Stopping it frees its memory; pm2 keeps it stopped across restarts, its data stays on the
+                disk, and switching a client back starts it again.
+              </p>
+              <Button class="mt-2" size="sm" variant="secondary" :disabled="busy || !!m.source?.notReady" :loading="stopSearch.isPending.value" @click="askStopSearch">
+                Stop {{ runningSearch.join(', ') }}…
+              </Button>
+            </template>
+          </template>
+          <p v-else class="mt-1 text-fg-muted">
+            <span class="font-mono">{{ m.oldSearch.apps.map((a) => a.name).join(', ') }}</span> is stopped on {{ m.source?.name
+            }}<template v-if="m.stoppedSearch?.length">, from here; switching back starts it again</template>.
+          </p>
+          <p v-if="stopSearch.error.value" class="mt-1 text-bad">{{ errorMessage(stopSearch.error.value) }}</p>
+        </div>
       </template>
 
       <p v-for="e in [stage.error.value, verify.error.value].filter(Boolean)" :key="String(e)" class="text-bad">{{ errorMessage(e) }}</p>

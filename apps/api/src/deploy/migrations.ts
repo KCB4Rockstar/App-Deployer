@@ -15,6 +15,7 @@ import {db, schema} from '../db/index.ts'
 import type {MigrationSetting} from '../db/schema.ts'
 import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'
 import {providerToken} from '../routers/providers.ts'
+import {startOldSearch} from './oldSearch.ts'
 import {type Job, JobError} from './jobs.ts'
 import {
   allowServerOnCluster,
@@ -398,6 +399,7 @@ export async function switchBack(job: Job, migrationId: string, by: string) {
   const [source] = await db.select().from(schema.servers).where(eq(schema.servers.id, m.sourceServerId))
   if (!source?.publicIp || !d.server.publicIp) throw new JobError('Both servers need a public IP')
   await job.log(`## Switching ${d.client.codename} back to ${source.name}`)
+  await startOldSearch(job, m, source.id)
   await job.agentOn(source.id, 'pm2Action', {pm2Action: {pm2Name: m.pm2Name, action: 'start'}}, 2 * 60_000)
   await job.log(`Started pm2 app ${m.pm2Name}`)
   await pointDns(job, Object.values(m.liveHostnames).flat(), {from: d.server.publicIp, to: source.publicIp, ttl: 60})

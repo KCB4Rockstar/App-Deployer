@@ -12,6 +12,7 @@
 // Nothing leaves the machine: no copy through the bucket, no DNS.
 import {and, eq} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
+import {startOldSearch} from './oldSearch.ts'
 import {type Job, JobError} from './jobs.ts'
 import {deployComponent, loadDeployment, setStatus} from './deployments.ts'
 import {applyTunnelsInJob, LOCAL_CADDY_PORT} from './tunnels.ts'
@@ -194,6 +195,7 @@ export async function switchBackLocal(job: Job, migrationId: string, by: string)
   const d = await loadDeployment(m.deploymentId)
   const tunnel = await liveTunnel(m)
   await job.log(`## Switching ${d.client.codename} on ${d.server.name} back to pm2 app ${m.pm2Name}`)
+  await startOldSearch(job, m, d.server.id)
   await job.agent('pm2Action', {pm2Action: {pm2Name: m.pm2Name, action: 'start'}}, 2 * 60_000)
   await job.log(`Started pm2 app ${m.pm2Name}`)
   await setViaCaddy(tunnel.id, false)
