@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue'
+import {computed, reactive, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {Plus} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
@@ -29,6 +29,53 @@ function confirmUpdate(s: {id: string; name: string; agentVersion: string | null
   if (confirm(`Update the agent on ${s.name} from ${s.agentVersion ?? '?'} to ${agents.data.value?.latest}? Only vec-agent restarts; pm2 apps and containers keep running.`))
     update.mutate(s.id)
 }
+
+// Bulk: every server that's safe to update starts out ticked; untick any to leave them. Updates start one after
+// another (each only restarts that server's vec-agent), and each row shows how its own went.
+const selected = reactive(new Set<string>())
+const seen = new Set<string>()
+watch(behind, (list) => {
+  for (const s of list) {
+    if (seen.has(s.id)) continue
+    seen.add(s.id)
+    if (s.safeNow) selected.add(s.id)
+  }
+  for (const id of [...selected]) if (!list.some((s) => s.id === id && s.safeNow)) selected.delete(id)
+})
+const chosen = computed(() => behind.value.filter((s) => s.safeNow && selected.has(s.id)))
+const safeCount = computed(() => behind.value.filter((s) => s.safeNow).length)
+function toggle(id: string, on: boolean) {
+  if (on) selected.add(id)
+  else selected.delete(id)
+}
+function selectAll(on: boolean) {
+  for (const s of behind.value) if (s.safeNow) toggle(s.id, on)
+}
+type BulkState = {state: 'waiting' | 'starting' | 'started' | 'failed'; taskId?: string; error?: string}
+const bulk = reactive(new Map<string, BulkState>())
+const bulkRunning = ref(false)
+async function updateSelected() {
+  const list = chosen.value
+  if (!list.length || !agents.data.value) return
+  const names = list.map((s) => s.name).join(', ')
+  if (!confirm(`Update the agent to ${agents.data.value.latest} on ${list.length} server${list.length === 1 ? '' : 's'} (${names})? Only vec-agent restarts on each; pm2 apps and containers keep running.`)) return
+  bulkRunning.value = true
+  bulk.clear()
+  for (const s of list) bulk.set(s.id, {state: 'waiting'})
+  for (const s of list) {
+    bulk.set(s.id, {state: 'starting'})
+    try {
+      const r = await trpc.servers.updateAgent.mutate({id: s.id})
+      bulk.set(s.id, {state: 'started', taskId: r.taskId})
+    } catch (e) {
+      bulk.set(s.id, {state: 'failed', error: errorMessage(e)})
+    }
+  }
+  bulkRunning.value = false
+  // Agents restart within a few seconds of their update; check back shortly after.
+  setTimeout(refreshAfterUpdate, 8000)
+}
+
 function refreshAfterUpdate() {
   void qc.invalidateQueries({queryKey: ['servers.agents']})
   void qc.invalidateQueries({queryKey: ['servers.list']})
@@ -48,14 +95,45 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
     <div class="flex flex-wrap items-center gap-2 px-4 py-3">
       <span class="text-sm font-semibold">Agent {{ agents.data.value.latest }} is available</span>
       <span class="text-xs text-fg-muted">{{ behind.length }} of {{ agents.data.value.servers.length }} servers are on an older version. Nothing updates on its own.</span>
-      <Button size="sm" variant="ghost" class="ml-auto" @click="showAgents = !showAgents">{{ showAgents ? 'Hide' : 'Show what it adds' }}</Button>
+      <div class="ml-auto flex items-center gap-2">
+        <Button size="sm" variant="ghost" @click="showAgents = !showAgents">{{ showAgents ? 'Hide' : 'Choose servers · what it adds' }}</Button>
+        <Button
+          size="sm"
+          :disabled="!chosen.length || bulkRunning"
+          :loading="bulkRunning"
+          :title="safeCount ? '' : 'None of them is safe to update right now'"
+          @click="updateSelected"
+        >
+          Update {{ chosen.length === safeCount && chosen.length > 1 ? 'all' : 'selected' }} ({{ chosen.length }})
+        </Button>
+      </div>
+    </div>
+    <div v-if="showAgents && safeCount > 1" class="flex gap-3 border-t border-border px-4 py-1.5 text-xs">
+      <button type="button" class="text-fg-muted hover:text-fg" @click="selectAll(true)">Select all safe</button>
+      <button type="button" class="text-fg-muted hover:text-fg" @click="selectAll(false)">Select none</button>
     </div>
     <ul v-if="showAgents" class="divide-y divide-border border-t border-border">
       <li v-for="s in behind" :key="s.id" class="px-4 py-3 text-sm">
         <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="checkbox"
+            :checked="s.safeNow && selected.has(s.id)"
+            :disabled="!s.safeNow || bulkRunning"
+            :title="s.safeNow ? 'Include in Update selected' : s.blockers.join(' ')"
+            :aria-label="`Include ${s.name}`"
+            @change="toggle(s.id, ($event.target as HTMLInputElement).checked)"
+          />
           <RouterLink :to="`/servers/${s.id}`" class="font-medium hover:underline">{{ s.name }}</RouterLink>
           <span class="tabular text-xs text-fg-muted">{{ s.agentVersion ?? '?' }} → {{ agents.data.value.latest }}</span>
           <Badge v-if="s.safeNow" tone="ok">safe to update now</Badge>
+          <template v-if="bulk.get(s.id)">
+            <span v-if="bulk.get(s.id)!.state === 'waiting'" class="text-xs text-fg-muted">waiting…</span>
+            <span v-else-if="bulk.get(s.id)!.state === 'starting'" class="text-xs text-fg-muted">starting…</span>
+            <button v-else-if="bulk.get(s.id)!.state === 'started'" type="button" class="text-xs text-ok hover:underline" @click="taskId = bulk.get(s.id)!.taskId!">
+              update started · view
+            </button>
+            <span v-else class="text-xs text-bad">{{ bulk.get(s.id)!.error }}</span>
+          </template>
           <Badge v-else tone="warn" :title="s.blockers.join(' ')">not now</Badge>
           <Button
             size="sm"
