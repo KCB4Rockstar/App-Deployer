@@ -167,6 +167,28 @@ func pm2Users() []string {
 	return users
 }
 
+var reSafeDir = regexp.MustCompile(`^/[A-Za-z0-9_./+-]+$`)
+
+// pm2Shell is the shell command that runs `pm2 <args>` as user, for su's login shell. pm2 installed through nvm is
+// often only on PATH in interactive terminals (Ubuntu's .bashrc stops early otherwise), so the folder of the Node the
+// user's running pm2 daemon uses goes first on PATH when pm2 is there: that's where nvm puts it, and it matches the
+// daemon's version.
+func pm2Shell(user, args string) string {
+	home := "/root/.pm2"
+	if user != "root" {
+		home = filepath.Join("/home", user, ".pm2")
+	}
+	if pid, err := strconv.Atoi(readFirstLine(filepath.Join(home, "pm2.pid"))); err == nil {
+		if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); err == nil {
+			dir := filepath.Dir(exe)
+			if _, err := os.Stat(filepath.Join(dir, "pm2")); err == nil && reSafeDir.MatchString(dir) {
+				return fmt.Sprintf(`PATH='%s':"$PATH" pm2 %s`, dir, args)
+			}
+		}
+	}
+	return "pm2 " + args
+}
+
 func collectPm2(ctx context.Context) ([]Pm2Process, *string) {
 	users := pm2Users()
 	procs := []Pm2Process{}
@@ -178,8 +200,7 @@ func collectPm2(ctx context.Context) ([]Pm2Process, *string) {
 	kids := childrenByPid()
 	var errs []string
 	for _, user := range users {
-		// A login shell, so pm2 installed through nvm is on PATH.
-		out, err := run(ctx, 20*time.Second, "su", "-", user, "-c", "pm2 jlist")
+		out, err := run(ctx, 20*time.Second, "su", "-", user, "-c", pm2Shell(user, "jlist"))
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", user, err))
 			continue

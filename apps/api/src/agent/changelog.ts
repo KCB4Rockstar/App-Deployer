@@ -19,4 +19,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.10.3', adds: "Downloads (its own updates, and the tunnel program) work on very slow links: they only give up when nothing arrives for 2 minutes, instead of after 5 minutes in all, and show their progress."},
   {version: '0.10.4', adds: "A download whose connection gets cut (some routes close long downloads after a few minutes) continues where it stopped instead of failing."},
   {version: '0.11.0', adds: "Local servers: finds the databases in the pm2 apps' .env files (and their size, when on the machine), and backs them up with the machine's own pg_dump to its disk, then to the backup bucket when off-site copies are on. Uploads continue through cuts on slow links."},
+  {version: '0.11.1', adds: "Finds pm2 installed through nvm on machines where it's only set up for interactive terminals (it showed \"pm2: command not found\" and no apps)."},
 ]

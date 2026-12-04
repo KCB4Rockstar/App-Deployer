@@ -112,7 +112,7 @@ func pm2Action(ctx context.Context, s pm2ActionSpec, out io.Writer) error {
 	// The name matched pm2's own list and rePm2Name, so it's safe inside the shell command. `pm2 save` keeps the
 	// app stopped (or started) across a reboot.
 	fmt.Fprintf(out, "pm2 %s %s (as %s)\n", s.Action, s.Pm2Name, user)
-	res, err := run(ctx, 60*time.Second, "su", "-", user, "-c", fmt.Sprintf("pm2 %s %s && pm2 save", s.Action, s.Pm2Name))
+	res, err := run(ctx, 60*time.Second, "su", "-", user, "-c", pm2Shell(user, s.Action+" "+s.Pm2Name)+" && "+pm2Shell(user, "save"))
 	fmt.Fprint(out, string(res))
 	if err != nil {
 		return fmt.Errorf("pm2 %s %s failed: %w", s.Action, s.Pm2Name, err)
