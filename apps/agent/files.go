@@ -242,16 +242,6 @@ func unpackFiles(ctx context.Context, s unpackFilesSpec, out io.Writer) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
-	if err := ensureDataDirs(s.Code, s.Component); err != nil {
-		return fmt.Errorf("creating folders: %w", err)
-	}
-	base := componentDir(s.Code, s.Component)
-	incoming := filepath.Join(base, ".incoming")
-	if err := os.RemoveAll(incoming); err != nil {
-		return err
-	}
-	defer os.RemoveAll(incoming)
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
 	if err != nil {
 		return errors.New("bad download link")
@@ -274,7 +264,21 @@ func unpackFiles(ctx context.Context, s unpackFilesSpec, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("the download isn't a tar.gz: %w", err)
 	}
-	tr := tar.NewReader(gz)
+	return unpackInto(ctx, s.Code, s.Component, tar.NewReader(gz), out)
+}
+
+// unpackInto puts a tar of client folders (public, views, sketches, expenses) in place of the component's own: each
+// folder in the archive replaces the one there, and folders it doesn't have are left alone.
+func unpackInto(ctx context.Context, code, component string, tr *tar.Reader, out io.Writer) error {
+	if err := ensureDataDirs(code, component); err != nil {
+		return fmt.Errorf("creating folders: %w", err)
+	}
+	base := componentDir(code, component)
+	incoming := filepath.Join(base, ".incoming")
+	if err := os.RemoveAll(incoming); err != nil {
+		return err
+	}
+	defer os.RemoveAll(incoming)
 
 	allowed := map[string]bool{}
 	for _, d := range clientFileDirs {
@@ -366,4 +370,43 @@ func unpackFiles(ctx context.Context, s unpackFilesSpec, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "\nDone")
 	return nil
+}
+
+// copyLegacyFilesSpec: copying a pm2 app's client folders into a deployment's backend on the same machine (a local
+// machine moving to containers in place). The pm2 app's folder is only read.
+type copyLegacyFilesSpec struct {
+	Pm2Name   string `json:"pm2Name"`
+	Code      string `json:"code"`
+	Component string `json:"component"`
+}
+
+func copyLegacyFiles(ctx context.Context, s copyLegacyFilesSpec, out io.Writer) error {
+	if !reCode.MatchString(s.Code) || !reCode.MatchString(s.Component) {
+		return errors.New("bad deployment or component")
+	}
+	p, err := findPm2(ctx, s.Pm2Name)
+	if err != nil {
+		return err
+	}
+	if p.Cwd == nil || *p.Cwd == "" {
+		return fmt.Errorf("pm2 doesn't report a folder for %s", s.Pm2Name)
+	}
+	fmt.Fprintf(out, "Copying from %s\n", *p.Cwd)
+	pr, pw := io.Pipe()
+	go func() {
+		tw := tar.NewWriter(pw)
+		var err error
+		for _, d := range clientFileDirs {
+			if _, _, err = tarFolder(tw, *p.Cwd, d, out); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = tw.Close()
+		}
+		pw.CloseWithError(err)
+	}()
+	err = unpackInto(ctx, s.Code, s.Component, tar.NewReader(pr), out)
+	pr.CloseWithError(err)
+	return err
 }

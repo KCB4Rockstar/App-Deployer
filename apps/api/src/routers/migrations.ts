@@ -10,6 +10,8 @@ import {isConnected, runCommand} from '../agent/hub.ts'
 import {compareVersions} from '../agent/release.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {serverNotReady, setDeploymentSetting} from '../deploy/deployments.ts'
+import {nameClash, tunnelSettings} from '../deploy/tunnels.ts'
+import {LOCAL_MIGRATE_AGENT_SINCE, stagingTunnelName} from '../deploy/localMigrations.ts'
 import {registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   MIGRATE_AGENT_SINCE,
@@ -68,22 +70,27 @@ export const migrationsRouter = router({
       .from(schema.migrations)
       .innerJoin(schema.deployments, eq(schema.deployments.id, schema.migrations.deploymentId))
       .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+    const tunnels = await db.select().from(schema.tunnels)
     const sources = servers
       .map((s) => ({
         id: s.id,
         name: s.name,
+        kind: s.kind,
         agentVersion: s.agentVersion,
-        notReady: sourceNotReady(s),
+        // A local server's clients move to containers on the same machine, so it must be ready for them itself.
+        notReady: sourceNotReady(s) ?? (s.kind === 'local' ? serverNotReady(s) : null),
         apps: legacyApps(s.inventory).map((a) => ({
           ...a,
+          /** A local server's app: the tunnel publishing it (its API name goes to the app's port). */
+          tunnel: s.kind === 'local' ? (tunnels.find((t) => t.serverId === s.id && a.port && t.backendPort === a.port)?.name ?? null) : null,
           migration: started.find((m) => m.sourceServerId === s.id && m.pm2Name === a.pm2Name) ?? null,
         })),
       }))
       .filter((s) => s.apps.length)
     const targets = servers
-      .filter((s) => !serverNotReady(s) && isConnected(s.id))
+      .filter((s) => s.kind !== 'local' && !serverNotReady(s) && isConnected(s.id))
       .map((s) => ({id: s.id, name: s.name, publicIp: s.publicIp}))
-    return {sources, targets, migrations: started, agentSince: MIGRATE_AGENT_SINCE}
+    return {sources, targets, migrations: started, agentSince: MIGRATE_AGENT_SINCE, localAgentSince: LOCAL_MIGRATE_AGENT_SINCE}
   }),
 
   /**
@@ -103,6 +110,8 @@ export const migrationsRouter = router({
     .mutation(async ({ctx, input}) => {
       const source = await serverOrThrow(input.sourceServerId)
       const target = await serverOrThrow(input.targetServerId)
+      if (source.kind === 'local') return prepareLocal(ctx, source, input)
+      if (target.kind === 'local') fail('BAD_REQUEST', "A client can't move onto a local server; local servers run their own clients")
       if (source.id === target.id) fail('BAD_REQUEST', 'Pick a different, already set up server to move to')
       const notReady = sourceNotReady(source) ?? serverNotReady(target)
       if (notReady) fail('PRECONDITION_FAILED', notReady)
@@ -281,3 +290,89 @@ export const migrationsRouter = router({
     return {taskId: r.taskId}
   }),
 })
+
+type Ctx = {user: {id: string; email: string; label: string}; ip: string}
+type Server = typeof schema.servers.$inferSelect
+
+/**
+ * Step 1 for a local server: the client moves to containers on the same machine. Its tunnel says its addresses
+ * (<name>.<domain> and <name>api.<domain>); staging gets <name>staging. The database stays the machine's own.
+ */
+async function prepareLocal(ctx: Ctx, source: Server, input: {sourceServerId: string; pm2Name: string; targetServerId: string; codename: string; displayName: string}) {
+  if (input.targetServerId !== source.id) fail('BAD_REQUEST', `${source.name} is a local server: its clients move to containers on the same machine`)
+  const notReady = sourceNotReady(source) ?? serverNotReady(source)
+  if (notReady) fail('PRECONDITION_FAILED', notReady)
+  if (!(await registryCredentials())) fail('PRECONDITION_FAILED', 'Add a GHCR pull token in Settings → Deploy first')
+  const app = legacyApps(source.inventory).find((a) => a.pm2Name === input.pm2Name) ?? fail('NOT_FOUND', `No pm2 app ${input.pm2Name} on ${source.name}`)
+  const tunnel = app.port
+    ? (await db.select().from(schema.tunnels).where(eq(schema.tunnels.serverId, source.id))).find((t) => t.backendPort === app.port)
+    : undefined
+  if (!tunnel) fail('PRECONDITION_FAILED', `No tunnel on ${source.name} publishes ${input.pm2Name} (port ${app.port ?? 'unknown'}). Add or take over its tunnel on the server's page first.`)
+  const stagingName = stagingTunnelName(tunnel!.name)
+  const clash = await nameClash(stagingName)
+  if (clash && clash !== stagingName) fail('CONFLICT', `The staging name ${stagingName} would clash with the tunnel ${clash}`)
+  const [exists] = await db.select().from(schema.clients).where(eq(schema.clients.codename, input.codename))
+  if (exists) fail('CONFLICT', `${input.codename} already exists`)
+
+  const read = await runCommand(source.id, randomUUID(), 'readLegacyEnv', {readLegacyEnv: {pm2Name: input.pm2Name}}, 60_000)
+  if (!read.ok || !read.data) fail('PRECONDITION_FAILED', `Couldn't read ${input.pm2Name}'s .env: ${read.error ?? 'nothing came back'}`)
+  const env = read.data!
+  try {
+    checkLegacyEnv(env)
+  } catch (e) {
+    fail('PRECONDITION_FAILED', (e as Error).message)
+  }
+  if (!['localhost', '127.0.0.1', '::1'].includes(env.DB2_HOST!))
+    fail('PRECONDITION_FAILED', `${input.pm2Name}'s database is on ${env.DB2_HOST}, not this machine; only a database on the machine itself is supported here`)
+
+  const {domain} = await tunnelSettings()
+  const components = await db.select().from(schema.components)
+  const backend = components.find((c) => c.key === 'backend')!
+  const admin = components.find((c) => c.key === 'admin' && c.image)
+  const hostsFor = (name: string) => ({
+    [backend.key]: [`${name}api.${domain}`],
+    ...(admin ? {[admin.key]: [`${name}.${domain}`]} : {}),
+  })
+  const liveHostnames = hostsFor(tunnel!.name)
+  const stagingHostnames = hostsFor(stagingName)
+  const {store, review} = reviewSettings(env, await sharedEnv(), input.codename)
+
+  const {deploymentId, migrationId} = await db.transaction(async (tx) => {
+    const [client] = await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName}).returning({id: schema.clients.id})
+    const [dep] = await tx
+      .insert(schema.deployments)
+      .values({clientId: client!.id, serverId: source.id, dbClusterId: null, databaseName: env.DB2_DATABASE!, status: 'legacy'})
+      .returning({id: schema.deployments.id})
+    for (const [key, hosts] of Object.entries(stagingHostnames)) {
+      const comp = components.find((c) => c.key === key)!
+      await tx.insert(schema.deploymentComponents).values({deploymentId: dep!.id, componentId: comp.id, hostnames: hosts})
+    }
+    await tx.update(schema.tunnels).set({clientId: client!.id}).where(eq(schema.tunnels.id, tunnel!.id))
+    const [m] = await tx
+      .insert(schema.migrations)
+      .values({
+        deploymentId: dep!.id,
+        sourceServerId: source.id,
+        pm2Name: input.pm2Name,
+        tunnelId: tunnel!.id,
+        liveHostnames,
+        stagingHostnames,
+        liveDatabase: env.DB2_DATABASE!,
+        stagingDatabase: `${env.DB2_DATABASE}_staging`,
+        liveSettings: {ADMIN_URI: env.ADMIN_URI ?? ''},
+        settingsReview: review,
+        createdBy: ctx.user.label,
+      })
+      .returning({id: schema.migrations.id})
+    return {deploymentId: dep!.id, migrationId: m!.id}
+  })
+  for (const [k, v] of Object.entries(store)) await setDeploymentSetting(deploymentId, k, v.value, v.secret, ctx.user.label)
+  await audit(
+    ctx.user,
+    'migration.prepare',
+    `deployment:${deploymentId}`,
+    {on: source.name, pm2: input.pm2Name, tunnel: tunnel!.name, local: true, extra: review.filter((r) => r.kind === 'extra').map((r) => r.key)},
+    ctx.ip,
+  )
+  return {deploymentId, migrationId, codename: input.codename}
+}

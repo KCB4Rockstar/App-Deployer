@@ -167,7 +167,14 @@ defineExpose({refresh})
           <span class="font-mono">{{ extras.map((e) => e.key).join(', ') }}</span>. They're carried over as they are, after the known ones. Check
           they're still needed.
         </p>
-        <p>
+        <p v-if="m.tunnelId">
+          Starting staging copies <span class="font-mono">{{ m.liveDatabase }}</span> to <span class="font-mono">{{ m.stagingDatabase }}</span> on
+          {{ m.source?.name }}'s own Postgres, copies the backend's own files (public, views, sketches, expenses) from
+          <span class="font-mono">{{ m.pm2Name }}</span>'s folder, and runs these versions in containers on the same machine at
+          <span class="font-mono">{{ stagingLinks.join(', ') }}</span> (a second tunnel name, to the machine's local Caddy). pm2 keeps serving
+          <span class="font-mono">{{ liveLinks.join(', ') }}</span> and keeps using the real database. Nothing leaves the machine.
+        </p>
+        <p v-else>
           Starting staging backs up <span class="font-mono">{{ m.liveDatabase }}</span>, copies it to
           <span class="font-mono">{{ m.stagingDatabase }}</span>, copies the backend's own files (public, views, sketches, expenses: logos,
           print templates, attachments) from the old server, and deploys these versions at
@@ -216,7 +223,9 @@ defineExpose({refresh})
           Switched over {{ ago(m.switchedAt) }}. <span class="font-mono">{{ liveLinks.join(', ') }}</span> now run here against
           <span class="font-mono">{{ m.liveDatabase }}</span>. The old pm2 app is stopped but still installed on {{ m.source?.name ?? 'the old server' }}.
         </p>
-        <Button v-if="m.source" variant="secondary" :disabled="busy || !!m.source.notReady" @click="ask('back')">Switch back to {{ m.source.name }}…</Button>
+        <Button v-if="m.source" variant="secondary" :disabled="busy || !!m.source.notReady" @click="ask('back')">
+          {{ m.tunnelId ? `Switch back to pm2 app ${m.pm2Name}…` : `Switch back to ${m.source.name}…` }}
+        </Button>
       </template>
 
       <p v-for="e in [stage.error.value, verify.error.value].filter(Boolean)" :key="String(e)" class="text-bad">{{ errorMessage(e) }}</p>
@@ -246,11 +255,22 @@ defineExpose({refresh})
       <ol class="mb-3 list-decimal space-y-1 pl-5 text-sm">
         <li>The old backend (pm2 app <span class="font-mono">{{ m.pm2Name }}</span> on {{ m.source?.name }}) is <strong>stopped</strong>, not removed.</li>
         <li><span class="font-mono">{{ m.liveDatabase }}</span> is backed up, and the backend's files are copied again, so anything uploaded during staging comes along.</li>
-        <li>DNS for <span class="font-mono">{{ liveLinks.join(', ') }}</span> moves to this server.</li>
-        <li>The apps are deployed on those addresses against <span class="font-mono">{{ m.liveDatabase }}</span>. The backend runs its database migrations on it.</li>
-        <li>The staging addresses and <span class="font-mono">{{ m.stagingDatabase }}</span> are removed.</li>
+        <template v-if="m.tunnelId">
+          <li>The containers are deployed on <span class="font-mono">{{ liveLinks.join(', ') }}</span> against <span class="font-mono">{{ m.liveDatabase }}</span>. The backend runs its database migrations on it.</li>
+          <li>The tunnel for those addresses moves from pm2 and nginx to the machine's local Caddy.</li>
+          <li>The staging tunnel name and <span class="font-mono">{{ m.stagingDatabase }}</span> are removed.</li>
+        </template>
+        <template v-else>
+          <li>DNS for <span class="font-mono">{{ liveLinks.join(', ') }}</span> moves to this server.</li>
+          <li>The apps are deployed on those addresses against <span class="font-mono">{{ m.liveDatabase }}</span>. The backend runs its database migrations on it.</li>
+          <li>The staging addresses and <span class="font-mono">{{ m.stagingDatabase }}</span> are removed.</li>
+        </template>
       </ol>
-      <p class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
+      <p v-if="m.tunnelId" class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
+        {{ codename }} is unavailable from step 1 until the tunnel has moved, usually a few minutes (the backup and the deploy happen in between).
+        If any step fails, the tunnel goes back and pm2 app {{ m.pm2Name }} is started again.
+      </p>
+      <p v-else class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
         {{ codename }} is unavailable from step 1 until DNS has moved, usually a minute or two. If any step fails, DNS goes back and the old
         backend is started again.
       </p>
@@ -266,6 +286,13 @@ defineExpose({refresh})
         Nothing on {{ m.source?.name ?? 'the old server' }} changes: pm2 app <span class="font-mono">{{ m.pm2Name }}</span> keeps serving
         <span class="font-mono">{{ liveLinks.join(', ') }}</span> from <span class="font-mono">{{ m.liveDatabase }}</span>, which isn't touched. You can migrate it
         again later from Migrations.
+      </p>
+    </template>
+    <template v-else-if="m && m.tunnelId">
+      <p class="mb-3 text-sm">
+        pm2 app <span class="font-mono">{{ m.pm2Name }}</span> is started again, the tunnel goes back to it, and the backend's container is stopped.
+        Both use the same database, so nothing written since the switch is lost. If the new backend changed the database's structure, the old one
+        may not cope with it; check it afterwards.
       </p>
     </template>
     <template v-else-if="m">

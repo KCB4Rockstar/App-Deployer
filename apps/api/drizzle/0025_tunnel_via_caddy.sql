@@ -1,0 +1,1 @@
+ALTER TABLE "tunnels" ADD COLUMN "via_caddy" boolean DEFAULT false NOT NULL;

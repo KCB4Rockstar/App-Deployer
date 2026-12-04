@@ -157,6 +157,8 @@ type commandArgs struct {
 	UploadLocal      *uploadLocalSpec       `json:"uploadLocalBackup"`
 	ReadLiveLog      *liveLogSpec           `json:"readLiveLog"`
 	RemoveComponent  *removeComponentSpec   `json:"removeComponent"`
+	CopyLegacyFiles  *copyLegacyFilesSpec   `json:"copyLegacyFiles"`
+	LocalDatabase    *localDatabaseSpec     `json:"localDatabase"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

@@ -44,7 +44,17 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
     label: 'Meilisearch',
     about: "Search engine shared by this server's deployments. Each one gets its own key that only reaches its own index.",
   },
+  'caddy-local': {
+    label: 'Caddy (behind the tunnel)',
+    about: 'Serves the containers on 127.0.0.1:8090, where the tunnel brings their traffic. nginx keeps ports 80 and 443 for what it serves today.',
+  },
+  'meilisearch-local': {
+    label: 'Meilisearch for containers',
+    about: "Search engine for this machine's containers, on 127.0.0.1:7701. A Meilisearch already run by pm2 is left alone.",
+  },
 }
+/** On a local server these wait until a client moves to containers there, so "Set up everything" leaves them out. */
+const LOCAL_ON_REQUEST = new Set<SetupStep>(['docker', 'caddy-local', 'meilisearch-local'])
 
 const qc = useQueryClient()
 const tasks = useQuery({
@@ -53,7 +63,7 @@ const tasks = useQuery({
   refetchInterval: (q) => (q.state.data?.some((t) => t.status === 'running') ? 2000 : 15_000),
 })
 const running = computed(() => tasks.data.value?.find((t) => t.status === 'running') ?? null)
-const pending = computed(() => props.setup?.filter((c) => c.state === 'missing' && !(props.local && c.step === 'docker')) ?? [])
+const pending = computed(() => props.setup?.filter((c) => c.state === 'missing' && !(props.local && LOCAL_ON_REQUEST.has(c.step))) ?? [])
 // On a machine at a client's site, Docker adds its own networks (172.17.0.0/16 and up). If the site's network or VPN
 // uses those addresses, the machine can stop reaching them, which can include how it's reached remotely.
 function installStep(step: SetupStep) {

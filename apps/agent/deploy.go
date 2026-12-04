@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -286,7 +287,8 @@ func pointRoute(ctx context.Context, code, component string, hostnames []string,
 	return putRoute(ctx, route)
 }
 
-// liveUpstreams maps route id -> the container name its traffic goes to.
+// liveUpstreams maps route id -> the container name its traffic goes to. On a local machine the upstream is a port of
+// the machine (127.0.0.1:3101), matched to the container holding it.
 func liveUpstreams(ctx context.Context) map[string]string {
 	b, status, err := caddy(ctx, http.MethodGet, "/config/apps/http/servers/vec/routes", nil)
 	out := map[string]string{}
@@ -304,11 +306,20 @@ func liveUpstreams(ctx context.Context) map[string]string {
 	if json.Unmarshal(b, &routes) != nil {
 		return out
 	}
+	var cs []containerInfo
 	for _, r := range routes {
 		for _, h := range r.Handle {
 			for _, u := range h.Upstreams {
-				host, _, _ := strings.Cut(u.Dial, ":")
-				out[r.ID] = host
+				host, port, _ := strings.Cut(u.Dial, ":")
+				if host == "127.0.0.1" {
+					if cs == nil {
+						cs, _ = managedContainers(ctx, "", "")
+					}
+					host = containerByHostPort(cs, port)
+				}
+				if host != "" {
+					out[r.ID] = host
+				}
 			}
 		}
 	}
@@ -335,8 +346,8 @@ func meili(ctx context.Context, method, path string, body any) ([]byte, int, err
 	if err != nil {
 		return nil, 0, err
 	}
-	ip := containerIP(ctx, "vec-meili")
-	if ip == "" {
+	addr := meiliAddr(ctx)
+	if addr == "" {
 		return nil, 0, errors.New("the vec-meili container isn't running")
 	}
 	var r io.Reader
@@ -346,7 +357,7 @@ func meili(ctx context.Context, method, path string, body any) ([]byte, int, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://%s:7700%s", ip, path), r)
+	req, _ := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://%s%s", addr, path), r)
 	req.Header.Set("Authorization", "Bearer "+key)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -494,8 +505,21 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 			return fmt.Errorf("search key: %w", err)
 		}
 		env["MEILI_HOST"] = "http://vec-meili:7700"
+		if hostNet() {
+			env["MEILI_HOST"] = fmt.Sprintf("http://%s:%d", localMeiliHost, localMeiliPort)
+		}
 		env["SEARCHKEY"] = key
 		env["SEARCH_INDEX_NAME"] = *s.SearchIndex
+	}
+	// On a local machine each container listens on its own port of the machine (see hostmode.go).
+	hostPort := 0
+	if hostNet() {
+		p, err := freeHostPort(ctx)
+		if err != nil {
+			return err
+		}
+		hostPort = p
+		env["PORT"] = strconv.Itoa(p)
 	}
 	envFile := envFilePath(s.Code, s.Component)
 	if err := writeEnvFile(envFile, env); err != nil {
@@ -515,8 +539,8 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 			oneOff := fmt.Sprintf("vec-%s-%s-%s", s.Code, s.Component, strings.ReplaceAll(step[0], ":", "-"))
 			_ = docker(ctx, io.Discard, "rm", "-f", oneOff) // left over from an interrupted deploy
 			mctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-			args := append([]string{"run", "--rm", "--network", "vec", "--env-file", envFile, "--name", oneOff,
-				ref, "npx", "sequelize-cli"}, step...)
+			args := append([]string{"run", "--rm"}, networkArgs()...)
+			args = append(append(args, "--env-file", envFile, "--name", oneOff, ref, "npx", "sequelize-cli"), step...)
 			err := docker(mctx, out, args...)
 			cancel()
 			if err != nil {
@@ -527,10 +551,13 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 
 	name := fmt.Sprintf("vec-%s-%s-%d", s.Code, s.Component, time.Now().Unix())
 	fmt.Fprintf(out, "\n==> Starting %s\n", name)
-	args := []string{"run", "-d", "--name", name, "--network", "vec", "--restart", "unless-stopped",
-		"--env-file", envFile,
+	args := append([]string{"run", "-d", "--name", name}, networkArgs()...)
+	args = append(args, "--restart", "unless-stopped", "--env-file", envFile,
 		"--label", "vec.managed=1", "--label", "vec.code=" + s.Code, "--label", "vec.component=" + s.Component,
-		"--label", "vec.version=" + s.Version}
+		"--label", "vec.version="+s.Version)
+	if hostPort > 0 {
+		args = append(args, "--label", labelHostPort+"="+strconv.Itoa(hostPort))
+	}
 	for _, d := range apiDataDirs {
 		args = append(args, "-v", filepath.Join(componentDir(s.Code, s.Component), d)+":/app/"+d)
 	}
@@ -548,7 +575,11 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 	}
 
 	fmt.Fprintf(out, "\n==> Routing %s to %s\n", strings.Join(s.Hostnames, ", "), name)
-	if err := pointRoute(ctx, s.Code, s.Component, s.Hostnames, fmt.Sprintf("%s:%d", name, apiPort)); err != nil {
+	upstream := fmt.Sprintf("%s:%d", name, apiPort)
+	if hostPort > 0 {
+		upstream = fmt.Sprintf("127.0.0.1:%d", hostPort)
+	}
+	if err := pointRoute(ctx, s.Code, s.Component, s.Hostnames, upstream); err != nil {
 		_ = docker(context.Background(), io.Discard, "rm", "-f", name)
 		return err
 	}
@@ -589,9 +620,9 @@ func waitHealthy(ctx context.Context, name, version string, timeout time.Duratio
 		if state == "exited" || state == "dead" {
 			return fmt.Errorf("the container stopped during startup")
 		}
-		if ip := containerIP(ctx, name); ip != "" {
+		if addr := apiAddr(ctx, name); addr != "" {
 			hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			req, _ := http.NewRequestWithContext(hctx, http.MethodGet, fmt.Sprintf("http://%s:%d/healthz", ip, apiPort), nil)
+			req, _ := http.NewRequestWithContext(hctx, http.MethodGet, fmt.Sprintf("http://%s/healthz", addr), nil)
 			res, err := http.DefaultClient.Do(req)
 			if err == nil {
 				b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))

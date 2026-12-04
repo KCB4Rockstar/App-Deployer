@@ -32,6 +32,7 @@ import {dropDatabase} from './postgres.ts'
 import {abortUpload, backupTarget, deleteObject, downloadUrl, finishUpload, startUpload} from './spaces.ts'
 import {compareVersions} from '../agent/release.ts'
 import {KNOWN_SHARED, MANAGED_KEYS} from './settings.ts'
+import {cancelLocal, isLocalMigration, stageLocal, switchBackLocal, switchOverLocal} from './localMigrations.ts'
 
 /**
  * Agent version both servers need: the old one reads the .env, packs the client's files and stops/starts pm2; the
@@ -119,7 +120,8 @@ export function legacyApps(inventory: Pick<Inventory, 'pm2' | 'nginx'> | null): 
   if (!inventory) return []
   const sites = inventory.nginx ?? []
   return inventory.pm2
-    .filter((p) => p.name !== 'meilisearch')
+    // Meilisearch runs under pm2 on some machines too, named meilisearch, meili, meiliesearch...
+    .filter((p) => !/^meil/i.test(p.name) && p.port !== 7700)
     .map((p) => {
       const proxied = p.port ? sites.filter((s) => s.proxyPass && new RegExp(`:${p.port}/?$`).test(s.proxyPass)) : []
       const api = proxied.find((s) => s.ssl) ?? proxied[0]
@@ -168,10 +170,10 @@ export async function openMigration(deploymentId: string) {
   return m && m.stage !== 'live' ? m : null
 }
 
-const setStage = (id: string, stage: typeof schema.migrations.$inferSelect.stage, extra: Partial<typeof schema.migrations.$inferInsert> = {}) =>
+export const setStage = (id: string, stage: typeof schema.migrations.$inferSelect.stage, extra: Partial<typeof schema.migrations.$inferInsert> = {}) =>
   db.update(schema.migrations).set({stage, ...extra}).where(eq(schema.migrations.id, id))
 
-async function setHostnames(deploymentId: string, hostnames: Record<string, string[]>) {
+export async function setHostnames(deploymentId: string, hostnames: Record<string, string[]>) {
   const d = await loadDeployment(deploymentId)
   for (const c of d.components) {
     const h = hostnames[c.component.key]
@@ -184,7 +186,7 @@ async function setHostnames(deploymentId: string, hostnames: Record<string, stri
 }
 
 /** Puts the settings that differ between staging and live to one side or the other. */
-async function useSettings(m: typeof schema.migrations.$inferSelect, side: 'live' | 'staging', by: string) {
+export async function useSettings(m: typeof schema.migrations.$inferSelect, side: 'live' | 'staging', by: string) {
   const live = m.liveSettings
   const liveAdmin = m.liveHostnames.admin?.[0]
   const stagingAdmin = m.stagingHostnames.admin?.[0]
@@ -271,6 +273,7 @@ async function removeDns(job: Job, hosts: string[], ip: string) {
  */
 export async function stageMigration(job: Job, migrationId: string, versions: Record<string, string>, by: string) {
   const m = await loadMigration(migrationId)
+  if (await isLocalMigration(m)) return stageLocal(job, migrationId, versions, by)
   if (m.stage === 'live') throw new JobError('This client has already switched over')
   const d = await loadDeployment(m.deploymentId)
   const clusterId = d.deployment.dbClusterId
@@ -320,6 +323,7 @@ export async function stageMigration(job: Job, migrationId: string, versions: Re
  */
 export async function switchOver(job: Job, migrationId: string, by: string) {
   const m = await loadMigration(migrationId)
+  if (await isLocalMigration(m)) return switchOverLocal(job, migrationId, by)
   if (m.stage !== 'verified') throw new JobError('Staging has to be verified first')
   if (!m.sourceServerId) throw new JobError('The old server is gone')
   const d = await loadDeployment(m.deploymentId)
@@ -387,6 +391,7 @@ export async function switchOver(job: Job, migrationId: string, by: string) {
 /** Undoes the switch while the old server still exists: DNS back, the old app started, the new backend stopped. */
 export async function switchBack(job: Job, migrationId: string, by: string) {
   const m = await loadMigration(migrationId)
+  if (await isLocalMigration(m)) return switchBackLocal(job, migrationId, by)
   if (m.stage !== 'live') throw new JobError('This client has not switched over')
   if (!m.sourceServerId) throw new JobError('The old server is gone, so there is nothing to switch back to')
   const d = await loadDeployment(m.deploymentId)
@@ -453,6 +458,14 @@ export async function cancelMigration(job: Job, migrationId: string, by: string)
   const m = await loadMigration(migrationId)
   if (m.stage === 'live') throw new JobError('This client runs on the new server; switch back first, then cancel')
   const d = await loadDeployment(m.deploymentId)
+  if (await isLocalMigration(m)) {
+    await cancelLocal(job, migrationId)
+    await job.log('')
+    // The containers, their files and the client record. The live database is pm2's and stays.
+    await removeDeployment(job, m.deploymentId, by)
+    await job.log(`\n✓ Cancelled. pm2 app ${m.pm2Name} keeps serving and can be moved again from Migrations.`)
+    return
+  }
   await job.log(`## Cancelling the migration of ${d.client.codename}; nothing on the old server changes`)
 
   const [source] = m.sourceServerId ? await db.select().from(schema.servers).where(eq(schema.servers.id, m.sourceServerId)) : []

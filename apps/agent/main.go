@@ -330,7 +330,7 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
-	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles":
+	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles", "copyLegacyFiles", "localDatabase":
 		fn, err := deployCommand(ctx, m)
 		if err != nil {
 			sendLive(result(m.ID, err))
@@ -451,6 +451,12 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 	case m.Name == "packFiles" && m.Args.PackFiles != nil:
 		p := *m.Args.PackFiles
 		return func(out io.Writer) error { return packFiles(ctx, p, out) }, nil
+	case m.Name == "copyLegacyFiles" && m.Args.CopyLegacyFiles != nil:
+		c := *m.Args.CopyLegacyFiles
+		return func(out io.Writer) error { return copyLegacyFiles(ctx, c, out) }, nil
+	case m.Name == "localDatabase" && m.Args.LocalDatabase != nil:
+		l := *m.Args.LocalDatabase
+		return func(out io.Writer) error { return localDatabase(ctx, l, out) }, nil
 	case m.Name == "unpackFiles" && m.Args.UnpackFiles != nil:
 		u := *m.Args.UnpackFiles
 		return func(out io.Writer) error { return unpackFiles(ctx, u, out) }, nil

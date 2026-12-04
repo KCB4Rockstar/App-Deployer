@@ -176,6 +176,20 @@
       "when": 1796388332160,
       "tag": "0024_server_backup_switches",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796396625556,
+      "tag": "0025_tunnel_via_caddy",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796396666872,
+      "tag": "0026_migration_tunnel",
+      "breakpoints": true
     }
   ]
 }

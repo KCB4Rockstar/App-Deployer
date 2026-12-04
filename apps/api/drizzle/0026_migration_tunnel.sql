@@ -1,0 +1,2 @@
+ALTER TABLE "migrations" ADD COLUMN "tunnel_id" uuid;--> statement-breakpoint
+ALTER TABLE "migrations" ADD CONSTRAINT "migrations_tunnel_id_tunnels_id_fk" FOREIGN KEY ("tunnel_id") REFERENCES "public"."tunnels"("id") ON DELETE set null ON UPDATE no action;

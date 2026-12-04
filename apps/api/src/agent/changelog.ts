@@ -23,4 +23,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.11.2', adds: "Only reads databases from the .env of Varion's own apps (vec-core-backend and other vec-* folders), not from a .env copy kept elsewhere, such as in /root."},
   {version: '0.11.3', adds: "Doesn't report read-only disks (on Windows, WSL's kernel headers disk, always 100% full), so they don't raise disk alerts."},
   {version: '0.12.0', adds: "Live log window: streams what a client's backend writes (its container, or its pm2 app's log files), only reading. Removes one optional component (such as the inventory assistant) from a client."},
+  {version: '0.13.0', adds: "Local servers can run clients in containers: a Caddy and a Meilisearch for them on the machine's own network (Caddy behind the tunnel on 127.0.0.1:8090), each backend on its own port so it reaches the local Postgres the way pm2 does. Moving a pm2 client to containers in place: a staging copy of its database on the same Postgres, and its files copied on the machine."},
 ]

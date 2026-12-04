@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import {useRouter} from 'vue-router'
+import type {SetupCheck} from '@vec/shared'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {RefreshCw, KeyRound, Pencil, Trash2, ScrollText} from 'lucide-vue-next'
 import {openLog} from '@/lib/logs'
@@ -89,8 +90,17 @@ const remove = useMutation({
 })
 
 /** Local servers don't get Caddy or the shared Meilisearch yet: they're reached through the tunnel, not ports 80/443. */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'docker'])
-const setupChecks = computed(() => (s.value?.kind === 'local' ? inv.value?.setup?.filter((c) => LOCAL_STEPS.has(c.step)) : inv.value?.setup))
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local'])
+const setupChecks = computed((): SetupCheck[] | undefined => {
+  const all = inv.value?.setup
+  if (s.value?.kind !== 'local' || !all) return all
+  const checks = all.filter((c) => LOCAL_STEPS.has(c.step))
+  // Agents before 0.13.0 don't know the steps containers on a local machine need; show them waiting for the update.
+  for (const step of ['caddy-local', 'meilisearch-local'] as const) {
+    if (!checks.some((c) => c.step === step)) checks.push({step, state: 'blocked', detail: 'Needs agent 0.13.0 or later. Update the agent first.'})
+  }
+  return checks
+})
 
 /** Which found clients each pm2 app here serves (from DNS + nginx, the same list as the Clients page), by app name. */
 const discovery = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discovery.query({fresh: false})})

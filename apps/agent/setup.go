@@ -20,7 +20,8 @@ import (
 var setupScripts embed.FS
 
 // setupOrder is the order steps run in when several are asked for at once.
-var setupOrder = []string{"updates", "swap", "docker", "caddy", "meilisearch"}
+// caddy-local and meilisearch-local are the local-machine versions (see hostmode.go).
+var setupOrder = []string{"updates", "swap", "docker", "caddy", "caddy-local", "meilisearch", "meilisearch-local"}
 
 func isSetupStep(name string) bool {
 	for _, s := range setupOrder {
@@ -34,7 +35,26 @@ func isSetupStep(name string) bool {
 // ---- checks, reported with every inventory
 
 func collectSetup(ctx context.Context) []SetupCheck {
-	return []SetupCheck{checkUpdates(), checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx)}
+	return []SetupCheck{checkUpdates(), checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "vec-caddy"), checkLocal(ctx, "meilisearch-local", "vec-meili")}
+}
+
+// checkLocal: a local machine's Caddy or Meilisearch, running on the host's network (see hostmode.go).
+func checkLocal(ctx context.Context, step, container string) SetupCheck {
+	out, err := run(ctx, 10*time.Second, "docker", "inspect", "-f", "{{.HostConfig.NetworkMode}} {{.State.Running}}", container)
+	if err != nil && strings.Contains(err.Error(), "executable file not found") {
+		return check(step, "missing", "Needs Docker first.")
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "host true":
+		if hostNet() {
+			return check(step, "done", "")
+		}
+	case "host false":
+		return check(step, "missing", "Installed but stopped.")
+	case "vec true", "vec false":
+		return check(step, "blocked", "This machine runs the cloud-server version.")
+	}
+	return check(step, "missing", "")
 }
 
 func checkMeili(ctx context.Context) SetupCheck {

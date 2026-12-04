@@ -326,7 +326,9 @@
                     "swap",
                     "docker",
                     "caddy",
-                    "meilisearch"
+                    "caddy-local",
+                    "meilisearch",
+                    "meilisearch-local"
                   ]
                 },
                 "state": {
@@ -750,7 +752,9 @@
               "localBackup",
               "uploadLocalBackup",
               "readLiveLog",
-              "removeComponent"
+              "removeComponent",
+              "copyLegacyFiles",
+              "localDatabase"
             ]
           },
           "args": {
@@ -765,7 +769,9 @@
                     "swap",
                     "docker",
                     "caddy",
-                    "meilisearch"
+                    "caddy-local",
+                    "meilisearch",
+                    "meilisearch-local"
                   ]
                 }
               },
@@ -1409,6 +1415,55 @@
                 "required": [
                   "code",
                   "component"
+                ],
+                "additionalProperties": false
+              },
+              "copyLegacyFiles": {
+                "type": "object",
+                "properties": {
+                  "pm2Name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  }
+                },
+                "required": [
+                  "pm2Name",
+                  "code",
+                  "component"
+                ],
+                "additionalProperties": false
+              },
+              "localDatabase": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "clone",
+                      "drop"
+                    ]
+                  },
+                  "pm2Name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                  },
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,54}$"
+                  }
+                },
+                "required": [
+                  "action",
+                  "pm2Name",
+                  "database"
                 ],
                 "additionalProperties": false
               },

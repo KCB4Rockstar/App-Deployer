@@ -8,10 +8,13 @@ import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {startAgentTask} from '../agent/tasks.ts'
 import {compareVersions} from '../agent/release.ts'
+import type {Job} from './jobs.ts'
 
 /** frp version agents install. Changing it reinstalls frpc on each local server at its next tunnel change. */
 export const FRP_VERSION = '0.72.0'
 export const TUNNEL_AGENT_SINCE = '0.10.0'
+/** Where the local Caddy listens on a local server (see the agent's hostmode.go): the tunnel brings containers' traffic here. */
+export const LOCAL_CADDY_PORT = 8090
 /** Where a server's first client listens; later clients on the same server get the next pair up. */
 export const FIRST_PORTS = {frontendPort: 1000, backendPort: 3015}
 
@@ -101,19 +104,7 @@ export async function applyTunnels(serverId: string, opts: {adopt?: string[]; re
   if (!settings.token)
     throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set the tunnel token first (Settings → Hosting → Tunnel).'})
 
-  const rows = await db.select().from(schema.tunnels).where(eq(schema.tunnels.serverId, serverId)).orderBy(asc(schema.tunnels.name))
-  const spec: ApplyTunnel = {
-    frpcVersion: FRP_VERSION,
-    sha256: await frpArchiveSha256(server.facts.arch),
-    server: settings.server,
-    serverPort: settings.serverPort,
-    token: settings.token,
-    proxies: rows.flatMap((t) => [
-      {name: `${t.name}-web`, subdomain: t.name, localPort: t.frontendPort},
-      {name: `${t.name}-api`, subdomain: `${t.name}api`, localPort: t.backendPort},
-    ]),
-    adopt: opts.adopt ?? [],
-  }
+  const spec = await tunnelSpec(serverId, server.facts.arch, settings, opts.adopt ?? [])
   return startAgentTask({
     serverId,
     kind: 'tunnel',
@@ -122,6 +113,37 @@ export async function applyTunnels(serverId: string, opts: {adopt?: string[]; re
     stored: {applyTunnel: {...spec, token: '(hidden)'}},
     requestedBy: opts.requestedBy,
   })
+}
+
+/** Everything a server's frpc should publish: each tunnel's front end and API, to its ports or to the local Caddy. */
+export async function tunnelSpec(serverId: string, arch: string, settings: Awaited<ReturnType<typeof tunnelSettings>>, adopt: string[] = []): Promise<ApplyTunnel> {
+  const rows = await db.select().from(schema.tunnels).where(eq(schema.tunnels.serverId, serverId)).orderBy(asc(schema.tunnels.name))
+  return {
+    frpcVersion: FRP_VERSION,
+    sha256: await frpArchiveSha256(arch),
+    server: settings.server,
+    serverPort: settings.serverPort,
+    token: settings.token!,
+    proxies: rows.flatMap((t) => [
+      {name: `${t.name}-web`, subdomain: t.name, localPort: t.viaCaddy ? LOCAL_CADDY_PORT : t.frontendPort},
+      {name: `${t.name}-api`, subdomain: `${t.name}api`, localPort: t.viaCaddy ? LOCAL_CADDY_PORT : t.backendPort},
+    ]),
+    adopt,
+  }
+}
+
+/**
+ * Sends a server's tunnel list from inside a job (a migration), waiting for frpc to take it. The job's log shows it;
+ * the token isn't logged.
+ */
+export async function applyTunnelsInJob(job: Job, serverId: string) {
+  const [server] = await db.select({facts: schema.servers.facts}).from(schema.servers).where(eq(schema.servers.id, serverId))
+  const settings = await tunnelSettings()
+  if (!settings.token) throw new Error('Set the tunnel token first (Settings → Hosting → Tunnel).')
+  if (server?.facts?.arch !== 'amd64' && server?.facts?.arch !== 'arm64') throw new Error(`No frp build for ${server?.facts?.arch ?? 'this architecture'}`)
+  const spec = await tunnelSpec(serverId, server.facts.arch, settings)
+  await job.agentOn(serverId, 'applyTunnel', {applyTunnel: spec}, 5 * 60_000)
+  for (const p of spec.proxies) await job.log(`Tunnel ${p.subdomain} → 127.0.0.1:${p.localPort}`)
 }
 
 /** Tunnel rows of one server with their client's codename. */

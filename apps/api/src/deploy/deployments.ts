@@ -91,12 +91,17 @@ export async function loadDeployment(deploymentId: string) {
   return {...row, server: row.server, components}
 }
 
+/** Agent version a local server needs to run containers (on the machine's own network, behind the tunnel). */
+export const LOCAL_CONTAINERS_SINCE = '0.13.0'
+
 /** Why a server can't take deployments yet, or null when it can. */
-export function serverNotReady(server: {agentVersion: string | null; inventory: typeof schema.servers.$inferSelect.inventory}) {
-  if (!server.agentVersion || compareVersions(server.agentVersion, DEPLOY_AGENT_SINCE) < 0)
-    return `The server's agent is ${server.agentVersion ?? 'unknown'}; deploying needs ${DEPLOY_AGENT_SINCE} or later. Update it on the server's page.`
+export function serverNotReady(server: {agentVersion: string | null; kind?: 'droplet' | 'local'; inventory: typeof schema.servers.$inferSelect.inventory}) {
+  const since = server.kind === 'local' ? LOCAL_CONTAINERS_SINCE : DEPLOY_AGENT_SINCE
+  if (!server.agentVersion || compareVersions(server.agentVersion, since) < 0)
+    return `The server's agent is ${server.agentVersion ?? 'unknown'}; deploying needs ${since} or later. Update it on the server's page.`
   const setup = server.inventory?.setup ?? []
-  const missing = ['docker', 'caddy', 'meilisearch'].filter((s) => setup.find((c) => c.step === s)?.state !== 'done')
+  const needs = server.kind === 'local' ? ['docker', 'caddy-local', 'meilisearch-local'] : ['docker', 'caddy', 'meilisearch']
+  const missing = needs.filter((s) => setup.find((c) => c.step === s)?.state !== 'done')
   if (missing.length) return `The server still needs setup: ${missing.join(', ')}. Run it on the server's page.`
   return null
 }
@@ -298,9 +303,15 @@ async function backupBeforeUpdate(
   to: string,
   by: string,
 ) {
-  if (!d.deployment.dbClusterId || !d.deployment.databaseName) return
   const [migrating] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, d.deployment.id))
   if (migrating && migrating.stage !== 'live') return
+  // A client in containers on a local server: its database is the machine's own, backed up on the machine.
+  if (d.server.kind === 'local' && migrating && d.deployment.databaseName) {
+    const {backupLocalForDeployment} = await import('./localMigrations.ts')
+    await backupLocalForDeployment(job, migrating, d, by)
+    return
+  }
+  if (!d.deployment.dbClusterId || !d.deployment.databaseName) return
   if (!(await backupTarget())) {
     await job.log('! No backup bucket is set up (Settings → Deploy → Backups), so the database is NOT backed up before this update')
     return

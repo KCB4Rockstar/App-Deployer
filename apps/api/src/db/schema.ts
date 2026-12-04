@@ -374,6 +374,11 @@ export const migrations = pgTable('migrations', {
   /** Settings that differ between staging and live, as they were on the old server (put back at the switch). */
   liveSettings: jsonb('live_settings').$type<Record<string, string>>().notNull(),
   settingsReview: jsonb('settings_review').$type<MigrationSetting[]>().notNull(),
+  /**
+   * A local server's client moving to containers on the same machine: the tunnel that publishes it. At the switch it
+   * goes to the local Caddy instead of DNS moving. Null for a move between cloud servers.
+   */
+  tunnelId: uuid('tunnel_id').references(() => tunnels.id, {onDelete: 'set null'}),
   verifiedBy: text('verified_by'),
   verifiedAt: timestamp('verified_at', {withTimezone: true}),
   switchedAt: timestamp('switched_at', {withTimezone: true}),
@@ -622,6 +627,12 @@ export const tunnels = pgTable(
     clientId: uuid('client_id').references(() => clients.id, {onDelete: 'set null'}),
     frontendPort: integer('frontend_port').notNull(),
     backendPort: integer('backend_port').notNull(),
+    /**
+     * Both names go to the machine's local Caddy (127.0.0.1:8090), which serves the client's containers, instead of
+     * the ports above (the pm2 app and nginx). Set when a client switches to containers; the ports are kept so it can
+     * switch back.
+     */
+    viaCaddy: boolean('via_caddy').notNull().default(false),
     createdBy: text('created_by'),
     createdAt: createdAt(),
   },

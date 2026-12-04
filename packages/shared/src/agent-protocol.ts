@@ -78,7 +78,7 @@ export type NginxSite = z.infer<typeof NginxSite>
  *   meilisearch  one Meilisearch container (vec-meili) shared by the server's deployments. Each deployment gets its
  *          own key that only reaches its own index. The master key is generated on the server and never leaves it.
  */
-export const SetupStep = z.enum(['updates', 'swap', 'docker', 'caddy', 'meilisearch'])
+export const SetupStep = z.enum(['updates', 'swap', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local'])
 export type SetupStep = z.infer<typeof SetupStep>
 
 export const SetupCheck = z.object({
@@ -225,6 +225,8 @@ export const CommandName = z.enum([
   'uploadLocalBackup',
   'readLiveLog',
   'removeComponent',
+  'copyLegacyFiles',
+  'localDatabase',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -495,6 +497,15 @@ export type LiveLog = z.infer<typeof LiveLog>
 /** removeComponent (agents from 0.12.0): removes one component of a deployment: its containers, Caddy route and files. */
 export const RemoveComponent = z.object({code: Codename, component: ComponentKey})
 
+/** copyLegacyFiles (agents from 0.13.0): copies a pm2 app's client folders into a backend on the same machine. */
+export const CopyLegacyFiles = z.object({pm2Name: Pm2Name, code: Codename, component: ComponentKey})
+
+/**
+ * localDatabase (agents from 0.13.0): clone makes <database>_staging on the machine's Postgres, a full copy of the
+ * database the pm2 app's .env names (an older copy is dropped first); drop removes <database>_staging.
+ */
+export const LocalDatabaseCmd = z.object({action: z.enum(['clone', 'drop']), pm2Name: Pm2Name, database: z.string().regex(/^[a-z_][a-z0-9_]{0,54}$/)})
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -518,6 +529,8 @@ export const CommandArgs = z.object({
   uploadLocalBackup: UploadLocalBackup.optional(),
   readLiveLog: ReadLiveLog.optional(),
   removeComponent: RemoveComponent.optional(),
+  copyLegacyFiles: CopyLegacyFiles.optional(),
+  localDatabase: LocalDatabaseCmd.optional(),
   /**
    * setControlUrls (agents from 0.8.0): the control plane's addresses, tried in order at each reconnect. Used before
    * the dashboard moves to a new address: the new one first, the current one after it.
