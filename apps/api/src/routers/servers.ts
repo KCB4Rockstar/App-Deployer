@@ -14,9 +14,12 @@ import {agentRelease, compareVersions} from '../agent/release.ts'
 import {AGENT_CHANGES} from '../agent/changelog.ts'
 
 /** Missing setup steps that can run now. Null when the agent is too old to report setup. */
-function pendingSetup(inventory: Omit<Inventory, 'type'> | null) {
+/** Local servers are reached through the tunnel, so they don't get Caddy (ports 80/443) or the shared Meilisearch yet. */
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker'])
+
+function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet' | 'local' = 'droplet') {
   if (!inventory?.setup) return null
-  return inventory.setup.filter((c) => c.state === 'missing').map((c) => c.step)
+  return inventory.setup.filter((c) => c.state === 'missing' && (kind === 'droplet' || LOCAL_STEPS.has(c.step))).map((c) => c.step)
 }
 
 /** Agents from 0.2.0 can replace themselves when asked; older ones need the install command run once. */
@@ -47,6 +50,14 @@ function installCommand(token: string) {
   return `curl -fsSL ${agentBase()}/agent/install.sh | sudo bash -s -- --token ${token}`
 }
 
+/**
+ * For a Windows machine at a client's site: run in PowerShell as Administrator. It sets up WSL with its own Ubuntu
+ * (vec) and installs the same agent inside it.
+ */
+function windowsInstallCommand(token: string) {
+  return `& ([scriptblock]::Create((irm ${agentBase()}/agent/install.ps1))) -Token ${token}`
+}
+
 /** The agent endpoint also serves the install script and binary, so a new server only needs to reach one host. */
 function agentBase() {
   return env.AGENT_PUBLIC_URL.replace(/^ws/, 'http').replace(/\/agent\/ws$/, '')
@@ -55,6 +66,8 @@ function agentBase() {
 const serverColumns = {
   id: schema.servers.id,
   name: schema.servers.name,
+  kind: schema.servers.kind,
+  location: schema.servers.location,
   providerId: schema.servers.providerId,
   externalId: schema.servers.externalId,
   region: schema.servers.region,
@@ -81,7 +94,7 @@ export const serversRouter = router({
       pm2Count: inventory?.pm2.length ?? null,
       pm2Unhealthy: inventory?.pm2.filter((p) => p.status !== 'online').length ?? null,
       siteCount: inventory?.nginx.length ?? null,
-      setupPending: pendingSetup(inventory)?.length ?? null,
+      setupPending: pendingSetup(inventory, r.kind)?.length ?? null,
       agentUpdateAvailable: updateAvailable(r.agentVersion, latest),
     }))
   }),
@@ -109,14 +122,16 @@ export const serversRouter = router({
     .input(z.object({id: z.string().uuid(), steps: z.array(SetupStep).min(1).optional()}))
     .mutation(async ({ctx, input}) => {
       const [row] = await db
-        .select({inventory: schema.servers.inventory})
+        .select({inventory: schema.servers.inventory, kind: schema.servers.kind})
         .from(schema.servers)
         .where(eq(schema.servers.id, input.id))
       if (!row) throw new TRPCError({code: 'NOT_FOUND'})
       const checks = row.inventory?.setup
       if (!checks)
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'This agent is too old to run setup. Update the agent first.'})
-      const steps = input.steps ?? pendingSetup(row.inventory)!
+      const steps = input.steps ?? pendingSetup(row.inventory, row.kind)!
+      if (row.kind === 'local' && steps.some((st) => !LOCAL_STEPS.has(st)))
+        throw new TRPCError({code: 'BAD_REQUEST', message: 'Caddy and the shared Meilisearch are for cloud servers; local servers are reached through the tunnel'})
       if (!steps.length) throw new TRPCError({code: 'BAD_REQUEST', message: 'Nothing to set up'})
       for (const step of steps) {
         const c = checks.find((x) => x.step === step)
@@ -249,6 +264,9 @@ export const serversRouter = router({
     .input(
       z.object({
         name: z.string().min(1).max(64),
+        /** local: a machine at a client's site, reached through the tunnel (no public IP, no DNS records). */
+        kind: z.enum(['droplet', 'local']).default('droplet'),
+        location: z.string().max(200).optional(),
         publicIp: z.union([z.ipv4(), z.literal('')]).optional(),
         providerId: z.string().uuid().optional(),
         externalId: z.string().optional(),
@@ -259,15 +277,15 @@ export const serversRouter = router({
       const token = newAgentToken()
       const [row] = await db
         .insert(schema.servers)
-        .values({...input, publicIp: input.publicIp || null, agentTokenHash: hashToken(token)})
+        .values({...input, location: input.location || null, publicIp: input.kind === 'local' ? null : input.publicIp || null, agentTokenHash: hashToken(token)})
         .returning({id: schema.servers.id})
         .catch((e) => {
           if (String(e?.cause?.code ?? e?.code) === '23505')
             throw new TRPCError({code: 'CONFLICT', message: `A server named ${input.name} already exists`})
           throw e
         })
-      await audit(ctx.user, 'server.register', `server:${row!.id}`, {name: input.name}, ctx.ip)
-      return {id: row!.id, token, installCommand: installCommand(token)}
+      await audit(ctx.user, 'server.register', `server:${row!.id}`, {name: input.name, kind: input.kind}, ctx.ip)
+      return {id: row!.id, token, installCommand: installCommand(token), windowsInstallCommand: windowsInstallCommand(token)}
     }),
 
   /** Issues a new agent token. The old one stops working immediately and its live connection is dropped. */
@@ -275,7 +293,7 @@ export const serversRouter = router({
     const token = newAgentToken()
     await db.update(schema.servers).set({agentTokenHash: hashToken(token)}).where(eq(schema.servers.id, input.id))
     await audit(ctx.user, 'server.rotate_token', `server:${input.id}`, null, ctx.ip)
-    return {token, installCommand: installCommand(token)}
+    return {token, installCommand: installCommand(token), windowsInstallCommand: windowsInstallCommand(token)}
   }),
 
   remove: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {

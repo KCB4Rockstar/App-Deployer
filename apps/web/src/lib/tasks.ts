@@ -1,6 +1,6 @@
 import type {CommandArgs} from '@vec/shared'
 
-const SETUP_LABELS: Record<string, string> = {swap: 'Swap file', docker: 'Docker', caddy: 'Caddy', meilisearch: 'Meilisearch'}
+const SETUP_LABELS: Record<string, string> = {updates: "Updates don't restart apps", swap: 'Swap file', docker: 'Docker', caddy: 'Caddy', meilisearch: 'Meilisearch'}
 
 /** A one-line name for a server task, from its kind and (secret-free) args. */
 export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
@@ -26,6 +26,12 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       const m = (a as {move?: {from: string; to: string}}).move
       return m ? `Move from ${m.from} to ${m.to}` : 'Move to another server'
     }
+    case 'tunnel': {
+      const t = (a as {applyTunnel?: {proxies: unknown[]; adopt: string[]}}).applyTunnel
+      if (!t) return 'Tunnel'
+      if (t.adopt.length) return `Take over ${t.adopt.map((u) => u.replace(/^varion-tunnel-/, '')).join(', ')} into the tunnel`
+      return t.proxies.length ? `Tunnel: publish ${t.proxies.length / 2} name${t.proxies.length === 2 ? '' : 's'}` : 'Tunnel: stop publishing'
+    }
     case 'restore':
       return 'Restore the database from a backup'
     case 'domain': {
@@ -37,7 +43,7 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
   }
 }
 
-const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory'])
+const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory', 'tunnel'])
 
 /**
  * Who a task was for: a client's codename, or null for the server's own tasks. Falls back to the codename kept in

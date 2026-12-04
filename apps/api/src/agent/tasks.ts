@@ -5,7 +5,7 @@ import type {CommandArgs, CommandName} from '@vec/shared'
 import {db, schema} from '../db/index.ts'
 import {isConnected, sendCommand} from './hub.ts'
 
-export type TaskKind = 'setup' | 'agentUpdate' | 'provision' | 'deploy' | 'componentAction' | 'removeDeployment'
+export type TaskKind = 'setup' | 'agentUpdate' | 'provision' | 'deploy' | 'componentAction' | 'removeDeployment' | 'tunnel'
 
 export async function serverBusy(serverId: string) {
   const [busy] = await db

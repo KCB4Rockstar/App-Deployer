@@ -375,6 +375,14 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
+	case "applyTunnel":
+		if m.Args.ApplyTunnel == nil {
+			sendLive(result(m.ID, errors.New("applyTunnel without its arguments")))
+			return
+		}
+		spec := *m.Args.ApplyTunnel
+		log.Info("applying tunnel", "names", len(spec.Proxies), "adopt", spec.Adopt)
+		startTask(m.ID, log, func(out io.Writer) error { return applyTunnel(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
 	case "pm2Action":
 		if m.Args.Pm2Action == nil {
 			sendLive(result(m.ID, errors.New("pm2Action without its arguments")))

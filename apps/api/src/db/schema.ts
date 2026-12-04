@@ -41,6 +41,13 @@ export const servers = pgTable(
   {
     id: id(),
     name: text('name').notNull(),
+    /**
+     * droplet: a cloud server with a public IP; its sites are reached through DNS A records.
+     * local: a machine at a client's site, behind their router. Reached only through the frp tunnel (tunnels).
+     */
+    kind: text('kind', {enum: ['droplet', 'local']}).notNull().default('droplet'),
+    /** For a local server: where it is (the client's premises), free text. */
+    location: text('location'),
     providerId: uuid('provider_id').references(() => providers.id, {onDelete: 'set null'}),
     externalId: text('external_id'), // droplet id etc.
     region: text('region'),
@@ -183,7 +190,7 @@ export const deploymentComponents = pgTable(
 export const sharedSettings = pgTable(
   'shared_settings',
   {
-    scope: text('scope', {enum: ['env', 'registry', 'backup', 'alerts']}).notNull(),
+    scope: text('scope', {enum: ['env', 'registry', 'backup', 'alerts', 'tunnel']}).notNull(),
     key: text('key').notNull(),
     valueEnc: text('value_enc').notNull(),
     secret: boolean('secret').notNull().default(true),
@@ -539,4 +546,27 @@ export const logCursors = pgTable(
     updatedAt: timestamp('updated_at', {withTimezone: true}).notNull().defaultNow(),
   },
   (t) => [primaryKey({columns: [t.serverId, t.key]})],
+)
+
+/**
+ * A name published through the frp tunnel from a local server: https://<name>.remote.varion.one goes to the front end on
+ * frontendPort and https://<name>api.remote.varion.one to the backend on backendPort. Names are global (frps refuses
+ * a second client with the same one). Several tunnels can share a server, one per client there, each with its own
+ * ports. The server's agent runs one frpc with every tunnel of its server.
+ */
+export const tunnels = pgTable(
+  'tunnels',
+  {
+    id: id(),
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'cascade'}),
+    name: text('name').notNull(),
+    clientId: uuid('client_id').references(() => clients.id, {onDelete: 'set null'}),
+    frontendPort: integer('frontend_port').notNull(),
+    backendPort: integer('backend_port').notNull(),
+    createdBy: text('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('tunnels_name').on(t.name), index('tunnels_server').on(t.serverId)],
 )

@@ -14,82 +14,135 @@ const emit = defineEmits<{registered: []}>()
 
 const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query(), enabled: open})
 const doProvider = computed(() => providers.data.value?.find((p) => p.kind === 'digitalocean' && p.hasToken))
+const kind = ref<'droplet' | 'local'>('droplet')
 const droplets = useQuery({
   queryKey: computed(() => ['providers.droplets', doProvider.value?.id]),
   queryFn: () => trpc.providers.droplets.query({id: doProvider.value!.id}),
-  enabled: computed(() => open.value && !!doProvider.value),
+  enabled: computed(() => open.value && !!doProvider.value && kind.value === 'droplet'),
 })
 
-const form = ref({name: '', publicIp: '', externalId: '', region: ''})
-const result = ref<{installCommand: string} | null>(null)
+const form = ref({name: '', publicIp: '', externalId: '', region: '', location: ''})
+const os = ref<'linux' | 'windows'>('linux')
+const result = ref<{installCommand: string; windowsInstallCommand: string} | null>(null)
 
 watch(open, (v) => {
   if (v) {
-    form.value = {name: '', publicIp: '', externalId: '', region: ''}
+    form.value = {name: '', publicIp: '', externalId: '', region: '', location: ''}
+    kind.value = 'droplet'
+    os.value = 'linux'
     result.value = null
     register.reset()
   }
 })
 
 function pick(d: {id: string; name: string; publicIp: string | null; region: string}) {
-  form.value = {name: d.name, publicIp: d.publicIp ?? '', externalId: d.id, region: d.region}
+  form.value = {...form.value, name: d.name, publicIp: d.publicIp ?? '', externalId: d.id, region: d.region}
 }
 
 const register = useMutation({
   mutationFn: () =>
     trpc.servers.register.mutate({
       name: form.value.name.trim(),
-      publicIp: form.value.publicIp.trim(),
-      ...(form.value.externalId ? {externalId: form.value.externalId, providerId: doProvider.value?.id} : {}),
-      ...(form.value.region ? {region: form.value.region} : {}),
+      kind: kind.value,
+      ...(kind.value === 'local'
+        ? {location: form.value.location.trim() || undefined}
+        : {
+            publicIp: form.value.publicIp.trim(),
+            ...(form.value.externalId ? {externalId: form.value.externalId, providerId: doProvider.value?.id} : {}),
+            ...(form.value.region ? {region: form.value.region} : {}),
+          }),
     }),
   onSuccess: (r) => {
     result.value = r
     emit('registered')
   },
 })
+const tab = 'rounded-md px-3 py-1.5 text-sm'
 </script>
 
 <template>
   <Modal v-model:open="open" :title="result ? 'Install the agent' : 'Register a server'" wide>
     <div v-if="result" class="space-y-3">
-      <p class="text-sm">Run this on the server as a user with sudo. The token is shown only once.</p>
-      <CopyBlock :text="result.installCommand" />
-      <p class="text-xs text-fg-muted">
-        The agent runs as a systemd service, connects out to this dashboard, and only reads: system stats,
-        <code class="font-mono">pm2 jlist</code> and <code class="font-mono">/etc/nginx/sites-enabled</code>. It doesn't change pm2, nginx or anything else.
-      </p>
+      <template v-if="kind === 'local'">
+        <div class="flex gap-1">
+          <button type="button" :class="[tab, os === 'linux' ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']" @click="os = 'linux'">Ubuntu</button>
+          <button type="button" :class="[tab, os === 'windows' ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']" @click="os = 'windows'">Windows</button>
+        </div>
+        <template v-if="os === 'linux'">
+          <p class="text-sm">Run this on the machine as a user with sudo. The token is shown only once.</p>
+          <CopyBlock :text="result.installCommand" />
+        </template>
+        <template v-else>
+          <p class="text-sm">
+            Run this in PowerShell <span class="font-medium">as Administrator</span>. It turns on WSL if needed (that can ask for a restart; run it again
+            afterwards), creates its own Ubuntu called <code class="font-mono">vec</code>, and installs the agent inside it. The token is shown only once.
+          </p>
+          <CopyBlock :text="result.windowsInstallCommand" />
+        </template>
+        <p class="text-xs text-fg-muted">
+          The agent only connects out, to this dashboard. Once it's online, add the client's tunnel name on the server's page: the agent installs the
+          tunnel and publishes it. Tunnels already set up by hand show there too, with a button to take them over.
+        </p>
+      </template>
+      <template v-else>
+        <p class="text-sm">Run this on the server as a user with sudo. The token is shown only once.</p>
+        <CopyBlock :text="result.installCommand" />
+        <p class="text-xs text-fg-muted">
+          The agent runs as a systemd service, connects out to this dashboard, and only reads: system stats,
+          <code class="font-mono">pm2 jlist</code> and <code class="font-mono">/etc/nginx/sites-enabled</code>. It doesn't change pm2, nginx or anything else.
+        </p>
+      </template>
       <div class="flex justify-end"><Button @click="open = false">Done</Button></div>
     </div>
 
     <form v-else class="space-y-4" @submit.prevent="register.mutate()">
-      <div v-if="droplets.data.value?.length" class="space-y-1.5">
-        <p class="text-xs font-medium text-fg-muted">Pick a droplet from {{ doProvider?.name }}</p>
-        <div class="max-h-48 overflow-y-auto rounded-md border border-border">
-          <button
-            v-for="d in droplets.data.value"
-            :key="d.id"
-            type="button"
-            :disabled="d.registered"
-            :class="[
-              'flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2 text-left text-sm last:border-0',
-              d.registered ? 'opacity-50' : 'hover:bg-muted',
-              form.externalId === d.id && 'bg-muted',
-            ]"
-            @click="pick(d)"
-          >
-            <span class="font-medium">{{ d.name }}</span>
-            <span class="flex items-center gap-2 text-xs text-fg-muted">
-              <span class="font-mono">{{ d.publicIp }}</span>{{ d.region }}
-              <Badge v-if="d.registered">registered</Badge>
-            </span>
-          </button>
-        </div>
+      <div class="flex gap-1">
+        <button type="button" :class="[tab, kind === 'droplet' ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']" @click="kind = 'droplet'">
+          Cloud server
+        </button>
+        <button type="button" :class="[tab, kind === 'local' ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']" @click="kind = 'local'">
+          Local server at a client's site
+        </button>
       </div>
-      <p v-else-if="droplets.isLoading.value" class="text-xs text-fg-muted">Loading droplets…</p>
 
-      <Field label="Name" hint="Shown everywhere in the dashboard, e.g. VEC-Realm-1."><Input v-model="form.name" /></Field>
-      <Field label="Public IP" hint="Optional. The agent reports it when it connects. Used to match DNS records to this server.">
+      <template v-if="kind === 'droplet'">
+        <div v-if="droplets.data.value?.length" class="space-y-1.5">
+          <p class="text-xs font-medium text-fg-muted">Pick a droplet from {{ doProvider?.name }}</p>
+          <div class="max-h-48 overflow-y-auto rounded-md border border-border">
+            <button
+              v-for="d in droplets.data.value"
+              :key="d.id"
+              type="button"
+              :disabled="d.registered"
+              :class="[
+                'flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2 text-left text-sm last:border-0',
+                d.registered ? 'opacity-50' : 'hover:bg-muted',
+                form.externalId === d.id && 'bg-muted',
+              ]"
+              @click="pick(d)"
+            >
+              <span class="font-medium">{{ d.name }}</span>
+              <span class="flex items-center gap-2 text-xs text-fg-muted">
+                <span class="font-mono">{{ d.publicIp }}</span>{{ d.region }}
+                <Badge v-if="d.registered">registered</Badge>
+              </span>
+            </button>
+          </div>
+        </div>
+        <p v-else-if="droplets.isLoading.value" class="text-xs text-fg-muted">Loading droplets…</p>
+      </template>
+      <p v-else class="text-sm text-fg-muted">
+        A machine at the client's premises, behind their router. It's reached only through the tunnel, so it needs no public IP or DNS records. Ubuntu or
+        Windows.
+      </p>
+
+      <Field label="Name" :hint="kind === 'local' ? 'Shown everywhere in the dashboard, e.g. ACME-Store-PC.' : 'Shown everywhere in the dashboard, e.g. VEC-Realm-1.'">
+        <Input v-model="form.name" />
+      </Field>
+      <Field v-if="kind === 'local'" label="Location" hint="Optional. Where the machine is, e.g. the client and branch.">
+        <Input v-model="form.location" />
+      </Field>
+      <Field v-else label="Public IP" hint="Optional. The agent reports it when it connects. Used to match DNS records to this server.">
         <Input v-model="form.publicIp" mono placeholder="203.0.113.10" />
       </Field>
       <p v-if="register.error.value" class="text-sm text-bad">{{ errorMessage(register.error.value) }}</p>

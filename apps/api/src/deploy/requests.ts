@@ -147,6 +147,18 @@ async function hostOwners() {
     .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .innerJoin(schema.components, eq(schema.components.id, schema.domainAliases.componentId))
   for (const a of aliases) owners.set(a.hostname.toLowerCase(), {codename: a.codename, component: a.component})
+  // Local servers: <name>.<tunnel domain> and <name>api.<tunnel domain> belong to the tunnel's client.
+  const {tunnelSettings, tunnelHosts} = await import('./tunnels.ts')
+  const tunnelDomain = (await tunnelSettings()).domain
+  const tunnelRows = await db
+    .select({name: schema.tunnels.name, codename: schema.clients.codename})
+    .from(schema.tunnels)
+    .innerJoin(schema.clients, eq(schema.clients.id, schema.tunnels.clientId))
+  for (const t of tunnelRows) {
+    const h = tunnelHosts(t.name, tunnelDomain)
+    owners.set(h.front, {codename: t.codename, component: null})
+    owners.set(h.api, {codename: t.codename, component: null})
+  }
   return (host: string) => {
     const h = host.toLowerCase()
     const known = owners.get(h)

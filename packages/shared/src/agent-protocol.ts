@@ -16,6 +16,8 @@ export const HostFacts = z.object({
   cpus: z.number().int(),
   memTotalBytes: z.number(),
   publicIp: z.string().nullable(),
+  /** Running in WSL on a Windows machine (agents from 0.10.0). */
+  wsl: z.boolean().optional(),
 })
 export type HostFacts = z.infer<typeof HostFacts>
 
@@ -120,8 +122,35 @@ export const Inventory = z.object({
   setup: z.array(SetupCheck).optional(),
   /** Containers of deployments run by the agent. Missing from agents older than 0.3.0. */
   deployments: z.array(DeployedContainer).optional(),
+  /** The frp tunnel the agent runs (vec-tunnel) and any older tunnels found on the machine. From 0.10.0. */
+  tunnel: z.lazy(() => TunnelStatus).optional(),
 })
 export type Inventory = z.infer<typeof Inventory>
+
+/**
+ * The tunnel on a local server. `proxies` comes from frpc's own status page (127.0.0.1 only): one entry per published
+ * name, `running` once frps has accepted it. `legacy` lists tunnels installed by hand with vec-core-admin/tunnel
+ * (systemd units varion-tunnel-<name>), which applyTunnel can take over.
+ */
+export const TunnelStatus = z.object({
+  frpcVersion: z.string().nullable(),
+  /** vec-tunnel is installed and its service is active. */
+  active: z.boolean(),
+  error: z.string().nullable(),
+  proxies: z.array(
+    z.object({name: z.string(), status: z.string(), error: z.string(), localAddr: z.string(), remoteAddr: z.string()}),
+  ),
+  legacy: z.array(
+    z.object({
+      unit: z.string(),
+      name: z.string(),
+      frontendPort: z.number().int().nullable(),
+      backendPort: z.number().int().nullable(),
+      active: z.boolean(),
+    }),
+  ),
+})
+export type TunnelStatus = z.infer<typeof TunnelStatus>
 
 /** Output from a running command, sent in chunks as it is produced. */
 export const CommandOutput = z.object({
@@ -170,6 +199,7 @@ export const CommandName = z.enum([
   'listImages',
   'setControlUrls',
   'readRequestStats',
+  'applyTunnel',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -370,6 +400,31 @@ export const RequestStats = z.object({
 })
 export type RequestStats = z.infer<typeof RequestStats>
 
+/**
+ * applyTunnel (agents from 0.10.0): makes vec-tunnel publish exactly these proxies. Installs frpc first if it isn't
+ * there or is another version: frp's release archive from GitHub, which must match `sha256` (frp's published checksum
+ * for this server's architecture). `adopt` names older
+ * varion-tunnel-<name> units to stop and disable first, so their names can move to vec-tunnel. No proxies: vec-tunnel
+ * is stopped and removed.
+ */
+export const TunnelName = z.string().regex(/^[a-z0-9]([a-z0-9-]{0,58}[a-z0-9])?$/)
+export const ApplyTunnel = z.object({
+  frpcVersion: z.string().regex(/^\d+\.\d+\.\d+$/),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  server: z.string().regex(/^[a-z0-9.-]+$/),
+  serverPort: z.number().int().min(1).max(65535),
+  token: z.string().min(1).max(200),
+  proxies: z.array(
+    z.object({
+      name: z.string().regex(/^[a-z0-9-]{1,70}$/),
+      subdomain: z.string().regex(/^[a-z0-9-]{1,63}$/),
+      localPort: z.number().int().min(1).max(65535),
+    }),
+  ),
+  adopt: z.array(z.string().regex(/^varion-tunnel-[a-z0-9-]{1,60}$/)),
+})
+export type ApplyTunnel = z.infer<typeof ApplyTunnel>
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -388,6 +443,7 @@ export const CommandArgs = z.object({
   readRequestStats: ReadRequestStats.optional(),
   unpackFiles: UnpackFiles.optional(),
   readErrorLogs: ReadErrorLogs.optional(),
+  applyTunnel: ApplyTunnel.optional(),
   /**
    * setControlUrls (agents from 0.8.0): the control plane's addresses, tried in order at each reconnect. Used before
    * the dashboard moves to a new address: the new one first, the current one after it.

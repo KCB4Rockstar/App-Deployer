@@ -20,6 +20,7 @@ import {errorsRouter} from './errors.ts'
 import {cleanupRouter} from './cleanup.ts'
 import {auditRouter} from './audit.ts'
 import {tasksRouter} from './tasks.ts'
+import {tunnelsRouter} from './tunnels.ts'
 
 export const appRouter = router({
   servers: serversRouter,
@@ -39,6 +40,7 @@ export const appRouter = router({
   errors: errorsRouter,
   cleanup: cleanupRouter,
   tasks: tasksRouter,
+  tunnels: tunnelsRouter,
   auditLog: auditRouter,
 
   me: protectedProcedure.query(async ({ctx}) => {

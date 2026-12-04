@@ -108,7 +108,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
 </script>
 
 <template>
-  <PageHeader title="Servers" description="Each server runs vec-agent, which reports its health, pm2 processes and nginx sites.">
+  <PageHeader title="Servers" description="Cloud servers and local servers at client sites. Each runs vec-agent, which reports its health, apps and sites.">
     <Button @click="registering = true"><Plus class="size-4" />Register server</Button>
   </PageHeader>
 
@@ -220,6 +220,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
         >
           <td class="px-4 py-2.5">
             <span class="font-medium">{{ s.name }}</span>
+            <Badge v-if="s.kind === 'local'" class="ml-2" :title="s.location ?? undefined">local{{ s.facts?.wsl ? ' · Windows' : '' }}</Badge>
             <Badge v-if="s.setupPending" tone="warn" class="ml-2">needs setup</Badge>
             <Badge v-if="s.agentUpdateAvailable" class="ml-2">agent update</Badge>
           </td>
@@ -227,7 +228,10 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
             <AgentStatus :status="s.agentStatus" />
             <span v-if="s.agentVersion" class="tabular ml-1.5 text-xs text-fg-muted">v{{ s.agentVersion }}</span>
           </td>
-          <td class="px-4 py-2.5 font-mono text-xs">{{ s.publicIp ?? '—' }}</td>
+          <td class="px-4 py-2.5 font-mono text-xs">
+            <span v-if="s.kind === 'local'" class="font-sans text-fg-muted">{{ s.location ?? 'tunnel' }}</span>
+            <template v-else>{{ s.publicIp ?? '—' }}</template>
+          </td>
           <td class="px-4 py-2.5 text-fg-muted">{{ s.facts?.os ?? '—' }}</td>
           <td class="tabular px-4 py-2.5 text-right">
             <template v-if="s.heartbeat && s.facts">

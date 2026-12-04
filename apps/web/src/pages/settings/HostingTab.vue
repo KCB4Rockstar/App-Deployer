@@ -9,6 +9,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Field from '@/components/ui/Field.vue'
+import TunnelSettings from '@/components/TunnelSettings.vue'
 
 const q = useQuery({queryKey: ['servers.hosting'], queryFn: () => trpc.servers.hosting.query(), refetchInterval: 30_000})
 const url = ref('')
@@ -28,6 +29,8 @@ function confirmPoint() {
         <dd class="font-mono text-xs">{{ q.data.value.agentUrl }}</dd>
       </dl>
     </Card>
+
+    <TunnelSettings />
 
     <Card
       title="Moving the dashboard to a new address"

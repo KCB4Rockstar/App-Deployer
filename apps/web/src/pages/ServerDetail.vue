@@ -19,6 +19,7 @@ import RangeSwitch from '@/components/RangeSwitch.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
 import RequestBreakdown from '@/components/RequestBreakdown.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
+import TunnelPanel from '@/components/TunnelPanel.vue'
 
 const props = defineProps<{id: string}>()
 const usageHours = ref<6 | 24 | 168 | 720>(24)
@@ -59,6 +60,10 @@ const remove = useMutation({
   },
 })
 
+/** Local servers don't get Caddy or the shared Meilisearch yet: they're reached through the tunnel, not ports 80/443. */
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker'])
+const setupChecks = computed(() => (s.value?.kind === 'local' ? inv.value?.setup?.filter((c) => LOCAL_STEPS.has(c.step)) : inv.value?.setup))
+
 const sortedPm2 = computed(() => [...(inv.value?.pm2 ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
 const sortedSites = computed(() =>
   [...(inv.value?.nginx ?? [])].sort((a, b) => (a.serverNames[0] ?? '').localeCompare(b.serverNames[0] ?? '')),
@@ -67,7 +72,14 @@ const sortedSites = computed(() =>
 
 <template>
   <template v-if="s">
-    <PageHeader :title="s.name" :description="s.facts ? `${s.facts.os} · ${s.facts.cpus} vCPU · ${bytes(s.facts.memTotalBytes)} RAM` : undefined">
+    <PageHeader
+      :title="s.name"
+      :description="
+        [s.kind === 'local' ? `Local server${s.location ? ` at ${s.location}` : ''}${s.facts?.wsl ? ' (Windows, in WSL)' : ''}` : null, s.facts ? `${s.facts.os} · ${s.facts.cpus} vCPU · ${bytes(s.facts.memTotalBytes)} RAM` : null]
+          .filter(Boolean)
+          .join(' · ') || undefined
+      "
+    >
       <template #crumbs><RouterLink to="/servers" class="text-xs text-fg-muted hover:text-fg">Servers /</RouterLink></template>
       <Button variant="secondary" :loading="refresh.isPending.value" :disabled="s.agentStatus !== 'online'" @click="refresh.mutate()">
         <RefreshCw class="size-4" />Refresh inventory
@@ -111,13 +123,17 @@ const sortedSites = computed(() =>
       class="mb-6"
       :server-id="s.id"
       :online="s.connected"
-      :setup="inv?.setup"
+      :setup="setupChecks"
       :agent-version="s.agentVersion"
       :latest-agent-version="s.latestAgentVersion"
       :agent-update-available="s.agentUpdateAvailable"
       :agent-can-self-update="s.agentCanSelfUpdate"
       :manual-update-command="s.manualUpdateCommand"
     />
+
+    <div v-if="s.kind === 'local' || inv?.tunnel" class="mb-6">
+      <TunnelPanel :server-id="s.id" :online="s.connected" />
+    </div>
 
     <Card v-if="s.agentStatus !== 'never_connected'" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">
       <template #actions><RangeSwitch v-model="usageHours" /></template>

@@ -92,6 +92,7 @@ func collectFacts(ctx context.Context) HostFacts {
 		CPUs:          runtime.NumCPU(),
 		MemTotalBytes: total,
 		PublicIP:      publicIP(ctx),
+		WSL:           isWSL(),
 	}
 }
 
@@ -149,4 +150,12 @@ func collectHeartbeat() Heartbeat {
 		hb.Disks = append(hb.Disks, DiskUsage{Mount: m, TotalBytes: size, UsedBytes: size - free})
 	}
 	return hb
+}
+
+// isWSL: the agent runs inside WSL on a Windows machine (a local server installed with install.ps1).
+func isWSL() bool {
+	if _, err := os.Stat("/proc/sys/fs/binfmt_misc/WSLInterop"); err == nil {
+		return true
+	}
+	return strings.Contains(strings.ToLower(readFirstLine("/proc/sys/kernel/osrelease")), "microsoft")
 }

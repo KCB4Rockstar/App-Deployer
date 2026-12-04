@@ -15,6 +15,7 @@ type HostFacts struct {
 	CPUs          int     `json:"cpus"`
 	MemTotalBytes uint64  `json:"memTotalBytes"`
 	PublicIP      *string `json:"publicIp"`
+	WSL           bool    `json:"wsl"` // running in WSL on a Windows machine
 }
 
 type Hello struct {
@@ -85,6 +86,7 @@ type Inventory struct {
 	Meilisearch MeiliInfo           `json:"meilisearch"`
 	Setup       []SetupCheck        `json:"setup"`
 	Deployments []DeployedContainer `json:"deployments"`
+	Tunnel      *TunnelStatus       `json:"tunnel,omitempty"` // local servers only (tunnel.go)
 }
 
 type DeployedContainer struct {
@@ -147,6 +149,7 @@ type commandArgs struct {
 	PackFiles        *packDeployedFilesSpec `json:"packFiles"`
 	UnpackFiles      *unpackFilesSpec       `json:"unpackFiles"`
 	ReadErrorLogs    *readLogsSpec          `json:"readErrorLogs"`
+	ApplyTunnel      *applyTunnelSpec       `json:"applyTunnel"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

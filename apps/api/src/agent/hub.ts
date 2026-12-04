@@ -125,6 +125,12 @@ export async function startAgentHub(port: number) {
     const base = env.AGENT_PUBLIC_URL.replace(/^ws/, 'http').replace(/\/agent\/ws$/, '')
     reply.type('text/x-shellscript').send(script.replaceAll('__CONTROL_PLANE__', base))
   })
+  // Windows machines at a client's site: sets up WSL with its own Ubuntu and runs install.sh inside it.
+  app.get('/agent/install.ps1', async (_req, reply) => {
+    const script = await readFile(new URL('install.ps1', agentDir), 'utf8')
+    const base = env.AGENT_PUBLIC_URL.replace(/^ws/, 'http').replace(/\/agent\/ws$/, '')
+    reply.type('text/plain; charset=utf-8').send(script.replaceAll('__CONTROL_PLANE__', base))
+  })
   app.get<{Params: {arch: string}}>('/agent/download/:arch', async (req, reply) => {
     if (!['amd64', 'arm64'].includes(req.params.arch)) return reply.code(404).send()
     try {

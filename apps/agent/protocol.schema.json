@@ -46,6 +46,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "wsl": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -401,6 +404,114 @@
               ],
               "additionalProperties": false
             }
+          },
+          "tunnel": {
+            "type": "object",
+            "properties": {
+              "frpcVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "proxies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "localAddr": {
+                      "type": "string"
+                    },
+                    "remoteAddr": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "status",
+                    "error",
+                    "localAddr",
+                    "remoteAddr"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "legacy": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "unit": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "frontendPort": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "backendPort": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "active": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "unit",
+                    "name",
+                    "frontendPort",
+                    "backendPort",
+                    "active"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "frpcVersion",
+              "active",
+              "error",
+              "proxies",
+              "legacy"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -543,7 +654,8 @@
               "readErrorLogs",
               "listImages",
               "setControlUrls",
-              "readRequestStats"
+              "readRequestStats",
+              "applyTunnel"
             ]
           },
           "args": {
@@ -1015,6 +1127,77 @@
                 },
                 "required": [
                   "sources"
+                ],
+                "additionalProperties": false
+              },
+              "applyTunnel": {
+                "type": "object",
+                "properties": {
+                  "frpcVersion": {
+                    "type": "string",
+                    "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "server": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9.-]+$"
+                  },
+                  "serverPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "proxies": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9-]{1,70}$"
+                        },
+                        "subdomain": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9-]{1,63}$"
+                        },
+                        "localPort": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 65535
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "subdomain",
+                        "localPort"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "adopt": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^varion-tunnel-[a-z0-9-]{1,60}$"
+                    }
+                  }
+                },
+                "required": [
+                  "frpcVersion",
+                  "sha256",
+                  "server",
+                  "serverPort",
+                  "token",
+                  "proxies",
+                  "adopt"
                 ],
                 "additionalProperties": false
               },

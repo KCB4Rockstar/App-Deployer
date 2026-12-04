@@ -41,7 +41,7 @@ export async function sharedEnv(): Promise<Record<string, string>> {
   return Object.fromEntries(rows.map((r) => [r.key, decryptSecret(r.valueEnc)]))
 }
 
-export async function setShared(scope: 'env' | 'registry' | 'backup' | 'alerts', key: string, value: string, secret: boolean, by: string) {
+export async function setShared(scope: 'env' | 'registry' | 'backup' | 'alerts' | 'tunnel', key: string, value: string, secret: boolean, by: string) {
   const values = {scope, key, valueEnc: encryptSecret(value), secret, updatedBy: by, updatedAt: new Date()}
   await db
     .insert(schema.sharedSettings)
@@ -49,7 +49,7 @@ export async function setShared(scope: 'env' | 'registry' | 'backup' | 'alerts',
     .onConflictDoUpdate({target: [schema.sharedSettings.scope, schema.sharedSettings.key], set: values})
 }
 
-export async function removeShared(scope: 'env' | 'registry' | 'backup' | 'alerts', key: string) {
+export async function removeShared(scope: 'env' | 'registry' | 'backup' | 'alerts' | 'tunnel', key: string) {
   await db
     .delete(schema.sharedSettings)
     .where(and(eq(schema.sharedSettings.scope, scope), eq(schema.sharedSettings.key, key)))
