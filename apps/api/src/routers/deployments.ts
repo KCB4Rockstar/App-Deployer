@@ -140,6 +140,20 @@ export const deploymentsRouter = router({
     }))
   }),
 
+  /** A client's display name. The codename stays: it's in its hostnames, containers, databases and tunnel. */
+  rename: protectedProcedure
+    .input(z.object({codename: z.string(), displayName: z.string().trim().min(1).max(100)}))
+    .mutation(async ({ctx, input}) => {
+      const [row] = await db
+        .update(schema.clients)
+        .set({displayName: input.displayName})
+        .where(eq(schema.clients.codename, input.codename))
+        .returning({id: schema.clients.id})
+      if (!row) throw new TRPCError({code: 'NOT_FOUND'})
+      await audit(ctx.user, 'client.rename', `client:${input.codename}`, {displayName: input.displayName}, ctx.ip)
+      return {ok: true}
+    }),
+
   get: protectedProcedure.input(z.object({codename: z.string()})).query(async ({input}) => {
     const [row] = await db
       .select({id: schema.deployments.id})

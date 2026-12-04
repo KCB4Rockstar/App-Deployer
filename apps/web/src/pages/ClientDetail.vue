@@ -3,7 +3,7 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {ExternalLink, Eye, EyeOff, Play, RotateCw, Square, Trash2, Rocket, Undo2, Truck} from 'lucide-vue-next'
+import {ExternalLink, Eye, EyeOff, Pencil, Play, RotateCw, Square, Trash2, Rocket, Undo2, Truck} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, duration} from '@/lib/format'
 import {taskLabel, taskTone} from '@/lib/tasks'
@@ -26,6 +26,23 @@ const props = defineProps<{codename: string}>()
 const route = useRoute()
 const router = useRouter()
 const qc = useQueryClient()
+
+// Rename: only the display name. The codename stays (it's in the hostnames, containers, databases and tunnel).
+const renaming = ref(false)
+const newName = ref('')
+const rename = useMutation({
+  mutationFn: () => trpc.deployments.rename.mutate({codename: props.codename, displayName: newName.value.trim()}),
+  onSuccess: () => {
+    renaming.value = false
+    void qc.invalidateQueries({queryKey: ['deployments.get', props.codename]})
+    void qc.invalidateQueries({queryKey: ['deployments.list']})
+  },
+})
+function openRename(current: string) {
+  newName.value = current
+  rename.reset()
+  renaming.value = true
+}
 
 const busy = ref(false) // a task is running; set from `tasks` below
 const d = useQuery({
@@ -247,7 +264,18 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
     <PageHeader :title="d.data.value.client.displayName" :description="`${d.data.value.client.codename} · created ${ago(d.data.value.createdAt)}`">
       <template #crumbs><RouterLink to="/clients" class="text-xs text-fg-muted hover:text-fg">Clients /</RouterLink></template>
       <Badge :tone="statusTone(d.data.value.status)">{{ d.data.value.status }}</Badge>
+      <Button variant="secondary" size="icon" aria-label="Rename" title="Rename" @click="openRename(d.data.value.client.displayName)"><Pencil class="size-4" /></Button>
     </PageHeader>
+    <Modal v-model:open="renaming" title="Rename client" :description="`The display name only. The codename ${d.data.value.client.codename} stays, with its addresses, containers and databases.`">
+      <form class="space-y-4" @submit.prevent="rename.mutate()">
+        <Input v-model="newName" aria-label="Display name" />
+        <p v-if="rename.error.value" class="text-sm text-bad">{{ errorMessage(rename.error.value) }}</p>
+        <div class="flex justify-end gap-2">
+          <Button variant="secondary" @click="renaming = false">Cancel</Button>
+          <Button type="submit" :loading="rename.isPending.value" :disabled="!newName.trim()">Save</Button>
+        </div>
+      </form>
+    </Modal>
 
     <div class="grid gap-6 lg:grid-cols-3">
       <div class="space-y-6 lg:col-span-2">

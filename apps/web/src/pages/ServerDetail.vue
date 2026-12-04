@@ -2,7 +2,7 @@
 import {computed, ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {RefreshCw, KeyRound, Trash2} from 'lucide-vue-next'
+import {RefreshCw, KeyRound, Pencil, Trash2} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, bytes, duration, pct} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
@@ -12,6 +12,8 @@ import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Empty from '@/components/ui/Empty.vue'
 import Modal from '@/components/ui/Modal.vue'
+import Input from '@/components/ui/Input.vue'
+import Field from '@/components/ui/Field.vue'
 import CopyBlock from '@/components/ui/CopyBlock.vue'
 import ServerSetup from '@/components/ServerSetup.vue'
 import ServerUsage from '@/components/ServerUsage.vue'
@@ -52,6 +54,23 @@ const rotate = useMutation({
 const tokenOpen = computed({get: () => !!newToken.value, set: (v) => !v && (newToken.value = null)})
 
 const confirmRemove = ref(false)
+
+// Rename: the name (and a local server's location) are only labels; nothing on the server changes.
+const renaming = ref(false)
+const renameForm = ref({name: '', location: ''})
+function openRename() {
+  renameForm.value = {name: s.value?.name ?? '', location: s.value?.location ?? ''}
+  rename.reset()
+  renaming.value = true
+}
+const rename = useMutation({
+  mutationFn: () =>
+    trpc.servers.rename.mutate({id: s.value!.id, name: renameForm.value.name.trim(), location: s.value?.kind === 'local' ? renameForm.value.location.trim() : undefined}),
+  onSuccess: () => {
+    renaming.value = false
+    for (const k of ['servers.get', 'servers.list', 'fleet.get', 'metrics.resources', 'servers.agents']) void qc.invalidateQueries({queryKey: [k]})
+  },
+})
 const remove = useMutation({
   mutationFn: () => trpc.servers.remove.mutate({id: props.id}),
   onSuccess: () => {
@@ -85,6 +104,7 @@ const sortedSites = computed(() =>
         <RefreshCw class="size-4" />Refresh inventory
       </Button>
       <Button variant="secondary" :loading="rotate.isPending.value" @click="rotate.mutate()"><KeyRound class="size-4" />New agent token</Button>
+      <Button variant="secondary" size="icon" aria-label="Rename" title="Rename" @click="openRename"><Pencil class="size-4" /></Button>
       <Button variant="danger" size="icon" aria-label="Remove server" title="Remove server" @click="confirmRemove = true"><Trash2 class="size-4" /></Button>
     </PageHeader>
     <p v-if="refresh.error.value" class="mb-4 text-sm text-bad">{{ errorMessage(refresh.error.value) }}</p>
@@ -238,6 +258,18 @@ const sortedSites = computed(() =>
 
     <Modal v-model:open="tokenOpen" title="New agent token" description="The previous token no longer works. Reinstall with this command (it updates the agent in place)." wide>
       <CopyBlock v-if="newToken" :text="newToken" />
+    </Modal>
+
+    <Modal v-model:open="renaming" title="Rename server" description="Only the dashboard's label changes. Nothing on the server is touched.">
+      <form class="space-y-4" @submit.prevent="rename.mutate()">
+        <Field label="Name"><Input v-model="renameForm.name" /></Field>
+        <Field v-if="s.kind === 'local'" label="Location" hint="Optional. Where the machine is, e.g. the client's office."><Input v-model="renameForm.location" /></Field>
+        <p v-if="rename.error.value" class="text-sm text-bad">{{ errorMessage(rename.error.value) }}</p>
+        <div class="flex justify-end gap-2">
+          <Button variant="secondary" @click="renaming = false">Cancel</Button>
+          <Button type="submit" :loading="rename.isPending.value" :disabled="!renameForm.name.trim()">Save</Button>
+        </div>
+      </form>
     </Modal>
 
     <Modal v-model:open="confirmRemove" :title="`Remove ${s.name}?`" description="This only removes it from the dashboard and revokes its agent token. Nothing on the server is touched; uninstall the agent there with: sudo vec-agent uninstall">

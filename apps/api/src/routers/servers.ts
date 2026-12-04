@@ -299,6 +299,20 @@ export const serversRouter = router({
     return {token, installCommand: installCommand(token), windowsInstallCommand: windowsInstallCommand(token)}
   }),
 
+  /** The name is only a label (everything refers to a server by its id), so renaming changes nothing on the server. */
+  rename: protectedProcedure
+    .input(z.object({id: z.string().uuid(), name: z.string().trim().min(1).max(64), location: z.string().trim().max(120).nullish()}))
+    .mutation(async ({ctx, input}) => {
+      const [old] = await db.select({name: schema.servers.name, location: schema.servers.location}).from(schema.servers).where(eq(schema.servers.id, input.id))
+      if (!old) throw new TRPCError({code: 'NOT_FOUND'})
+      const [clash] = await db.select({id: schema.servers.id}).from(schema.servers).where(eq(schema.servers.name, input.name))
+      if (clash && clash.id !== input.id) throw new TRPCError({code: 'CONFLICT', message: `Another server is already called ${input.name}.`})
+      const location = input.location === undefined ? old.location : input.location || null
+      await db.update(schema.servers).set({name: input.name, location}).where(eq(schema.servers.id, input.id))
+      await audit(ctx.user, 'server.rename', `server:${input.id}`, {from: old.name, to: input.name, location}, ctx.ip)
+      return {ok: true}
+    }),
+
   remove: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const [row] = await db.delete(schema.servers).where(eq(schema.servers.id, input.id)).returning({name: schema.servers.name})
     await audit(ctx.user, 'server.remove', `server:${input.id}`, {name: row?.name}, ctx.ip)
