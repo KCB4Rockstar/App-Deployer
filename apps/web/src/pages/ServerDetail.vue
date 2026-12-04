@@ -16,10 +16,13 @@ import CopyBlock from '@/components/ui/CopyBlock.vue'
 import ServerSetup from '@/components/ServerSetup.vue'
 import ServerUsage from '@/components/ServerUsage.vue'
 import RangeSwitch from '@/components/RangeSwitch.vue'
+import RequestUsage from '@/components/RequestUsage.vue'
+import RequestBreakdown from '@/components/RequestBreakdown.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
 
 const props = defineProps<{id: string}>()
 const usageHours = ref<6 | 24 | 168 | 720>(24)
+const requestHours = ref<6 | 24 | 168 | 720>(24)
 /** Agents from 0.8.0 read the backends' error logs. */
 const logsOk = (v: string | null) => {
   const [major = 0, minor = 0] = (v ?? '0').split('.').map(Number)
@@ -119,6 +122,20 @@ const sortedSites = computed(() =>
     <Card v-if="s.agentStatus !== 'never_connected'" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">
       <template #actions><RangeSwitch v-model="usageHours" /></template>
       <ServerUsage :server-id="s.id" :name="s.name" :hours="usageHours" />
+    </Card>
+
+    <Card v-if="s.agentStatus !== 'never_connected'" title="Requests" description="From this server's access logs (Caddy and nginx), read every 2 minutes.">
+      <template #actions><RangeSwitch v-model="requestHours" /></template>
+      <RequestUsage :server-id="s.id" :hours="requestHours" :table="false" />
+    </Card>
+
+    <Card
+      v-if="s.agentStatus !== 'never_connected'"
+      title="Requests by client"
+      description="Every client and hostname this server answered for, over the same range. Click a column to sort."
+      flush
+    >
+      <RequestBreakdown :server-id="s.id" :hours="requestHours" />
     </Card>
 
     <section v-if="s.agentStatus !== 'never_connected'">

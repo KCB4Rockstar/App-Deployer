@@ -8,7 +8,7 @@ import {bytes, dateTime} from '@/lib/format'
 import AreaChart from '@/components/ui/AreaChart.vue'
 import Badge from '@/components/ui/Badge.vue'
 
-const props = defineProps<{hours: 6 | 24 | 168 | 720; client?: string; serverId?: string; clusterId?: string; compact?: boolean}>()
+const props = withDefaults(defineProps<{hours: 6 | 24 | 168 | 720; client?: string; serverId?: string; clusterId?: string; compact?: boolean; table?: boolean}>(), {table: true})
 const q = useQuery({
   queryKey: computed(() => ['metrics.requests', props.hours, props.client ?? '', props.serverId ?? '', props.clusterId ?? '']),
   queryFn: () => trpc.metrics.requests.query({hours: props.hours, client: props.client, serverId: props.serverId, clusterId: props.clusterId}),
@@ -17,7 +17,7 @@ const q = useQuery({
 const d = computed(() => q.data.value)
 const perMin = computed(() => (d.value ? d.value.stepSeconds / 60 : 5))
 const gapMs = computed(() => (d.value?.stepSeconds ?? 300) * 1000 * 2.5)
-const num = (v: number) => (v >= 10_000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v >= 10 ? String(Math.round(v)) : v.toFixed(1))
+const num = (v: number) => (v >= 10_000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v >= 10 || Number.isInteger(v) ? String(Math.round(v)) : v.toFixed(1))
 const rate = (v: number) => `${num(v)}/min`
 const ms = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`)
 const pct = (v: number) => (v < 0.001 ? '<0.1%' : `${(v * 100).toFixed(1)}%`)
@@ -96,7 +96,7 @@ const busier = (r: {perMinute: number; lastHourPerMinute: number}) => r.perMinut
       </div>
     </div>
 
-    <div v-if="d.top.length" class="-mx-4 overflow-x-auto">
+    <div v-if="d.top.length && table" class="-mx-4 overflow-x-auto">
       <table class="w-full text-sm">
         <thead class="border-y border-border text-left text-xs text-fg-muted">
           <tr>
