@@ -70,10 +70,13 @@ await app.register(fastifyTRPCPlugin, {
 // In development Vite serves the pages on 5173 and proxies /api and /trpc here instead.
 const webDist = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 if (existsSync(webDist + 'index.html')) {
-  await app.register(fastifyStatic, {root: webDist, wildcard: false, maxAge: '1h', index: false})
+  // Files are looked up on each request (wildcard), so a rebuild of the web app is served without a restart.
+  await app.register(fastifyStatic, {root: webDist, wildcard: true, maxAge: '1h', index: false})
   // Hashed assets are safe to cache forever; index.html must not be cached so new builds are picked up.
+  app.get('/', (_req, reply) => reply.header('cache-control', 'no-store').sendFile('index.html', webDist, {maxAge: 0}))
   app.setNotFoundHandler((req, reply) => {
-    if (req.method !== 'GET' || req.url.startsWith('/trpc') || req.url.startsWith('/api/'))
+    // A missing script or stylesheet is a 404, not the page: the browser would refuse to run HTML as a script.
+    if (req.method !== 'GET' || req.url.startsWith('/trpc') || req.url.startsWith('/api/') || req.url.startsWith('/assets/'))
       return reply.code(404).send({error: 'not found'})
     return reply.header('cache-control', 'no-store').sendFile('index.html', webDist, {maxAge: 0})
   })
