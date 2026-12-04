@@ -92,6 +92,22 @@ const remove = useMutation({
 const LOCAL_STEPS = new Set(['updates', 'swap', 'docker'])
 const setupChecks = computed(() => (s.value?.kind === 'local' ? inv.value?.setup?.filter((c) => LOCAL_STEPS.has(c.step)) : inv.value?.setup))
 
+/** Which found clients each pm2 app here serves (from DNS + nginx, the same list as the Clients page), by app name. */
+const discovery = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discovery.query({fresh: false})})
+const pm2Clients = computed(() => {
+  const m = new Map<string, string[]>()
+  for (const c of discovery.data.value?.result?.clients ?? [])
+    for (const h of c.hostnames) {
+      if (h.serverId !== props.id || !h.pm2) continue
+      const list = m.get(h.pm2.name) ?? []
+      if (!list.includes(c.codename)) m.set(h.pm2.name, [...list, c.codename])
+    }
+  // An app nginx doesn't reach (stopped, or an old copy) still belongs to the client of the same name with an address here.
+  for (const p of inv.value?.pm2 ?? [])
+    if (!m.has(p.name) && discovery.data.value?.result?.clients.some((c) => c.codename === p.name && c.hostnames.some((h) => h.serverId === props.id)))
+      m.set(p.name, [p.name])
+  return m
+})
 const sortedPm2 = computed(() => [...(inv.value?.pm2 ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
 const sortedSites = computed(() =>
   [...(inv.value?.nginx ?? [])].sort((a, b) => (a.serverNames[0] ?? '').localeCompare(b.serverNames[0] ?? '')),
@@ -228,7 +244,25 @@ const sortedSites = computed(() =>
           </thead>
           <tbody>
             <tr v-for="p in sortedPm2" :key="p.pmId" class="border-b border-border last:border-0">
-              <td class="px-4 py-2 font-medium">{{ p.name }}</td>
+              <td class="px-4 py-2 font-medium">
+                <RouterLink
+                  v-if="pm2Clients.get(p.name)?.length === 1"
+                  :to="{name: 'foundClient', params: {codename: pm2Clients.get(p.name)![0]}}"
+                  class="hover:underline"
+                  :title="`Open ${pm2Clients.get(p.name)![0]}'s client page`"
+                  >{{ p.name }}</RouterLink
+                >
+                <template v-else>
+                  {{ p.name }}
+                  <span v-if="pm2Clients.get(p.name)?.length" class="text-xs font-normal text-fg-muted">
+                    ·
+                    <template v-for="(c, i) in pm2Clients.get(p.name)" :key="c"
+                      ><RouterLink :to="{name: 'foundClient', params: {codename: c}}" class="hover:underline">{{ c }}</RouterLink
+                      ><template v-if="i < pm2Clients.get(p.name)!.length - 1">, </template></template
+                    >
+                  </span>
+                </template>
+              </td>
               <td class="px-4 py-2"><Badge :tone="p.status === 'online' ? 'ok' : 'bad'">{{ p.status }}</Badge></td>
               <td class="tabular px-4 py-2 font-mono text-xs">{{ p.port ?? '—' }}</td>
               <td class="px-4 py-2 font-mono text-xs text-fg-muted">{{ p.nodeVersion ?? '—' }}</td>
