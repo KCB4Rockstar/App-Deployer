@@ -190,6 +190,8 @@ async function probeProxied(url: string) {
 }
 
 /** The API address of each client still on pm2: live (DNS points at that server), proxied by nginx, not a dashboard deployment. */
+const pm2Answered = new Set<string>()
+
 async function pm2ApiHosts() {
   const {discoverClients} = await import('../routers/dns.ts')
   const {result, servers} = await discoverClients(false).catch(() => ({result: null, servers: []}))
@@ -300,6 +302,9 @@ async function checkClients(c: AlertConfig) {
   if (all.length > 2 && all.every(Boolean)) return
   for (const [i, t] of pm2Targets.entries()) {
     const key = `down:pm2:${t.codename}:${t.hostname}`
+    // pm2 clients that were down before (old ones left switched off) only count once they've answered.
+    if (!pm2Results[i]) pm2Answered.add(key)
+    else if (!pm2Answered.has(key)) continue
     await observe(
       c,
       'client_down',
