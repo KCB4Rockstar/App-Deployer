@@ -46,12 +46,18 @@ const refresh = useMutation({
   onSuccess: () => setTimeout(() => qc.invalidateQueries({queryKey: ['servers.get', props.id]}), 3000),
 })
 
-const newToken = ref<string | null>(null)
+const newToken = ref<{installCommand: string; windowsInstallCommand: string} | null>(null)
+// Ubuntu or Windows: a Windows machine runs the agent in WSL and is reinstalled from PowerShell.
+const tokenOs = ref<'linux' | 'windows'>('linux')
 const rotate = useMutation({
   mutationFn: () => trpc.servers.rotateToken.mutate({id: props.id}),
-  onSuccess: (r) => (newToken.value = r.installCommand),
+  onSuccess: (r) => {
+    tokenOs.value = s.value?.facts?.wsl ? 'windows' : 'linux'
+    newToken.value = r
+  },
 })
 const tokenOpen = computed({get: () => !!newToken.value, set: (v) => !v && (newToken.value = null)})
+const osTab = 'rounded-md px-3 py-1.5 text-sm'
 
 const confirmRemove = ref(false)
 
@@ -257,7 +263,20 @@ const sortedSites = computed(() =>
     </div>
 
     <Modal v-model:open="tokenOpen" title="New agent token" description="The previous token no longer works. Reinstall with this command (it updates the agent in place)." wide>
-      <CopyBlock v-if="newToken" :text="newToken" />
+      <template v-if="newToken">
+        <div v-if="s.kind === 'local'" class="mb-3 flex gap-1">
+          <button type="button" :class="[osTab, tokenOs === 'linux' ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']" @click="tokenOs = 'linux'">Ubuntu</button>
+          <button type="button" :class="[osTab, tokenOs === 'windows' ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']" @click="tokenOs = 'windows'">Windows</button>
+        </div>
+        <template v-if="tokenOs === 'windows'">
+          <p class="mb-2 text-sm">In PowerShell as Administrator on the machine. It keeps the existing <code class="font-mono">vec</code> WSL distro (restarting it for a few seconds) and updates the agent and its token.</p>
+          <CopyBlock :text="newToken.windowsInstallCommand" />
+        </template>
+        <template v-else>
+          <p v-if="s.kind === 'local'" class="mb-2 text-sm">On the machine, as root (or with sudo).</p>
+          <CopyBlock :text="newToken.installCommand" />
+        </template>
+      </template>
     </Modal>
 
     <Modal v-model:open="renaming" title="Rename server" description="Only the dashboard's label changes. Nothing on the server is touched.">
