@@ -148,7 +148,7 @@ const tone = taskTone
             <p class="text-sm font-medium">{{ STEPS[c.step].label }}</p>
             <p class="text-xs text-fg-muted">{{ c.state === 'done' ? STEPS[c.step].about : c.detail || STEPS[c.step].about }}</p>
           </div>
-          <Badge v-if="c.state === 'done'" tone="ok">installed</Badge>
+          <Badge v-if="c.state === 'done'" tone="ok" title="This machine already has it, whether set up here or before. Nothing to do.">in place</Badge>
           <Badge v-else-if="c.state === 'blocked'">not possible yet</Badge>
           <Button
             v-else
