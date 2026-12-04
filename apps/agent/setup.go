@@ -20,7 +20,7 @@ import (
 var setupScripts embed.FS
 
 // setupOrder is the order steps run in when several are asked for at once.
-var setupOrder = []string{"swap", "docker", "caddy", "meilisearch"}
+var setupOrder = []string{"updates", "swap", "docker", "caddy", "meilisearch"}
 
 func isSetupStep(name string) bool {
 	for _, s := range setupOrder {
@@ -34,7 +34,7 @@ func isSetupStep(name string) bool {
 // ---- checks, reported with every inventory
 
 func collectSetup(ctx context.Context) []SetupCheck {
-	return []SetupCheck{checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx)}
+	return []SetupCheck{checkUpdates(), checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx)}
 }
 
 func checkMeili(ctx context.Context) SetupCheck {
@@ -46,6 +46,17 @@ func checkMeili(ctx context.Context) SetupCheck {
 		return check("meilisearch", "missing", "Needs Docker first.")
 	}
 	return check("meilisearch", "missing", "")
+}
+
+// checkUpdates: whether Ubuntu's automatic updates can restart pm2 or Docker (and with them every app) on their own.
+func checkUpdates() SetupCheck {
+	if _, err := os.Stat("/etc/needrestart"); err != nil {
+		return check("updates", "done", "")
+	}
+	if _, err := os.Stat("/etc/needrestart/conf.d/90-vec.conf"); err != nil {
+		return check("updates", "missing", "Automatic updates can restart pm2 or Docker, and every app with them, at a random time of day.")
+	}
+	return check("updates", "done", "")
 }
 
 func check(step, state string, detail string) SetupCheck {
@@ -80,11 +91,6 @@ func checkDocker(ctx context.Context) SetupCheck {
 	}
 	if out, err := run(ctx, 10*time.Second, "docker", "info", "--format", "{{.LiveRestoreEnabled}}"); err == nil && strings.TrimSpace(string(out)) != "true" {
 		missing = append(missing, "live-restore (so containers keep running when Docker restarts)")
-	}
-	if _, err := os.Stat("/etc/needrestart"); err == nil {
-		if _, err := os.Stat("/etc/needrestart/conf.d/90-vec.conf"); err != nil {
-			missing = append(missing, "the rule that stops automatic updates from restarting Docker and pm2")
-		}
 	}
 	if len(missing) > 0 {
 		return check("docker", "missing", "Docker is installed but needs "+strings.Join(missing, ", ")+".")

@@ -12,4 +12,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.9.0', adds: "Counts requests per hostname from Caddy's and nginx's access logs (turns on Caddy's access log; nginx is left as it is) and the server's network traffic, for Analytics. Only counts leave the server."},
   {version: '0.9.1', adds: "Can't get stuck: a pm2 or Docker call that never returns no longer silences the agent, and if it ever stops sending heartbeats it restarts itself. Restarting it no longer stops pm2 apps it happened to start."},
   {version: '0.9.2', adds: "The Docker setup step turns on live-restore (containers keep running when Docker restarts) and stops Ubuntu's automatic updates from restarting Docker, containerd or pm2. On servers set up before, press Finish on the Docker row: it adds both without restarting anything."},
+  {version: '0.9.3', adds: "New setup step \"Updates don't restart apps\": stops Ubuntu's automatic updates from restarting pm2 or Docker on any server, including ones without Docker. Restarts nothing."},
 ]

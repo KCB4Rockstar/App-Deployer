@@ -319,6 +319,7 @@
                 "step": {
                   "type": "string",
                   "enum": [
+                    "updates",
                     "swap",
                     "docker",
                     "caddy",
@@ -553,6 +554,7 @@
                 "items": {
                   "type": "string",
                   "enum": [
+                    "updates",
                     "swap",
                     "docker",
                     "caddy",

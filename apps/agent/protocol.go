@@ -100,7 +100,7 @@ type DeployedContainer struct {
 }
 
 type SetupCheck struct {
-	Step   string  `json:"step"`  // swap | docker | caddy | meilisearch
+	Step   string  `json:"step"`  // updates | swap | docker | caddy | meilisearch
 	State  string  `json:"state"` // done | missing | blocked
 	Detail *string `json:"detail"`
 }

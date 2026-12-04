@@ -25,6 +25,10 @@ const props = defineProps<{
 }>()
 
 const STEPS: Record<SetupStep, {label: string; about: string}> = {
+  updates: {
+    label: "Updates don't restart apps",
+    about: "Ubuntu's automatic updates still install every day, but never restart pm2 or Docker (and every app with them). Restarting after an update is left to you.",
+  },
   swap: {label: 'Swap file', about: "2 GB, so deploys aren't killed when memory runs short."},
   docker: {
     label: 'Docker',

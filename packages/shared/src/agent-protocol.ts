@@ -69,13 +69,14 @@ export type NginxSite = z.infer<typeof NginxSite>
 /**
  * The standard setup of a server, in the order it runs. The scripts are built into the agent, so the control plane
  * can only ask for a step by name, never send its own commands.
+ *   updates  stops Ubuntu's automatic updates from restarting pm2, Docker or containerd (updates still install)
  *   swap   a 2 GB swap file, so a deploy on a 2 GB droplet doesn't get killed for memory
  *   docker Docker Engine + compose from Docker's apt repository, log rotation, the `vec` network and /opt/vec
  *   caddy  Caddy in Docker on ports 80/443, serving TLS for every deployment (replaces nginx + certbot)
  *   meilisearch  one Meilisearch container (vec-meili) shared by the server's deployments. Each deployment gets its
  *          own key that only reaches its own index. The master key is generated on the server and never leaves it.
  */
-export const SetupStep = z.enum(['swap', 'docker', 'caddy', 'meilisearch'])
+export const SetupStep = z.enum(['updates', 'swap', 'docker', 'caddy', 'meilisearch'])
 export type SetupStep = z.infer<typeof SetupStep>
 
 export const SetupCheck = z.object({

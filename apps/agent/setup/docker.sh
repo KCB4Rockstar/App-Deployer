@@ -108,21 +108,6 @@ PY
   fi
 fi
 
-# Ubuntu's automatic updates restart services that use an updated library (needrestart). Never Docker, containerd or
-# pm2: that stops every client on the server at a random time. Updates still install; the restart is left to a person.
-if [ -d /etc/needrestart ]; then
-  conf=/etc/needrestart/conf.d/90-vec.conf
-  if [ ! -f "$conf" ]; then
-    echo "==> Stopping automatic updates from restarting Docker, containerd or pm2"
-    install -d -m 0755 /etc/needrestart/conf.d
-    cat >"$conf" <<'NR'
-# Written by VEC Deploy: updates install, but these are restarted by a person, never automatically.
-$nrconf{override_rc}{qr(^docker)} = 0;
-$nrconf{override_rc}{qr(^containerd)} = 0;
-$nrconf{override_rc}{qr(^pm2-)} = 0;
-NR
-  fi
-fi
 
 if ! docker network inspect vec >/dev/null 2>&1; then
   echo "==> Creating the vec network"
