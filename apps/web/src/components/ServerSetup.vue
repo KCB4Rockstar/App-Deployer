@@ -153,7 +153,7 @@ const tone = taskTone
             :disabled="!online || !!running"
             @click="runSetup.mutate([c.step])"
           >
-            Install
+            {{ c.detail?.includes('installed but') ? 'Finish' : 'Install' }}
           </Button>
         </li>
       </ul>

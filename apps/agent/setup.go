@@ -78,6 +78,14 @@ func checkDocker(ctx context.Context) SetupCheck {
 	if _, err := os.Stat("/opt/vec/deployments"); err != nil {
 		missing = append(missing, "/opt/vec")
 	}
+	if out, err := run(ctx, 10*time.Second, "docker", "info", "--format", "{{.LiveRestoreEnabled}}"); err == nil && strings.TrimSpace(string(out)) != "true" {
+		missing = append(missing, "live-restore (so containers keep running when Docker restarts)")
+	}
+	if _, err := os.Stat("/etc/needrestart"); err == nil {
+		if _, err := os.Stat("/etc/needrestart/conf.d/90-vec.conf"); err != nil {
+			missing = append(missing, "the rule that stops automatic updates from restarting Docker and pm2")
+		}
+	}
 	if len(missing) > 0 {
 		return check("docker", "missing", "Docker is installed but needs "+strings.Join(missing, ", ")+".")
 	}

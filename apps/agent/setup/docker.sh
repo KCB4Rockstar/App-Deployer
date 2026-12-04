@@ -4,7 +4,7 @@
 #
 # Safe to run again, and safe on a droplet that already runs other things:
 #   - an existing Docker is never reinstalled or replaced, whatever it was installed from
-#   - running containers are never restarted
+#   - running containers are never restarted (live-restore is turned on with a reload, which keeps them running)
 #   - if adding Docker's apt repository fails, it is removed again, so the server's apt is left as it was
 #   - apt waits for unattended-upgrades (busy on a new droplet's first boot) instead of failing
 set -euo pipefail
@@ -70,7 +70,7 @@ fi
 if [ ! -f /etc/docker/daemon.json ]; then
   echo "==> Log rotation: at most 3 x 10 MB of logs per container"
   install -d -m 0755 /etc/docker
-  printf '{\n  "log-driver": "local",\n  "log-opts": {"max-size": "10m", "max-file": "3"}\n}\n' >/etc/docker/daemon.json
+  printf '{\n  "log-driver": "local",\n  "log-opts": {"max-size": "10m", "max-file": "3"},\n  "live-restore": true\n}\n' >/etc/docker/daemon.json
   if [ -z "$had_docker" ] || [ -z "$(docker ps -q 2>/dev/null)" ]; then
     systemctl restart docker
   else
@@ -80,6 +80,49 @@ else
   echo "Keeping the existing /etc/docker/daemon.json."
 fi
 systemctl enable --now docker
+
+# live-restore: containers keep running while Docker itself restarts (an update, or Ubuntu restarting it after a
+# library update), instead of every client going down with it. Docker applies it on a reload, without restarting
+# anything.
+if [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" != "true" ]; then
+  echo "==> Turning on live-restore (containers keep running when Docker restarts)"
+  if ! command -v python3 >/dev/null; then
+    echo "python3 isn't installed, so /etc/docker/daemon.json wasn't changed. Add \"live-restore\": true to it, then: systemctl reload docker" >&2
+    exit 1
+  fi
+  cp -p /etc/docker/daemon.json "/etc/docker/daemon.json.bak.$(date +%s)"
+  python3 - <<'PY'
+import json
+p = '/etc/docker/daemon.json'
+with open(p) as f:
+    cfg = json.load(f)
+cfg['live-restore'] = True
+with open(p, 'w') as f:
+    json.dump(cfg, f, indent=2)
+    f.write('\n')
+PY
+  systemctl reload docker
+  sleep 2
+  if [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" != "true" ]; then
+    echo "Docker didn't pick up live-restore after a reload. It applies at its next restart." >&2
+  fi
+fi
+
+# Ubuntu's automatic updates restart services that use an updated library (needrestart). Never Docker, containerd or
+# pm2: that stops every client on the server at a random time. Updates still install; the restart is left to a person.
+if [ -d /etc/needrestart ]; then
+  conf=/etc/needrestart/conf.d/90-vec.conf
+  if [ ! -f "$conf" ]; then
+    echo "==> Stopping automatic updates from restarting Docker, containerd or pm2"
+    install -d -m 0755 /etc/needrestart/conf.d
+    cat >"$conf" <<'NR'
+# Written by VEC Deploy: updates install, but these are restarted by a person, never automatically.
+$nrconf{override_rc}{qr(^docker)} = 0;
+$nrconf{override_rc}{qr(^containerd)} = 0;
+$nrconf{override_rc}{qr(^pm2-)} = 0;
+NR
+  fi
+fi
 
 if ! docker network inspect vec >/dev/null 2>&1; then
   echo "==> Creating the vec network"
