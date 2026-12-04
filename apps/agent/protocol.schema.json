@@ -512,6 +512,97 @@
               "legacy"
             ],
             "additionalProperties": false
+          },
+          "databases": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pm2Names": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "port": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "database": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "onMachine": {
+                      "type": "boolean"
+                    },
+                    "sizeBytes": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "sizeError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "dumps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "file": {
+                            "type": "string"
+                          },
+                          "sizeBytes": {
+                            "type": "number"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "sizeBytes",
+                          "createdAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "pm2Names",
+                    "host",
+                    "port",
+                    "database",
+                    "username",
+                    "onMachine",
+                    "sizeBytes",
+                    "sizeError",
+                    "dumps"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pgDump": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -655,7 +746,9 @@
               "listImages",
               "setControlUrls",
               "readRequestStats",
-              "applyTunnel"
+              "applyTunnel",
+              "localBackup",
+              "uploadLocalBackup"
             ]
           },
           "args": {
@@ -1198,6 +1291,78 @@
                   "token",
                   "proxies",
                   "adopt"
+                ],
+                "additionalProperties": false
+              },
+              "localBackup": {
+                "type": "object",
+                "properties": {
+                  "pm2Name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                  },
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "nightly",
+                      "manual"
+                    ]
+                  },
+                  "keepDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  }
+                },
+                "required": [
+                  "pm2Name",
+                  "database",
+                  "reason",
+                  "keepDays"
+                ],
+                "additionalProperties": false
+              },
+              "uploadLocalBackup": {
+                "type": "object",
+                "properties": {
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "file": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}-\\d{8}-\\d{6}-(nightly|manual)\\.dump$"
+                  },
+                  "partSize": {
+                    "type": "integer",
+                    "minimum": 5242880,
+                    "maximum": 536870912
+                  },
+                  "partUrls": {
+                    "minItems": 1,
+                    "maxItems": 10000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^https:\\/\\/[a-z0-9.-]+\\.digitaloceanspaces\\.com\\/"
+                    }
+                  }
+                },
+                "required": [
+                  "database",
+                  "port",
+                  "file",
+                  "partSize",
+                  "partUrls"
                 ],
                 "additionalProperties": false
               },

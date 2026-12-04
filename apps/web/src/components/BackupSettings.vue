@@ -57,16 +57,21 @@ const zone = (() => {
   const off = -new Date().getTimezoneOffset() / 60
   return `your time, UTC${off === 0 ? '' : off > 0 ? `+${off}` : `−${-off}`}`
 })()
-const nightly = reactive({enabled: false, hourLocal: 2, keepDays: 14})
+const nightly = reactive({enabled: false, hourLocal: 2, keepDays: 14, localKeepDays: 7})
 const nightlyEditing = ref(false)
 function editNightly() {
   const n = cfg.value!.nightly
-  Object.assign(nightly, {enabled: n.enabled || !configured.value ? n.enabled : true, hourLocal: toLocal(n.hourUtc), keepDays: n.keepDays})
+  Object.assign(nightly, {enabled: n.enabled || !configured.value ? n.enabled : true, hourLocal: toLocal(n.hourUtc), keepDays: n.keepDays, localKeepDays: n.localKeepDays})
   saveNightly.reset()
   nightlyEditing.value = true
 }
 const saveNightly = useMutation({
-  mutationFn: () => trpc.deploySettings.setNightly.mutate({enabled: nightly.enabled, hourUtc: toUtc(nightly.hourLocal), keepDays: nightly.keepDays}),
+  mutationFn: () => trpc.deploySettings.setNightly.mutate({
+      enabled: nightly.enabled,
+      hourUtc: toUtc(nightly.hourLocal),
+      keepDays: nightly.keepDays,
+      localKeepDays: nightly.localKeepDays,
+    }),
   onSuccess: () => {
     nightlyEditing.value = false
     qc.invalidateQueries({queryKey: ['deploySettings.get']})
@@ -117,12 +122,13 @@ const saveNightly = useMutation({
   <Card
     v-if="q.data.value && configured"
     title="Nightly backups"
-    description="Every client with a database is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted; other backups are only deleted by hand."
+    description="Every client with a database (unless its Nightly backups switch is off) and every local-server database ticked for it is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted; other backups are only deleted by hand."
   >
     <div v-if="!nightlyEditing" class="flex flex-wrap items-center gap-3 text-sm">
       <template v-if="cfg!.nightly.enabled">
         <Badge tone="ok">on</Badge>
         <span>From {{ hourLabel(toLocal(cfg!.nightly.hourUtc)) }} <span class="text-fg-muted">({{ zone }})</span>, kept {{ cfg!.nightly.keepDays }} days</span>
+        <span class="text-xs text-fg-muted">local servers keep {{ cfg!.nightly.localKeepDays }} days on the machine</span>
         <span v-if="cfg!.nightly.next" class="text-xs text-fg-muted">next {{ new Date(cfg!.nightly.next).toLocaleString() }}</span>
       </template>
       <template v-else>
@@ -141,8 +147,11 @@ const saveNightly = useMutation({
       <Field label="Keep for (days)">
         <div class="w-24"><Input v-model.number="nightly.keepDays" type="number" min="1" max="365" :disabled="!nightly.enabled" /></div>
       </Field>
+      <Field label="On local servers (days)" hint="dumps kept on the machine">
+        <div class="w-24"><Input v-model.number="nightly.localKeepDays" type="number" min="1" max="365" /></div>
+      </Field>
       <div class="flex gap-2 pb-0.5">
-        <Button type="submit" :loading="saveNightly.isPending.value" :disabled="!(nightly.keepDays >= 1)">Save</Button>
+        <Button type="submit" :loading="saveNightly.isPending.value" :disabled="!(nightly.keepDays >= 1) || !(nightly.localKeepDays >= 1)">Save</Button>
         <Button type="button" variant="ghost" @click="nightlyEditing = false">Cancel</Button>
       </div>
       <p class="w-full text-xs text-fg-muted">

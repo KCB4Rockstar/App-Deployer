@@ -124,8 +124,29 @@ export const Inventory = z.object({
   deployments: z.array(DeployedContainer).optional(),
   /** The frp tunnel the agent runs (vec-tunnel) and any older tunnels found on the machine. From 0.10.0. */
   tunnel: z.lazy(() => TunnelStatus).optional(),
+  /** Databases named in the pm2 apps' .env files (DB2_*), with the dumps kept on the machine. From 0.11.0. */
+  databases: z.array(z.lazy(() => LocalDatabase)).nullable().optional(),
+  /** The pg_dump local backups would use ("pg_dump (PostgreSQL) 16.4"), or null when none is installed. From 0.11.0. */
+  pgDump: z.string().nullable().optional(),
 })
 export type Inventory = z.infer<typeof Inventory>
+
+/**
+ * A database a server's pm2 apps use, from their .env. `onMachine`: its host is the server itself (a local server's
+ * own Postgres); only then is its size asked for (hourly). `dumps` are the backups kept on the server's disk.
+ */
+export const LocalDatabase = z.object({
+  pm2Names: z.array(z.string()),
+  host: z.string(),
+  port: z.number().int(),
+  database: z.string(),
+  username: z.string(),
+  onMachine: z.boolean(),
+  sizeBytes: z.number().nullable(),
+  sizeError: z.string().nullable(),
+  dumps: z.array(z.object({file: z.string(), sizeBytes: z.number(), createdAt: z.string()})),
+})
+export type LocalDatabase = z.infer<typeof LocalDatabase>
 
 /**
  * The tunnel on a local server. `proxies` comes from frpc's own status page (127.0.0.1 only): one entry per published
@@ -200,6 +221,8 @@ export const CommandName = z.enum([
   'setControlUrls',
   'readRequestStats',
   'applyTunnel',
+  'localBackup',
+  'uploadLocalBackup',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -425,6 +448,29 @@ export const ApplyTunnel = z.object({
 })
 export type ApplyTunnel = z.infer<typeof ApplyTunnel>
 
+/**
+ * localBackup (agents from 0.11.0): dumps the database a pm2 app's .env names (DB2_*) with the machine's own pg_dump,
+ * to /var/backups/vec-agent on the server, then deletes dumps there older than keepDays. The password is read from
+ * the .env on the server and never sent. The result's data: file, sizeBytes, database, port, host.
+ */
+export const LocalBackup = z.object({
+  pm2Name: Pm2Name,
+  database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+  reason: z.enum(['nightly', 'manual']),
+  keepDays: z.number().int().min(1).max(365),
+})
+export type LocalBackup = z.infer<typeof LocalBackup>
+
+/** uploadLocalBackup (agents from 0.11.0): uploads a dump made by localBackup to the bucket, one part per URL. */
+export const UploadLocalBackup = z.object({
+  database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+  port: z.number().int().min(1).max(65535),
+  file: z.string().regex(/^[a-z_][a-z0-9_]{0,62}-\d{8}-\d{6}-(nightly|manual)\.dump$/),
+  partSize: z.number().int().min(5 * 1024 * 1024).max(512 * 1024 * 1024),
+  partUrls: z.array(SpacesUrl).min(1).max(10000),
+})
+export type UploadLocalBackup = z.infer<typeof UploadLocalBackup>
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -444,6 +490,8 @@ export const CommandArgs = z.object({
   unpackFiles: UnpackFiles.optional(),
   readErrorLogs: ReadErrorLogs.optional(),
   applyTunnel: ApplyTunnel.optional(),
+  localBackup: LocalBackup.optional(),
+  uploadLocalBackup: UploadLocalBackup.optional(),
   /**
    * setControlUrls (agents from 0.8.0): the control plane's addresses, tried in order at each reconnect. Used before
    * the dashboard moves to a new address: the new one first, the current one after it.

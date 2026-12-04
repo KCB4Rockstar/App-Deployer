@@ -4,7 +4,10 @@
 //
 // A check runs every minute. Each server gets one backup at a time (servers run one task at a time anyway), so a
 // busy server just gets its turn a minute later. A client is tried once per night: a failure shows up in its
-// History and in the backups list, and is tried again the next night.
+// History and in the backups list, and is tried again the next night. A client whose auto backup is off is skipped.
+//
+// Local servers' databases (localbackups.ts) that have nightly backups on are done the same way. Their dumps on the
+// server are kept `localKeepDays`; their rows and off-site copies `keepDays`, like the clients' nightly backups.
 import {and, eq, gte, inArray, lt, sql} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
@@ -14,14 +17,15 @@ import {compareVersions} from '../agent/release.ts'
 import {startJob} from './jobs.ts'
 import {BACKUP_AGENT_SINCE, backupDeployment} from './backups.ts'
 import {backupTarget, deleteObject} from './spaces.ts'
+import {LOCAL_BACKUP_AGENT_SINCE, backupLocalDatabase} from './localbackups.ts'
 import {setShared} from './settings.ts'
 import {lastDue} from './helpers.ts'
 
 export {lastDue, nextDue} from './helpers.ts'
 
-export type NightlyConfig = {enabled: boolean; hourUtc: number; keepDays: number}
+export type NightlyConfig = {enabled: boolean; hourUtc: number; keepDays: number; localKeepDays: number}
 
-export const NIGHTLY_DEFAULTS: NightlyConfig = {enabled: false, hourUtc: 6, keepDays: 14}
+export const NIGHTLY_DEFAULTS: NightlyConfig = {enabled: false, hourUtc: 6, keepDays: 14, localKeepDays: 7}
 /** A night's backups start within this long after the hour; a dashboard that was down longer skips that night. */
 const WINDOW_HOURS = 6
 const BY = 'nightly schedule'
@@ -30,7 +34,7 @@ export async function nightlyConfig(): Promise<NightlyConfig> {
   const rows = await db
     .select()
     .from(schema.sharedSettings)
-    .where(and(eq(schema.sharedSettings.scope, 'backup'), inArray(schema.sharedSettings.key, ['nightlyEnabled', 'nightlyHourUtc', 'nightlyKeepDays'])))
+    .where(and(eq(schema.sharedSettings.scope, 'backup'), inArray(schema.sharedSettings.key, ['nightlyEnabled', 'nightlyHourUtc', 'nightlyKeepDays', 'nightlyLocalKeepDays'])))
   const get = (k: string) => {
     const r = rows.find((x) => x.key === k)
     return r ? decryptSecret(r.valueEnc) : null
@@ -39,6 +43,7 @@ export async function nightlyConfig(): Promise<NightlyConfig> {
     enabled: get('nightlyEnabled') === 'true',
     hourUtc: Number(get('nightlyHourUtc') ?? NIGHTLY_DEFAULTS.hourUtc),
     keepDays: Number(get('nightlyKeepDays') ?? NIGHTLY_DEFAULTS.keepDays),
+    localKeepDays: Number(get('nightlyLocalKeepDays') ?? NIGHTLY_DEFAULTS.localKeepDays),
   }
 }
 
@@ -46,6 +51,7 @@ export async function setNightlyConfig(c: NightlyConfig, by: string) {
   await setShared('backup', 'nightlyEnabled', String(c.enabled), false, by)
   await setShared('backup', 'nightlyHourUtc', String(c.hourUtc), false, by)
   await setShared('backup', 'nightlyKeepDays', String(c.keepDays), false, by)
+  await setShared('backup', 'nightlyLocalKeepDays', String(c.localKeepDays), false, by)
 }
 
 // deployment id -> the night (due time) it was last tried for, so an attempt that fails early isn't repeated.
@@ -64,6 +70,7 @@ async function tick() {
     if (now.getTime() - lastPrune > 3600_000) {
       lastPrune = now.getTime()
       await prune(cfg.keepDays)
+      await pruneLocal(Math.max(cfg.keepDays, cfg.localKeepDays))
     }
     const due = lastDue(now, cfg.hourUtc)
     if (now.getTime() - due.getTime() > WINDOW_HOURS * 3600_000) return
@@ -82,7 +89,7 @@ async function tick() {
 
     const startedOn = new Set<string>()
     for (const {deployment: d, server, codename} of rows) {
-      if (['legacy', 'provisioning'].includes(d.status)) continue
+      if (['legacy', 'provisioning'].includes(d.status) || !d.autoBackup) continue
       if (done.some((b) => b.deploymentId === d.id) || tried.get(d.id) === due.getTime()) continue
       if (migrating.some((m) => m.deploymentId === d.id && m.stage !== 'live')) continue
       if (startedOn.has(server.id) || !isConnected(server.id) || (await serverBusy(server.id))) continue
@@ -93,6 +100,29 @@ async function tick() {
         {serverId: server.id, deploymentId: d.id, kind: 'backup', args: {nightly: {code: codename}} as never, requestedBy: BY},
         (job) => backupDeployment(job, d.id, 'nightly', BY, 'Automatic, nightly').then(() => {}),
       ).catch((e) => console.error(`nightly backup of ${codename} didn't start:`, (e as Error).message))
+    }
+
+    // Local servers' databases.
+    const locals = await db
+      .select({ldb: schema.localDatabases, server: schema.servers})
+      .from(schema.localDatabases)
+      .innerJoin(schema.servers, eq(schema.servers.id, schema.localDatabases.serverId))
+      .where(eq(schema.localDatabases.nightly, true))
+    const localDone = await db
+      .select({id: schema.localBackups.localDatabaseId})
+      .from(schema.localBackups)
+      .where(and(eq(schema.localBackups.reason, 'nightly'), gte(schema.localBackups.createdAt, due)))
+    for (const {ldb, server} of locals) {
+      const key = `local:${ldb.id}`
+      if (localDone.some((b) => b.id === ldb.id) || tried.get(key) === due.getTime()) continue
+      if (startedOn.has(server.id) || !isConnected(server.id) || (await serverBusy(server.id))) continue
+      if (compareVersions(server.agentVersion ?? '0', LOCAL_BACKUP_AGENT_SINCE) < 0) continue
+      tried.set(key, due.getTime())
+      startedOn.add(server.id)
+      await startJob(
+        {serverId: server.id, deploymentId: null, kind: 'backup', args: {localBackup: {pm2Name: ldb.pm2Name, database: ldb.database, reason: 'nightly', keepDays: cfg.localKeepDays}}, requestedBy: BY},
+        (job) => backupLocalDatabase(job, ldb.id, 'nightly', BY, cfg.localKeepDays),
+      ).catch((e) => console.error(`nightly backup of ${ldb.database} on ${server.name} didn't start:`, (e as Error).message))
     }
   } catch (e) {
     console.error('nightly backup check failed', e)
@@ -116,6 +146,32 @@ export async function prune(keepDays: number) {
       await db.delete(schema.backups).where(eq(schema.backups.id, b.id))
     } catch (e) {
       console.error(`couldn't delete old nightly backup ${b.objectKey}:`, (e as Error).message)
+    }
+  }
+}
+
+/**
+ * Forgets local nightly backups older than `days`, deleting their off-site copies. Their dumps on the server are
+ * deleted by the agent itself after each new backup (Settings' days on the server).
+ */
+export async function pruneLocal(days: number) {
+  const target = await backupTarget()
+  if (!(days >= 1)) return
+  const cutoff = new Date(Date.now() - days * 86400_000)
+  const old = await db
+    .select()
+    .from(schema.localBackups)
+    .where(and(eq(schema.localBackups.reason, 'nightly'), lt(schema.localBackups.createdAt, cutoff), inArray(schema.localBackups.status, ['succeeded', 'failed'])))
+  for (const b of old) {
+    if (b.offsite === 'uploading') continue
+    try {
+      if (b.offsite === 'uploaded' && b.bucket && b.objectKey) {
+        if (!target) continue
+        await deleteObject(target, b.bucket, b.objectKey)
+      }
+      await db.delete(schema.localBackups).where(eq(schema.localBackups.id, b.id))
+    } catch (e) {
+      console.error(`couldn't delete old local backup ${b.objectKey}:`, (e as Error).message)
     }
   }
 }

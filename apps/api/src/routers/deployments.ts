@@ -154,6 +154,14 @@ export const deploymentsRouter = router({
       return {ok: true}
     }),
 
+  /** Includes the client in the nightly backups or leaves it out (its other backups still happen). */
+  setAutoBackup: protectedProcedure.input(z.object({id: z.string().uuid(), on: z.boolean()})).mutation(async ({ctx, input}) => {
+    const [row] = await db.update(schema.deployments).set({autoBackup: input.on}).where(eq(schema.deployments.id, input.id)).returning({id: schema.deployments.id})
+    if (!row) throw new TRPCError({code: 'NOT_FOUND'})
+    await audit(ctx.user, 'deployment.autoBackup', `deployment:${input.id}`, {on: input.on}, ctx.ip)
+    return {ok: true}
+  }),
+
   get: protectedProcedure.input(z.object({codename: z.string()})).query(async ({input}) => {
     const [row] = await db
       .select({id: schema.deployments.id})
@@ -169,6 +177,7 @@ export const deploymentsRouter = router({
       id: d.deployment.id,
       status: d.deployment.status,
       pinned: d.deployment.pinned,
+      autoBackup: d.deployment.autoBackup,
       rolloutWave: d.deployment.rolloutWave ?? defaultWave(input.codename),
       createdAt: d.deployment.createdAt,
       databaseName: d.deployment.databaseName,

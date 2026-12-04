@@ -162,6 +162,13 @@
       "when": 1796377542690,
       "tag": "0022_drop_user_role",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796385735359,
+      "tag": "0023_local_backups",
+      "breakpoints": true
     }
   ]
 }

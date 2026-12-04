@@ -156,6 +156,8 @@ export const deployments = pgTable(
     pinned: boolean('pinned').notNull().default(false),
     /** The rollout wave this client goes in. Null: from its codename (test and demo clients first). */
     rolloutWave: integer('rollout_wave'),
+    /** Included in the nightly backups (when they're on in Settings). Off for a client whose site can't take it. */
+    autoBackup: boolean('auto_backup').notNull().default(true),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('deployments_client_name').on(t.clientId, t.name)],
@@ -275,6 +277,61 @@ export const backups = pgTable('backups', {
   sizeBytes: bigint('size_bytes', {mode: 'number'}),
   status: backupStatus('status').notNull().default('running'),
   error: text('error'),
+  taskId: uuid('task_id').references(() => serverTasks.id, {onDelete: 'set null'}),
+  requestedBy: text('requested_by'),
+  createdAt: createdAt(),
+  finishedAt: timestamp('finished_at', {withTimezone: true}),
+})
+
+// ---- local servers: databases on the machine itself, found in the pm2 apps' .env files
+
+/**
+ * A database on a local server that the dashboard backs up. Added by ticking it among the databases the agent
+ * found; `pm2Name` is the app whose .env the agent reads the connection (and password) from at each backup.
+ */
+export const localDatabases = pgTable(
+  'local_databases',
+  {
+    id: id(),
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'cascade'}),
+    pm2Name: text('pm2_name').notNull(),
+    host: text('host').notNull(),
+    port: integer('port').notNull(),
+    database: text('database').notNull(),
+    /** Who it belongs to, typed in (a local server's pm2 apps aren't clients on the dashboard). */
+    label: text('label'),
+    /** Backed up every night (when nightly backups are on in Settings). */
+    nightly: boolean('nightly').notNull().default(true),
+    /** Each backup is also uploaded to the backup bucket. Off for a site whose internet can't take it. */
+    offsite: boolean('offsite').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('local_databases_server_db').on(t.serverId, t.host, t.port, t.database)],
+)
+
+/** One backup of a local database: a dump on the server's disk, and its upload to the bucket if any. */
+export const localBackups = pgTable('local_backups', {
+  id: id(),
+  localDatabaseId: uuid('local_database_id').references(() => localDatabases.id, {onDelete: 'set null'}),
+  serverId: uuid('server_id').references(() => servers.id, {onDelete: 'set null'}),
+  /** Copied in, so the list still reads after the database or server is removed. */
+  serverName: text('server_name').notNull(),
+  databaseName: text('database_name').notNull(),
+  port: integer('port').notNull(),
+  reason: text('reason', {enum: ['nightly', 'manual']}).notNull(),
+  /** The dump's file name in /var/backups/vec-agent/<database>-<port>/ on the server. */
+  file: text('file'),
+  sizeBytes: bigint('size_bytes', {mode: 'number'}),
+  status: backupStatus('status').notNull().default('running'),
+  error: text('error'),
+  /** off: not uploaded (turned off). waiting/uploading/uploaded/failed: the copy in the bucket. */
+  offsite: text('offsite', {enum: ['off', 'waiting', 'uploading', 'uploaded', 'failed']}).notNull().default('off'),
+  offsiteError: text('offsite_error'),
+  bucket: text('bucket'),
+  objectKey: text('object_key'),
+  uploadedAt: timestamp('uploaded_at', {withTimezone: true}),
   taskId: uuid('task_id').references(() => serverTasks.id, {onDelete: 'set null'}),
   requestedBy: text('requested_by'),
   createdAt: createdAt(),

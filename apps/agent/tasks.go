@@ -96,6 +96,11 @@ func result(id string, err error) CommandResult {
 
 // startTask runs fn in the background unless another task is running. onDone runs after the result is sent.
 func startTask(id string, log *slog.Logger, fn func(out io.Writer) error, onDone func(err error)) {
+	startDataTask(id, log, func(out io.Writer) (map[string]string, error) { return nil, fn(out) }, onDone)
+}
+
+// startDataTask is startTask for a command that hands values back in its result.
+func startDataTask(id string, log *slog.Logger, fn func(out io.Writer) (map[string]string, error), onDone func(err error)) {
 	if !busy.CompareAndSwap(false, true) {
 		sendLive(result(id, errors.New("another task is already running on this server")))
 		return
@@ -103,14 +108,18 @@ func startTask(id string, log *slog.Logger, fn func(out io.Writer) error, onDone
 	go func() {
 		defer busy.Store(false)
 		out := newOutputStream(id)
-		err := fn(out)
+		data, err := fn(out)
 		out.close()
 		if err != nil {
 			log.Warn("task failed", "id", id, "err", err)
 		}
 		// Free up before reporting: the control plane often sends the next command the moment it hears back.
 		busy.Store(false)
-		sendLive(result(id, err))
+		r := result(id, err)
+		if err == nil {
+			r.Data = data
+		}
+		sendLive(r)
 		if onDone != nil {
 			onDone(err)
 		}

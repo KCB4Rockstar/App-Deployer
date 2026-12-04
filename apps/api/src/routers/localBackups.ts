@@ -1,0 +1,160 @@
+// Local servers' databases: the ones the agent found in the pm2 apps' .env files, which of them are backed up, and
+// their backups. See deploy/localbackups.ts.
+import {z} from 'zod'
+import {and, desc, eq} from 'drizzle-orm'
+import {TRPCError} from '@trpc/server'
+import {router, protectedProcedure} from '../trpc.ts'
+import {db, schema} from '../db/index.ts'
+import {audit} from '../audit.ts'
+import {startJob} from '../deploy/jobs.ts'
+import {backupTarget, downloadUrl} from '../deploy/spaces.ts'
+import {nightlyConfig} from '../deploy/nightly.ts'
+import {compareVersions} from '../agent/release.ts'
+import {LOCAL_BACKUP_AGENT_SINCE, backupLocalDatabase, uploadLocalBackup} from '../deploy/localbackups.ts'
+
+const ld = schema.localDatabases
+const lb = schema.localBackups
+
+async function loadServer(id: string) {
+  const [s] = await db.select().from(schema.servers).where(eq(schema.servers.id, id))
+  if (!s) throw new TRPCError({code: 'NOT_FOUND', message: 'No such server'})
+  return s
+}
+
+async function loadTracked(id: string) {
+  const [row] = await db.select().from(ld).where(eq(ld.id, id))
+  if (!row) throw new TRPCError({code: 'NOT_FOUND', message: 'That database is not set up for backups'})
+  return row
+}
+
+export const localBackupsRouter = router({
+  /** Everything the server page's Databases card shows. */
+  server: protectedProcedure.input(z.object({serverId: z.string().uuid()})).query(async ({input}) => {
+    const s = await loadServer(input.serverId)
+    const tracked = await db.select().from(ld).where(eq(ld.serverId, s.id)).orderBy(ld.database)
+    const backups = await db.select().from(lb).where(eq(lb.serverId, s.id)).orderBy(desc(lb.createdAt)).limit(200)
+    const found = s.inventory?.databases ?? []
+    const cfg = await nightlyConfig()
+    const same = (t: {host: string; port: number; database: string}, f: {host: string; port: number; database: string}) =>
+      t.host === f.host && t.port === f.port && t.database === f.database
+    return {
+      agentReady: compareVersions(s.agentVersion ?? '0', LOCAL_BACKUP_AGENT_SINCE) >= 0,
+      since: LOCAL_BACKUP_AGENT_SINCE,
+      pgDump: s.inventory?.pgDump ?? null,
+      bucket: !!(await backupTarget()),
+      nightly: {enabled: cfg.enabled, hourUtc: cfg.hourUtc, keepDays: cfg.keepDays, localKeepDays: cfg.localKeepDays},
+      databases: [
+        ...tracked.map((t) => {
+          const f = found.find((f) => same(t, f)) ?? null
+          const mine = backups.filter((b) => b.localDatabaseId === t.id)
+          return {
+            key: `${t.host}/${t.port}/${t.database}`,
+            tracked: t,
+            found: f,
+            lastBackup: mine.find((b) => b.status === 'succeeded') ?? null,
+            lastOffsite: mine.find((b) => b.offsite === 'uploaded') ?? null,
+            lastFailed: mine[0]?.status === 'failed' || mine[0]?.offsite === 'failed' ? mine[0] : null,
+          }
+        }),
+        ...found
+          .filter((f) => !tracked.some((t) => same(t, f)))
+          .map((f) => ({key: `${f.host}/${f.port}/${f.database}`, tracked: null, found: f, lastBackup: null, lastOffsite: null, lastFailed: null})),
+      ],
+      backups: backups.map((b) => ({
+        ...b,
+        /** The dump is still on the server (the agent's last inventory lists it). */
+        onServer: !!b.file && found.some((f) => f.database === b.databaseName && f.port === b.port && f.dumps.some((d) => d.file === b.file)),
+      })),
+    }
+  }),
+
+  /** Starts backing up a database the agent found. Nightly and off-site copies start on; change them after. */
+  add: protectedProcedure
+    .input(
+      z.object({
+        serverId: z.string().uuid(),
+        database: z.string(),
+        host: z.string(),
+        port: z.number().int(),
+        label: z.string().trim().max(80).optional(),
+      }),
+    )
+    .mutation(async ({ctx, input}) => {
+      const s = await loadServer(input.serverId)
+      const f = (s.inventory?.databases ?? []).find((d) => d.database === input.database && d.host === input.host && d.port === input.port)
+      if (!f) throw new TRPCError({code: 'NOT_FOUND', message: "The agent doesn't report that database any more; refresh the inventory"})
+      const [row] = await db
+        .insert(ld)
+        .values({serverId: s.id, pm2Name: f.pm2Names[0]!, host: f.host, port: f.port, database: f.database, label: input.label || null})
+        .onConflictDoNothing()
+        .returning({id: ld.id})
+      if (!row) throw new TRPCError({code: 'CONFLICT', message: 'That database is already backed up'})
+      await audit(ctx.user, 'localdb.add', `server:${s.id}`, {database: f.database, host: f.host, port: f.port, app: f.pm2Names[0]}, ctx.ip)
+      return row
+    }),
+
+  /** Turns nightly backups or off-site copies on or off for one database, or renames it. */
+  update: protectedProcedure
+    .input(z.object({id: z.string().uuid(), nightly: z.boolean().optional(), offsite: z.boolean().optional(), label: z.string().trim().max(80).nullable().optional()}))
+    .mutation(async ({ctx, input}) => {
+      const t = await loadTracked(input.id)
+      const {id, ...set} = input
+      if (set.label === '') set.label = null
+      await db.update(ld).set(set).where(eq(ld.id, id))
+      await audit(ctx.user, 'localdb.update', `server:${t.serverId}`, {database: t.database, ...set}, ctx.ip)
+    }),
+
+  /** Stops backing it up. Its backups stay listed, and its dumps stay on the server until deleted there. */
+  remove: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    const t = await loadTracked(input.id)
+    await db.delete(ld).where(eq(ld.id, t.id))
+    await audit(ctx.user, 'localdb.remove', `server:${t.serverId}`, {database: t.database}, ctx.ip)
+  }),
+
+  backupNow: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    const t = await loadTracked(input.id)
+    const s = await loadServer(t.serverId)
+    if (compareVersions(s.agentVersion ?? '0', LOCAL_BACKUP_AGENT_SINCE) < 0)
+      throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Local backups need agent ${LOCAL_BACKUP_AGENT_SINCE} or later. Update it first.`})
+    const {localKeepDays} = await nightlyConfig()
+    const r = await startJob(
+      {
+        serverId: s.id,
+        deploymentId: null,
+        kind: 'backup',
+        args: {localBackup: {pm2Name: t.pm2Name, database: t.database, reason: 'manual', keepDays: localKeepDays}},
+        requestedBy: ctx.user.label,
+      },
+      (job) => backupLocalDatabase(job, t.id, 'manual', ctx.user.label, localKeepDays),
+    )
+    await audit(ctx.user, 'localdb.backup', `server:${s.id}`, {database: t.database, task: r.taskId}, ctx.ip)
+    return r
+  }),
+
+  /** Uploads a dump that's on the server but whose upload failed (or that was made with off-site copies off). */
+  upload: protectedProcedure.input(z.object({backupId: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    const [b] = await db.select().from(lb).where(eq(lb.id, input.backupId))
+    if (!b || b.status !== 'succeeded' || !b.serverId) throw new TRPCError({code: 'NOT_FOUND', message: 'No finished backup with that id'})
+    if (b.offsite === 'uploaded' || b.offsite === 'uploading') throw new TRPCError({code: 'CONFLICT', message: 'That backup is already uploaded or uploading'})
+    if (!(await backupTarget())) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket in Settings → Deploy → Backups first'})
+    const s = await loadServer(b.serverId)
+    if (compareVersions(s.agentVersion ?? '0', LOCAL_BACKUP_AGENT_SINCE) < 0)
+      throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Needs agent ${LOCAL_BACKUP_AGENT_SINCE} or later`})
+    const r = await startJob(
+      {serverId: s.id, deploymentId: null, kind: 'backup', args: {}, requestedBy: ctx.user.label},
+      (job) => uploadLocalBackup(job, b.id),
+    )
+    await audit(ctx.user, 'localdb.upload', `server:${s.id}`, {database: b.databaseName, file: b.file, task: r.taskId}, ctx.ip)
+    return r
+  }),
+
+  /** A link that downloads an off-site copy for the next 15 minutes. Recorded in the audit log. */
+  download: protectedProcedure.input(z.object({backupId: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    const [b] = await db.select().from(lb).where(and(eq(lb.id, input.backupId), eq(lb.offsite, 'uploaded')))
+    if (!b?.bucket || !b.objectKey) throw new TRPCError({code: 'NOT_FOUND', message: 'That backup has no off-site copy'})
+    const target = await backupTarget()
+    if (!target) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The backup bucket is not set up'})
+    await audit(ctx.user, 'localdb.download', `server:${b.serverId}`, {database: b.databaseName, key: b.objectKey}, ctx.ip)
+    return {url: await downloadUrl(target, b.bucket, b.objectKey)}
+  }),
+})

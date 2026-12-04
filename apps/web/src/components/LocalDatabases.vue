@@ -1,0 +1,242 @@
+<script setup lang="ts">
+// A local server's databases: the ones its pm2 apps' .env files name, which are backed up (to the machine's own
+// disk, and to the backup bucket when off-site copies are on), and their backups.
+import {computed, ref} from 'vue'
+import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
+import {trpc, errorMessage} from '@/lib/trpc'
+import {ago, bytes, dateTime} from '@/lib/format'
+import Card from '@/components/ui/Card.vue'
+import Badge from '@/components/ui/Badge.vue'
+import Button from '@/components/ui/Button.vue'
+import Modal from '@/components/ui/Modal.vue'
+import Input from '@/components/ui/Input.vue'
+import TaskModal from '@/components/TaskModal.vue'
+
+const props = defineProps<{serverId: string; online: boolean}>()
+const qc = useQueryClient()
+const q = useQuery({
+  queryKey: computed(() => ['localBackups.server', props.serverId]),
+  queryFn: () => trpc.localBackups.server.query({serverId: props.serverId}),
+  refetchInterval: (q) =>
+    q.state.data?.backups.some((b) => b.status === 'running' || b.offsite === 'uploading' || b.offsite === 'waiting') ? 5000 : 30_000,
+})
+const data = computed(() => q.data.value)
+const reload = () => qc.invalidateQueries({queryKey: ['localBackups.server', props.serverId]})
+const taskId = ref<string | null>(null)
+function started(r: {taskId: string}) {
+  taskId.value = r.taskId
+  void reload()
+  void qc.invalidateQueries({queryKey: ['servers.get', props.serverId]})
+}
+
+const actionError = ref<string | null>(null)
+const onError = (e: unknown) => (actionError.value = errorMessage(e))
+
+// Starting to back one up: asks who it belongs to (a label), since a local server's apps aren't dashboard clients.
+const adding = ref<{database: string; host: string; port: number; apps: string[]} | null>(null)
+const addLabel = ref('')
+const add = useMutation({
+  mutationFn: () => trpc.localBackups.add.mutate({serverId: props.serverId, database: adding.value!.database, host: adding.value!.host, port: adding.value!.port, label: addLabel.value}),
+  onSuccess: () => {
+    adding.value = null
+    void reload()
+  },
+})
+const update = useMutation({
+  mutationFn: (v: {id: string; nightly?: boolean; offsite?: boolean}) => trpc.localBackups.update.mutate(v),
+  onSuccess: () => reload(),
+  onError,
+})
+const remove = useMutation({
+  mutationFn: (id: string) => trpc.localBackups.remove.mutate({id}),
+  onSuccess: () => reload(),
+  onError,
+})
+const backupNow = useMutation({
+  mutationFn: (id: string) => trpc.localBackups.backupNow.mutate({id}),
+  onSuccess: started,
+  onError,
+})
+const upload = useMutation({
+  mutationFn: (backupId: string) => trpc.localBackups.upload.mutate({backupId}),
+  onSuccess: started,
+  onError,
+})
+const download = useMutation({
+  mutationFn: (backupId: string) => trpc.localBackups.download.mutate({backupId}),
+  onSuccess: (r) => window.open(r.url, '_blank', 'noopener'),
+  onError,
+})
+// Another task on the server turns a new one away with a message; this only greys out the obvious cases.
+const canRun = computed(() => props.online && !!data.value?.agentReady && !data.value.backups.some((b) => b.status === 'running' || b.offsite === 'uploading'))
+
+function stopBacking(id: string, name: string) {
+  if (confirm(`Stop backing up ${name}? Its backups stay listed, and the dumps already on the server stay there.`)) remove.mutate(id)
+}
+
+const offsiteTone = (o: string) => (o === 'uploaded' ? 'ok' : o === 'failed' ? 'bad' : o === 'off' ? 'neutral' : 'warn')
+const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'waiting', uploading: 'uploading…', uploaded: 'uploaded', failed: 'upload failed'}
+</script>
+
+<template>
+  <Card
+    title="Databases"
+    description="Found in the .env files of this server's pm2 apps. Ticked ones are dumped to this machine's disk (/var/backups/vec-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine."
+    flush
+  >
+    <template v-if="data">
+      <div class="space-y-2 px-4 pt-3 text-sm empty:hidden">
+        <p v-if="!data.agentReady" class="rounded-md bg-warn/10 px-3 py-2 text-warn">
+          Backups here need agent {{ data.since }} or later. Update the agent above when it's safe to.
+        </p>
+        <p v-else-if="!data.pgDump && data.databases.some((d) => d.found?.onMachine)" class="rounded-md bg-warn/10 px-3 py-2 text-warn">
+          pg_dump isn't installed on this machine, so its databases can't be backed up yet (it comes with Postgres, or install the postgresql-client package).
+        </p>
+        <p v-if="!data.nightly.enabled" class="text-xs text-fg-muted">
+          Nightly backups are off for the whole dashboard (Settings → Deploy → Backups), so only Back up now runs.
+        </p>
+        <p v-if="!data.bucket" class="text-xs text-fg-muted">The backup bucket isn't set up, so dumps stay on this machine only.</p>
+        <p v-if="actionError" class="text-bad">{{ actionError }}</p>
+      </div>
+
+      <p v-if="!data.databases.length" class="px-4 py-4 text-sm text-fg-muted">
+        No databases found. The agent looks for DB2_DATABASE in the .env in each pm2 app's folder{{ data.agentReady ? '' : ' (from agent ' + data.since + ')' }}.
+      </p>
+      <table v-else class="mt-2 w-full text-sm">
+        <thead class="border-y border-border text-left text-xs text-fg-muted">
+          <tr>
+            <th class="px-4 py-2 font-medium">Database</th>
+            <th class="px-4 py-2 font-medium">Size</th>
+            <th class="px-4 py-2 font-medium">Last backup</th>
+            <th class="px-4 py-2 font-medium">Nightly</th>
+            <th class="px-4 py-2 font-medium">Off-site</th>
+            <th class="px-4 py-2"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="d in data.databases" :key="d.key" class="border-b border-border last:border-0 align-top">
+            <td class="px-4 py-2.5">
+              <span class="font-mono font-medium">{{ d.tracked?.database ?? d.found?.database }}</span>
+              <span v-if="d.tracked?.label" class="ml-2">{{ d.tracked.label }}</span>
+              <p class="text-xs text-fg-muted">
+                {{ d.found?.host ?? d.tracked?.host }}:{{ d.found?.port ?? d.tracked?.port }}
+                <template v-if="d.found"> · {{ d.found.pm2Names.join(', ') }}</template>
+                <Badge v-if="d.found && !d.found.onMachine" tone="warn" class="ml-1" title="The .env points at another machine. It can still be backed up from here if this machine can reach it.">not on this machine</Badge>
+                <Badge v-if="!d.found" tone="warn" class="ml-1">no longer in any .env</Badge>
+              </p>
+            </td>
+            <td class="tabular px-4 py-2.5">
+              <span v-if="d.found?.sizeBytes != null">{{ bytes(d.found.sizeBytes) }}</span>
+              <span v-else-if="d.found?.sizeError" class="text-xs text-bad" :title="d.found.sizeError">can't connect</span>
+              <span v-else class="text-fg-muted">—</span>
+            </td>
+            <td class="px-4 py-2.5">
+              <template v-if="d.lastBackup">
+                <span :title="dateTime(d.lastBackup.createdAt)">{{ ago(d.lastBackup.createdAt) }}</span>
+                <span class="ml-1 text-xs text-fg-muted">{{ bytes(d.lastBackup.sizeBytes) }}</span>
+              </template>
+              <span v-else-if="d.tracked" class="text-fg-muted">none yet</span>
+              <p v-if="d.lastFailed" class="text-xs text-bad" :title="d.lastFailed.error ?? d.lastFailed.offsiteError ?? ''">
+                {{ d.lastFailed.status === 'failed' ? 'last backup failed' : 'last upload failed' }} {{ ago(d.lastFailed.createdAt) }}
+              </p>
+            </td>
+            <td class="px-4 py-2.5">
+              <input
+                v-if="d.tracked"
+                type="checkbox"
+                :checked="d.tracked.nightly"
+                :aria-label="`Nightly backups of ${d.tracked.database}`"
+                title="Back this database up every night"
+                @change="update.mutate({id: d.tracked.id, nightly: ($event.target as HTMLInputElement).checked})"
+              />
+            </td>
+            <td class="px-4 py-2.5">
+              <template v-if="d.tracked">
+                <input
+                  type="checkbox"
+                  :checked="d.tracked.offsite"
+                  :aria-label="`Upload ${d.tracked.database}'s backups off-site`"
+                  title="Upload each backup to the backup bucket. Turn off for a site whose internet can't take it."
+                  @change="update.mutate({id: d.tracked.id, offsite: ($event.target as HTMLInputElement).checked})"
+                />
+                <span v-if="d.lastOffsite" class="ml-2 text-xs text-fg-muted" :title="dateTime(d.lastOffsite.uploadedAt)">last copy {{ ago(d.lastOffsite.uploadedAt) }}</span>
+                <span v-else-if="d.tracked.offsite && d.lastBackup" class="ml-2 text-xs text-warn">no copy yet</span>
+              </template>
+            </td>
+            <td class="px-4 py-2.5 text-right whitespace-nowrap">
+              <template v-if="d.tracked">
+                <Button size="sm" variant="secondary" :disabled="!canRun || !d.found" :loading="backupNow.isPending.value && backupNow.variables.value === d.tracked.id" @click="(actionError = null), backupNow.mutate(d.tracked.id)">
+                  Back up now
+                </Button>
+                <Button size="sm" variant="ghost" class="ml-1" @click="stopBacking(d.tracked.id, d.tracked.database)">Stop</Button>
+              </template>
+              <Button
+                v-else-if="d.found"
+                size="sm"
+                @click="(adding = {database: d.found.database, host: d.found.host, port: d.found.port, apps: d.found.pm2Names}), (addLabel = ''), add.reset()"
+              >
+                Back up
+              </Button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <template v-if="data.backups.length">
+        <p class="border-t border-border bg-muted/40 px-4 py-1.5 text-xs font-medium text-fg-muted">
+          Backups · kept {{ data.nightly.localKeepDays }} days on this machine; nightly ones listed and kept off-site {{ data.nightly.keepDays }} days
+        </p>
+        <table class="w-full text-sm">
+          <tbody>
+            <tr v-for="b in data.backups" :key="b.id" class="border-t border-border">
+              <td class="px-4 py-2" :title="dateTime(b.createdAt)">{{ ago(b.createdAt) }}</td>
+              <td class="px-4 py-2 font-mono text-xs">{{ b.databaseName }}</td>
+              <td class="px-4 py-2 text-xs text-fg-muted">{{ b.reason }}<template v-if="b.reason === 'manual' && b.requestedBy"> · {{ b.requestedBy }}</template></td>
+              <td class="tabular px-4 py-2">{{ b.sizeBytes ? bytes(b.sizeBytes) : '' }}</td>
+              <td class="px-4 py-2">
+                <Badge v-if="b.status === 'running'" tone="warn">dumping…</Badge>
+                <Badge v-else-if="b.status === 'failed'" tone="bad" :title="b.error ?? ''">failed</Badge>
+                <Badge v-else-if="b.onServer" tone="ok">on server</Badge>
+                <Badge v-else title="Deleted from the server (older than the kept days), or the inventory hasn't caught up">not on server</Badge>
+              </td>
+              <td class="px-4 py-2">
+                <Badge v-if="b.status === 'succeeded'" :tone="offsiteTone(b.offsite)" :title="b.offsiteError ?? ''">{{ offsiteText[b.offsite] }}</Badge>
+              </td>
+              <td class="px-4 py-2 text-right whitespace-nowrap">
+                <button v-if="b.taskId" type="button" class="text-xs text-fg-muted hover:underline" @click="taskId = b.taskId">log</button>
+                <button
+                  v-if="b.status === 'succeeded' && b.onServer && (b.offsite === 'failed' || b.offsite === 'off') && data.bucket"
+                  type="button"
+                  class="ml-3 text-xs hover:underline disabled:opacity-50"
+                  :disabled="!canRun || upload.isPending.value"
+                  @click="(actionError = null), upload.mutate(b.id)"
+                >
+                  upload
+                </button>
+                <button v-if="b.offsite === 'uploaded'" type="button" class="ml-3 text-xs hover:underline" @click="download.mutate(b.id)">download</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+    </template>
+  </Card>
+
+  <Modal
+    :open="!!adding"
+    title="Back up this database"
+    :description="adding ? `${adding.database} on ${adding.host}:${adding.port}, used by ${adding.apps.join(', ')}. It's backed up every night, and each backup is uploaded off-site; either can be turned off in the table.` : ''"
+    @update:open="(v) => !v && (adding = null)"
+  >
+    <form @submit.prevent="add.mutate()">
+      <label class="mb-1 block text-xs text-fg-muted" for="ldb-label">Whose is it? (optional, e.g. the client's name)</label>
+      <Input id="ldb-label" v-model="addLabel" maxlength="80" autocomplete="off" />
+      <div class="mt-4 flex gap-2">
+        <Button type="submit" :loading="add.isPending.value">Start backing up</Button>
+        <Button type="button" variant="ghost" @click="adding = null">Cancel</Button>
+      </div>
+      <p v-if="add.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(add.error.value) }}</p>
+    </form>
+  </Modal>
+  <TaskModal v-model:task-id="taskId" @finished="reload" />
+</template>

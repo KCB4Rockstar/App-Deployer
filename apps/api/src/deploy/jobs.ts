@@ -108,4 +108,12 @@ export async function failOrphanedJobs() {
     .update(schema.backups)
     .set({status: 'failed', error: 'The control plane restarted while this was running.', finishedAt: new Date()})
     .where(eq(schema.backups.status, 'running'))
+  await db
+    .update(schema.localBackups)
+    .set({status: 'failed', error: 'The control plane restarted while this was running.', offsite: 'off', finishedAt: new Date()})
+    .where(eq(schema.localBackups.status, 'running'))
+  await db
+    .update(schema.localBackups)
+    .set({offsite: 'failed', offsiteError: 'The control plane restarted during the upload.', bucket: null, objectKey: null})
+    .where(inArray(schema.localBackups.offsite, ['waiting', 'uploading']))
 }

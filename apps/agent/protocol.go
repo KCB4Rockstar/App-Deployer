@@ -87,6 +87,8 @@ type Inventory struct {
 	Setup       []SetupCheck        `json:"setup"`
 	Deployments []DeployedContainer `json:"deployments"`
 	Tunnel      *TunnelStatus       `json:"tunnel,omitempty"` // local servers only (tunnel.go)
+	Databases   []LocalDatabase     `json:"databases"`        // from the pm2 apps' .env files (localbackup.go)
+	PgDump      *string             `json:"pgDump"`           // the pg_dump local backups would use
 }
 
 type DeployedContainer struct {
@@ -150,6 +152,8 @@ type commandArgs struct {
 	UnpackFiles      *unpackFilesSpec       `json:"unpackFiles"`
 	ReadErrorLogs    *readLogsSpec          `json:"readErrorLogs"`
 	ApplyTunnel      *applyTunnelSpec       `json:"applyTunnel"`
+	LocalBackup      *localBackupSpec       `json:"localBackup"`
+	UploadLocal      *uploadLocalSpec       `json:"uploadLocalBackup"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

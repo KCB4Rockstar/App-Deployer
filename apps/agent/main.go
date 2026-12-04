@@ -383,6 +383,22 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		spec := *m.Args.ApplyTunnel
 		log.Info("applying tunnel", "names", len(spec.Proxies), "adopt", spec.Adopt)
 		startTask(m.ID, log, func(out io.Writer) error { return applyTunnel(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
+	case "localBackup":
+		if m.Args.LocalBackup == nil {
+			sendLive(result(m.ID, errors.New("localBackup without its arguments")))
+			return
+		}
+		spec := *m.Args.LocalBackup
+		log.Info("local backup", "database", spec.Database)
+		startDataTask(m.ID, log, func(out io.Writer) (map[string]string, error) { return localBackup(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
+	case "uploadLocalBackup":
+		if m.Args.UploadLocal == nil {
+			sendLive(result(m.ID, errors.New("uploadLocalBackup without its arguments")))
+			return
+		}
+		spec := *m.Args.UploadLocal
+		log.Info("uploading local backup", "file", spec.File)
+		startTask(m.ID, log, func(out io.Writer) error { return uploadLocalBackup(ctx, spec, out) }, nil)
 	case "pm2Action":
 		if m.Args.Pm2Action == nil {
 			sendLive(result(m.ID, errors.New("pm2Action without its arguments")))

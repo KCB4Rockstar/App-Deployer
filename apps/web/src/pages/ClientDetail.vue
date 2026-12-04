@@ -200,6 +200,11 @@ const backupNow = useMutation({
   },
 })
 
+const setAutoBackup = useMutation({
+  mutationFn: (on: boolean) => trpc.deployments.setAutoBackup.mutate({id: d.data.value!.id, on}),
+  onSuccess: () => qc.invalidateQueries({queryKey: ['deployments.get']}),
+})
+
 // ---- pinned: left out of rollouts
 const setPinned = useMutation({
   mutationFn: (pinned: boolean) => trpc.deployments.setPinned.mutate({id: d.data.value!.id, pinned}),
@@ -424,6 +429,13 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         </Card>
         <Card title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush>
           <template #actions>
+            <label
+              class="flex items-center gap-2 text-xs text-fg-muted"
+              title="Off: this client is left out of the nightly backups. Backups before updates, restores, moves and deletes still happen."
+            >
+              <input type="checkbox" :checked="d.data.value.autoBackup" :disabled="setAutoBackup.isPending.value" @change="setAutoBackup.mutate(($event.target as HTMLInputElement).checked)" />
+              Nightly backups
+            </label>
             <Button size="sm" variant="secondary" :disabled="!!running || !d.data.value.server.online" @click="(backupOpen = true), (backupWhy = ''), backupNow.reset()">
               Back up now
             </Button>

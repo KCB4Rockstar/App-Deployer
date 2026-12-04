@@ -23,6 +23,7 @@ import RequestUsage from '@/components/RequestUsage.vue'
 import RequestBreakdown from '@/components/RequestBreakdown.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
 import TunnelPanel from '@/components/TunnelPanel.vue'
+import LocalDatabases from '@/components/LocalDatabases.vue'
 
 const props = defineProps<{id: string}>()
 const usageHours = ref<6 | 24 | 168 | 720>(24)
@@ -162,6 +163,10 @@ const sortedSites = computed(() =>
 
     <div v-if="s.kind === 'local' || inv?.tunnel" class="mb-6">
       <TunnelPanel :server-id="s.id" :online="s.connected" />
+    </div>
+
+    <div v-if="s.kind === 'local' && s.agentStatus !== 'never_connected'" class="mb-6">
+      <LocalDatabases :server-id="s.id" :online="s.connected" />
     </div>
 
     <Card v-if="s.agentStatus !== 'never_connected'" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">

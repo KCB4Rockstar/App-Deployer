@@ -99,7 +99,14 @@ export const deploySettingsRouter = router({
 
   /** Turns nightly backups on or off, and sets when they start (an hour in UTC) and how many days they're kept. */
   setNightly: protectedProcedure
-    .input(z.object({enabled: z.boolean(), hourUtc: z.number().int().min(0).max(23), keepDays: z.number().int().min(1).max(365)}))
+    .input(
+      z.object({
+        enabled: z.boolean(),
+        hourUtc: z.number().int().min(0).max(23),
+        keepDays: z.number().int().min(1).max(365),
+        localKeepDays: z.number().int().min(1).max(365),
+      }),
+    )
     .mutation(async ({ctx, input}) => {
       if (input.enabled && !(await backupTarget()))
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket first'})
