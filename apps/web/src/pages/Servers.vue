@@ -51,7 +51,7 @@ function toggle(id: string, on: boolean) {
 function selectAll(on: boolean) {
   for (const s of behind.value) if (s.safeNow) toggle(s.id, on)
 }
-type BulkState = {state: 'waiting' | 'starting' | 'started' | 'failed'; taskId?: string; error?: string}
+type BulkState = {state: 'waiting' | 'starting' | 'updating' | 'done' | 'failed'; taskId?: string; error?: string}
 const bulk = reactive(new Map<string, BulkState>())
 const bulkRunning = ref(false)
 async function updateSelected() {
@@ -66,14 +66,35 @@ async function updateSelected() {
     bulk.set(s.id, {state: 'starting'})
     try {
       const r = await trpc.servers.updateAgent.mutate({id: s.id})
-      bulk.set(s.id, {state: 'started', taskId: r.taskId})
+      bulk.set(s.id, {state: 'updating', taskId: r.taskId})
+      // One at a time, to the end: every server downloads the new agent through the dashboard's own connection, and
+      // several downloads at once can choke it enough to drop every agent's connection.
+      const t = await waitForTask(r.taskId)
+      bulk.set(s.id, t.status === 'succeeded' ? {state: 'done', taskId: r.taskId} : {state: 'failed', taskId: r.taskId, error: t.error ?? 'Failed'})
     } catch (e) {
       bulk.set(s.id, {state: 'failed', error: errorMessage(e)})
     }
+    refreshAfterUpdate()
   }
   bulkRunning.value = false
-  // Agents restart within a few seconds of their update; check back shortly after.
-  setTimeout(refreshAfterUpdate, 8000)
+}
+const bulkSummary = computed(() => {
+  if (!bulk.size) return null
+  const v = [...bulk.values()]
+  const n = (st: BulkState['state']) => v.filter((b) => b.state === st).length
+  const parts = [`${n('done')} of ${v.length} updated`]
+  if (n('failed')) parts.push(`${n('failed')} failed`)
+  if (bulkRunning.value) parts.push(`${n('waiting') + n('starting') + n('updating')} to go`)
+  return parts.join(' · ')
+})
+async function waitForTask(id: string) {
+  const until = Date.now() + 5 * 60_000
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000))
+    const t = await trpc.servers.task.query({taskId: id})
+    if (t.status !== 'running') return t
+    if (Date.now() > until) return {status: 'failed' as const, error: 'Still running after 5 minutes; check the server page.'}
+  }
 }
 
 function refreshAfterUpdate() {
@@ -91,11 +112,14 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
     <Button @click="registering = true"><Plus class="size-4" />Register server</Button>
   </PageHeader>
 
-  <Card v-if="agents.data.value && behind.length" flush class="mb-6">
+  <Card v-if="agents.data.value && (behind.length || bulk.size)" flush class="mb-6">
     <div class="flex flex-wrap items-center gap-2 px-4 py-3">
-      <span class="text-sm font-semibold">Agent {{ agents.data.value.latest }} is available</span>
-      <span class="text-xs text-fg-muted">{{ behind.length }} of {{ agents.data.value.servers.length }} servers are on an older version. Nothing updates on its own.</span>
-      <div class="ml-auto flex items-center gap-2">
+      <template v-if="behind.length">
+        <span class="text-sm font-semibold">Agent {{ agents.data.value.latest }} is available</span>
+        <span class="text-xs text-fg-muted">{{ behind.length }} of {{ agents.data.value.servers.length }} servers are on an older version. Nothing updates on its own.</span>
+      </template>
+      <span v-else class="text-sm font-semibold">Every server is on agent {{ agents.data.value.latest }}</span>
+      <div v-if="behind.length" class="ml-auto flex items-center gap-2">
         <Button size="sm" variant="ghost" @click="showAgents = !showAgents">{{ showAgents ? 'Hide' : 'Choose servers · what it adds' }}</Button>
         <Button
           size="sm"
@@ -108,6 +132,9 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
         </Button>
       </div>
     </div>
+    <p v-if="bulkSummary" class="border-t border-border px-4 py-1.5 text-xs text-fg-muted">
+      {{ bulkSummary }}<template v-if="!bulkRunning && [...bulk.values()].some((b) => b.state === 'failed')">. Failed ones stay on the list; their task shows why.</template>
+    </p>
     <div v-if="showAgents && safeCount > 1" class="flex gap-3 border-t border-border px-4 py-1.5 text-xs">
       <button type="button" class="text-fg-muted hover:text-fg" @click="selectAll(true)">Select all safe</button>
       <button type="button" class="text-fg-muted hover:text-fg" @click="selectAll(false)">Select none</button>
@@ -129,10 +156,16 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
           <template v-if="bulk.get(s.id)">
             <span v-if="bulk.get(s.id)!.state === 'waiting'" class="text-xs text-fg-muted">waiting…</span>
             <span v-else-if="bulk.get(s.id)!.state === 'starting'" class="text-xs text-fg-muted">starting…</span>
-            <button v-else-if="bulk.get(s.id)!.state === 'started'" type="button" class="text-xs text-ok hover:underline" @click="taskId = bulk.get(s.id)!.taskId!">
-              update started · view
+            <button v-else-if="bulk.get(s.id)!.state === 'updating'" type="button" class="text-xs text-fg-muted hover:underline" @click="taskId = bulk.get(s.id)!.taskId!">
+              updating… · view
             </button>
-            <span v-else class="text-xs text-bad">{{ bulk.get(s.id)!.error }}</span>
+            <button v-else-if="bulk.get(s.id)!.state === 'done'" type="button" class="text-xs text-ok hover:underline" @click="taskId = bulk.get(s.id)!.taskId!">
+              updated · view
+            </button>
+            <span v-else class="text-xs text-bad">
+              {{ bulk.get(s.id)!.error }}
+              <button v-if="bulk.get(s.id)!.taskId" type="button" class="ml-1 hover:underline" @click="taskId = bulk.get(s.id)!.taskId!">view</button>
+            </span>
           </template>
           <Badge v-else tone="warn" :title="s.blockers.join(' ')">not now</Badge>
           <Button
