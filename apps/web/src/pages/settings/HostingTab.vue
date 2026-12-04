@@ -40,6 +40,7 @@ function confirmPoint() {
         <ul class="mb-4 space-y-1 text-sm">
           <li v-for="s in q.data.value.servers" :key="s.id" class="flex flex-wrap items-center gap-2">
             <span class="font-medium">{{ s.name }}</span>
+            <Badge v-if="s.kind === 'local'">local</Badge>
             <span class="tabular text-xs text-fg-muted">agent {{ s.agentVersion ?? '?' }}</span>
             <Badge v-if="!s.canFollow" tone="warn" class="ml-auto">needs agent {{ q.data.value.since }}</Badge>
             <Badge v-else-if="!s.connected" tone="warn" class="ml-auto">not connected</Badge>

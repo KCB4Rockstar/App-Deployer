@@ -16,10 +16,12 @@ import {AGENT_CHANGES} from '../agent/changelog.ts'
 /** Missing setup steps that can run now. Null when the agent is too old to report setup. */
 /** Local servers are reached through the tunnel, so they don't get Caddy (ports 80/443) or the shared Meilisearch yet. */
 const LOCAL_STEPS = new Set(['updates', 'swap', 'docker'])
+/** On local servers Docker waits until clients run there in containers, so it doesn't count as missing setup. */
+const LOCAL_AUTO_STEPS = new Set(['updates', 'swap'])
 
 function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet' | 'local' = 'droplet') {
   if (!inventory?.setup) return null
-  return inventory.setup.filter((c) => c.state === 'missing' && (kind === 'droplet' || LOCAL_STEPS.has(c.step))).map((c) => c.step)
+  return inventory.setup.filter((c) => c.state === 'missing' && (kind === 'droplet' || LOCAL_AUTO_STEPS.has(c.step))).map((c) => c.step)
 }
 
 /** Agents from 0.2.0 can replace themselves when asked; older ones need the install command run once. */
@@ -147,7 +149,7 @@ export const serversRouter = router({
    */
   agents: protectedProcedure.query(async () => {
     const release = await agentRelease()
-    const rows = await db.select({id: schema.servers.id, name: schema.servers.name, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name)
+    const rows = await db.select({id: schema.servers.id, name: schema.servers.name, kind: schema.servers.kind, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name)
     const running = await db.select({serverId: schema.serverTasks.serverId, kind: schema.serverTasks.kind}).from(schema.serverTasks).where(eq(schema.serverTasks.status, 'running'))
     const [rollout] = await db.select({id: schema.rollouts.id}).from(schema.rollouts).where(eq(schema.rollouts.status, 'running')).limit(1)
     const latest = release?.version ?? null
@@ -166,6 +168,7 @@ export const serversRouter = router({
         return {
           id: s.id,
           name: s.name,
+          kind: s.kind,
           agentVersion: s.agentVersion,
           behind,
           /** What the server gets by updating: every change after its version, up to the latest. */
@@ -179,7 +182,7 @@ export const serversRouter = router({
 
   /** Where this dashboard is reached, and which agents can be pointed at a new address before it moves. */
   hosting: protectedProcedure.query(async () => {
-    const rows = await db.select({id: schema.servers.id, name: schema.servers.name, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name)
+    const rows = await db.select({id: schema.servers.id, name: schema.servers.name, kind: schema.servers.kind, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name)
     return {
       webOrigin: env.WEB_ORIGIN,
       agentUrl: env.AGENT_PUBLIC_URL,

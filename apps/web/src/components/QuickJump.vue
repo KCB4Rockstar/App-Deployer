@@ -41,7 +41,7 @@ const all = computed<Item[]>(() => {
     out.push({key: `found:${c.codename}`, label: c.codename, hint: 'Client on pm2', to: `/clients/found/${c.codename}`, icon: Users, words: `${c.codename} ${c.hostnames.map((h) => h.hostname).join(' ')}`})
   }
   for (const s of servers.data.value ?? [])
-    out.push({key: `server:${s.id}`, label: s.name, hint: `Server · ${s.publicIp ?? ''}`, to: `/servers/${s.id}`, icon: Server, words: `${s.name} ${s.publicIp ?? ''}`})
+    out.push({key: `server:${s.id}`, label: s.name, hint: s.kind === 'local' ? `Local server · ${s.location ?? ''}` : `Cloud server · ${s.publicIp ?? ''}`, to: `/servers/${s.id}`, icon: Server, words: `${s.name} ${s.publicIp ?? ''} ${s.location ?? ''} ${s.kind === 'local' ? 'local' : 'cloud'}`})
   for (const c of clusters.data.value ?? [])
     out.push({key: `cluster:${c.id}`, label: c.name, hint: 'Database cluster', to: '/clusters', icon: Database, words: c.name})
   for (const [tab, label] of SETTINGS) out.push({key: `settings:${tab}`, label: `Settings: ${label}`, hint: 'Settings', to: `/settings/${tab}`, icon: Settings, words: label})

@@ -2,7 +2,7 @@
 // read (Caddy on dashboard servers, nginx on the old pm2 ones) and its network byte counters. Stored in 5-minute
 // buckets per hostname, kept 30 days. Only counts are stored, never log lines.
 import {randomUUID} from 'node:crypto'
-import {and, eq, gte, like, lt, sql} from 'drizzle-orm'
+import {and, eq, gte, inArray, like, lt, sql} from 'drizzle-orm'
 import {parseManagedHostname, RequestStats} from '@vec/shared'
 import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
@@ -207,7 +207,7 @@ const median = (xs: number[]) => {
   return s.length ? s[Math.floor(s.length / 2)]! : 0
 }
 
-export async function requestReport(input: {hours: number; client?: string; serverId?: string; clusterId?: string}) {
+export async function requestReport(input: {hours: number; client?: string; serverId?: string; clusterId?: string; serverKind?: 'droplet' | 'local'}) {
   const from = new Date(Date.now() - input.hours * 3600_000)
   const step = input.hours <= 24 ? 300 : 3600
   const rs = schema.requestSamples
@@ -229,9 +229,16 @@ export async function requestReport(input: {hours: number; client?: string; serv
         peak: sql<number>`max(${rs.peakMinute})::float8`,
       })
       .from(rs)
-      .where(and(gte(rs.bucket, from), input.serverId ? eq(rs.serverId, input.serverId) : undefined))
+      .where(
+          and(
+            gte(rs.bucket, from),
+            input.serverId ? eq(rs.serverId, input.serverId) : undefined,
+            // Only cloud servers or only local ones (Analytics shows each group's total).
+            input.serverKind ? inArray(rs.serverId, db.select({id: schema.servers.id}).from(schema.servers).where(eq(schema.servers.kind, input.serverKind))) : undefined,
+          ),
+        )
       .groupBy(rs.serverId, rs.host, slot),
-    db.select({id: schema.servers.id, name: schema.servers.name, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name),
+    db.select({id: schema.servers.id, name: schema.servers.name, kind: schema.servers.kind, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name),
   ])
 
   type Row = (typeof rows)[number] & {codename: string | null; component: string | null}
@@ -320,13 +327,19 @@ export async function requestReport(input: {hours: number; client?: string; serv
     : await db
         .select({at: tslot.mapWith((v: string | Date) => new Date(v)), rx: sql<number>`sum(${st.rxBytes})::float8`, tx: sql<number>`sum(${st.txBytes})::float8`})
         .from(st)
-        .where(and(gte(st.bucket, from), input.serverId ? eq(st.serverId, input.serverId) : undefined))
+        .where(
+          and(
+            gte(st.bucket, from),
+            input.serverId ? eq(st.serverId, input.serverId) : undefined,
+            input.serverKind ? inArray(st.serverId, db.select({id: schema.servers.id}).from(schema.servers).where(eq(schema.servers.kind, input.serverKind))) : undefined,
+          ),
+        )
         .groupBy(tslot)
   const tmap = new Map(trafficRows.map((r) => [r.at.getTime(), r]))
   const traffic = only ? [] : series.map((s) => ({at: s.at, inBytes: tmap.get(s.at.getTime())?.rx ?? 0, outBytes: tmap.get(s.at.getTime())?.tx ?? 0}))
 
   const coverage = servers
-    .filter((s) => !input.serverId || s.id === input.serverId)
+    .filter((s) => (!input.serverId || s.id === input.serverId) && (!input.serverKind || s.kind === input.serverKind))
     .map((s) => {
       const read = requestSources.get(s.id)
       const tooOld = compareVersions(s.agentVersion ?? '0', REQUESTS_AGENT_SINCE) < 0

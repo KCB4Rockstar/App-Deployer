@@ -108,7 +108,12 @@ const selectClass = 'h-8 rounded-md border border-border bg-panel px-2 text-xs'
     </select>
     <select v-model="server" :class="selectClass" aria-label="Server">
       <option value="">Any server</option>
-      <option v-for="s in servers.data.value ?? []" :key="s.id" :value="s.id">{{ s.name }}</option>
+      <optgroup label="Cloud servers">
+        <option v-for="s in (servers.data.value ?? []).filter((x) => x.kind !== 'local')" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </optgroup>
+      <optgroup v-if="(servers.data.value ?? []).some((x) => x.kind === 'local')" label="Local servers">
+        <option v-for="s in (servers.data.value ?? []).filter((x) => x.kind === 'local')" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </optgroup>
     </select>
     <Input v-model="clientTyped" placeholder="Client codename" class="h-8 w-44 text-xs" />
     <Button v-if="filtered" size="sm" variant="ghost" @click="reset">Clear filters</Button>

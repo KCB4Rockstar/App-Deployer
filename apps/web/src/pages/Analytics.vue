@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Usage over time for every server and database cluster. The Overview has what's happening now; this has the trend.
-import {ref} from 'vue'
+import {computed, ref} from 'vue'
 import {useQuery} from '@tanstack/vue-query'
 import {trpc} from '@/lib/trpc'
 import PageHeader from '@/components/PageHeader.vue'
@@ -12,6 +12,14 @@ import RequestUsage from '@/components/RequestUsage.vue'
 
 const hours = ref<6 | 24 | 168 | 720>(24)
 const resources = useQuery({queryKey: ['metrics.resources'], queryFn: () => trpc.metrics.resources.query()})
+// Cloud servers and local servers (at client sites) are shown apart, each with its own requests total.
+const serverGroups = computed(() => {
+  const all = resources.data.value?.servers ?? []
+  return [
+    {kind: 'droplet' as const, title: 'Cloud servers', rows: all.filter((s) => s.kind !== 'local')},
+    {kind: 'local' as const, title: 'Local servers', rows: all.filter((s) => s.kind === 'local')},
+  ].filter((g) => g.rows.length)
+})
 </script>
 
 <template>
@@ -19,9 +27,13 @@ const resources = useQuery({queryKey: ['metrics.resources'], queryFn: () => trpc
     <RangeSwitch v-model="hours" />
   </PageHeader>
 
-  <section class="mb-8 space-y-4">
-    <h2 class="text-sm font-semibold">Servers</h2>
-    <Card v-for="s in resources.data.value?.servers ?? []" :key="s.id">
+  <section v-for="g in serverGroups" :key="g.kind" class="mb-8 space-y-4">
+    <h2 class="text-sm font-semibold">{{ g.title }}</h2>
+    <Card v-if="g.rows.length > 1">
+      <h3 class="mb-3 text-xs font-semibold">Requests across all {{ g.title.toLowerCase() }}</h3>
+      <RequestUsage :hours="hours" :server-kind="g.kind" compact />
+    </Card>
+    <Card v-for="s in g.rows" :key="s.id">
       <RouterLink :to="`/servers/${s.id}`" class="mb-3 inline-block font-medium hover:underline">{{ s.name }}</RouterLink>
       <ServerUsage :server-id="s.id" :name="s.name" :hours="hours" />
       <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests</h3>

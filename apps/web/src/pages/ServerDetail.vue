@@ -128,6 +128,7 @@ const sortedSites = computed(() =>
       :latest-agent-version="s.latestAgentVersion"
       :agent-update-available="s.agentUpdateAvailable"
       :agent-can-self-update="s.agentCanSelfUpdate"
+      :local="s.kind === 'local'"
       :manual-update-command="s.manualUpdateCommand"
     />
 

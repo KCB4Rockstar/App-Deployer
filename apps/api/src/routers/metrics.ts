@@ -18,12 +18,12 @@ export const metricsRouter = router({
 
   /** Requests per hostname from the servers' access logs, and the servers' network traffic. */
   requests: protectedProcedure
-    .input(z.object({hours: Hours, client: z.string().max(64).optional(), serverId: z.string().uuid().optional(), clusterId: z.string().uuid().optional()}))
+    .input(z.object({hours: Hours, client: z.string().max(64).optional(), serverId: z.string().uuid().optional(), clusterId: z.string().uuid().optional(), serverKind: z.enum(['droplet', 'local']).optional()}))
     .query(({input}) => requestReport(input)),
 
   /** What the Analytics page lists: every server and cluster, by name. */
   resources: protectedProcedure.query(async () => ({
-    servers: await db.select({id: schema.servers.id, name: schema.servers.name}).from(schema.servers).orderBy(schema.servers.name),
+    servers: await db.select({id: schema.servers.id, name: schema.servers.name, kind: schema.servers.kind}).from(schema.servers).orderBy(schema.servers.name),
     clusters: await db.select({id: schema.dbClusters.id, name: schema.dbClusters.name}).from(schema.dbClusters).orderBy(schema.dbClusters.name),
   })),
 })

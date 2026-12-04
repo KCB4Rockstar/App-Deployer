@@ -102,13 +102,23 @@ function refreshAfterUpdate() {
   void qc.invalidateQueries({queryKey: ['servers.list']})
 }
 
+// Cloud servers (droplets) and local servers (machines at client sites) are listed apart, here and on every page.
+const GROUPS = [
+  {kind: 'droplet', title: 'Cloud servers', description: 'Droplets the dashboard deploys clients to.', empty: 'No cloud servers yet.'},
+  {kind: 'local', title: 'Local servers', description: "Machines at a client's site, reached through the tunnel.", empty: 'No local servers yet. Register one with "Local" chosen.'},
+] as const
+const groups = computed(() => GROUPS.map((g) => ({...g, rows: (servers.data.value ?? []).filter((s) => (s.kind ?? 'droplet') === g.kind)})))
+const behindGroups = computed(() =>
+  GROUPS.map((g) => ({title: g.title, rows: behind.value.filter((s) => (s.kind ?? 'droplet') === g.kind)})).filter((g) => g.rows.length),
+)
+
 function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: number}[]} | null) {
   return h?.disks.find((d) => d.mount === '/') ?? h?.disks[0] ?? null
 }
 </script>
 
 <template>
-  <PageHeader title="Servers" description="Cloud servers and local servers at client sites. Each runs vec-agent, which reports its health, apps and sites.">
+  <PageHeader title="Servers" description="Cloud servers (droplets) and local servers at client sites. Each runs vec-agent, which reports its health, apps and sites.">
     <Button @click="registering = true"><Plus class="size-4" />Register server</Button>
   </PageHeader>
 
@@ -139,8 +149,11 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
       <button type="button" class="text-fg-muted hover:text-fg" @click="selectAll(true)">Select all safe</button>
       <button type="button" class="text-fg-muted hover:text-fg" @click="selectAll(false)">Select none</button>
     </div>
-    <ul v-if="showAgents" class="divide-y divide-border border-t border-border">
-      <li v-for="s in behind" :key="s.id" class="px-4 py-3 text-sm">
+    <template v-if="showAgents">
+    <div v-for="g in behindGroups" :key="g.title">
+    <p class="border-t border-border bg-muted/40 px-4 py-1.5 text-xs font-medium text-fg-muted">{{ g.title }}</p>
+    <ul class="divide-y divide-border border-t border-border">
+      <li v-for="s in g.rows" :key="s.id" class="px-4 py-3 text-sm">
         <div class="flex flex-wrap items-center gap-2">
           <input
             type="checkbox"
@@ -186,81 +199,91 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
         </ul>
       </li>
     </ul>
+    </div>
+    </template>
     <p v-if="update.error.value" class="border-t border-border px-4 py-2 text-sm text-bad">{{ errorMessage(update.error.value) }}</p>
   </Card>
 
-  <Card flush>
-    <p v-if="servers.error.value" class="p-4 text-sm text-bad">{{ errorMessage(servers.error.value) }}</p>
-    <Empty
-      v-else-if="servers.data.value?.length === 0"
-      title="No servers yet"
-      body="Register each droplet, then run the install command on it. The agent only makes outbound connections."
-    >
+  <p v-if="servers.error.value" class="text-sm text-bad">{{ errorMessage(servers.error.value) }}</p>
+  <Card v-else-if="servers.data.value?.length === 0" flush>
+    <Empty title="No servers yet" body="Register each droplet or local machine, then run the install command on it. The agent only makes outbound connections.">
       <Button @click="registering = true"><Plus class="size-4" />Register server</Button>
     </Empty>
-    <table v-else class="w-full text-sm">
-      <thead class="border-b border-border text-left text-xs text-fg-muted">
-        <tr>
-          <th class="px-4 py-2 font-medium">Name</th>
-          <th class="px-4 py-2 font-medium">Agent</th>
-          <th class="px-4 py-2 font-medium">IP</th>
-          <th class="px-4 py-2 font-medium">OS</th>
-          <th class="px-4 py-2 text-right font-medium">Memory</th>
-          <th class="px-4 py-2 text-right font-medium">Disk /</th>
-          <th class="px-4 py-2 font-medium">pm2</th>
-          <th class="px-4 py-2 font-medium">Last seen</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr
-          v-for="s in servers.data.value"
-          :key="s.id"
-          class="cursor-pointer border-b border-border last:border-0 hover:bg-muted/60"
-          @click="$router.push({name: 'server', params: {id: s.id}})"
-        >
-          <td class="px-4 py-2.5">
-            <span class="font-medium">{{ s.name }}</span>
-            <Badge v-if="s.kind === 'local'" class="ml-2" :title="s.location ?? undefined">local{{ s.facts?.wsl ? ' · Windows' : '' }}</Badge>
-            <Badge v-if="s.setupPending" tone="warn" class="ml-2">needs setup</Badge>
-            <Badge v-if="s.agentUpdateAvailable" class="ml-2">agent update</Badge>
-          </td>
-          <td class="px-4 py-2.5">
-            <AgentStatus :status="s.agentStatus" />
-            <span v-if="s.agentVersion" class="tabular ml-1.5 text-xs text-fg-muted">v{{ s.agentVersion }}</span>
-          </td>
-          <td class="px-4 py-2.5 font-mono text-xs">
-            <span v-if="s.kind === 'local'" class="font-sans text-fg-muted">{{ s.location ?? 'tunnel' }}</span>
-            <template v-else>{{ s.publicIp ?? '—' }}</template>
-          </td>
-          <td class="px-4 py-2.5 text-fg-muted">{{ s.facts?.os ?? '—' }}</td>
-          <td class="tabular px-4 py-2.5 text-right">
-            <template v-if="s.heartbeat && s.facts">
-              {{ pct(s.heartbeat.memUsedBytes, s.facts.memTotalBytes) }}%
-              <span class="text-fg-muted">of {{ bytes(s.facts.memTotalBytes) }}</span>
-            </template>
-            <span v-else class="text-fg-muted">—</span>
-          </td>
-          <td class="tabular px-4 py-2.5 text-right">
-            <template v-if="rootDisk(s.heartbeat)">
-              <span :class="pct(rootDisk(s.heartbeat)!.usedBytes, rootDisk(s.heartbeat)!.totalBytes) > 85 && 'font-medium text-bad'">
-                {{ pct(rootDisk(s.heartbeat)!.usedBytes, rootDisk(s.heartbeat)!.totalBytes) }}%
-              </span>
-              <span class="text-fg-muted"> of {{ bytes(rootDisk(s.heartbeat)!.totalBytes) }}</span>
-            </template>
-            <span v-else class="text-fg-muted">—</span>
-          </td>
-          <td class="px-4 py-2.5">
-            <template v-if="s.pm2Count !== null">
-              <span class="tabular">{{ s.pm2Count }}</span>
-              <Badge v-if="s.pm2Unhealthy" tone="bad" class="ml-1.5">{{ s.pm2Unhealthy }} down</Badge>
-            </template>
-            <span v-else class="text-fg-muted">—</span>
-          </td>
-          <td class="px-4 py-2.5 text-fg-muted">{{ ago(s.lastSeenAt) }}</td>
-        </tr>
-      </tbody>
-    </table>
   </Card>
+  <template v-else-if="servers.data.value">
+    <section v-for="g in groups" :key="g.kind" class="mb-8">
+      <div class="mb-3 flex items-baseline gap-2">
+        <h2 class="text-sm font-semibold">{{ g.title }}</h2>
+        <span class="tabular text-xs text-fg-muted">{{ g.rows.length }}</span>
+        <span class="text-xs text-fg-muted">· {{ g.description }}</span>
+      </div>
+      <p v-if="!g.rows.length" class="text-sm text-fg-muted">{{ g.empty }}</p>
+      <Card v-else flush>
+        <table class="w-full text-sm">
+          <thead class="border-b border-border text-left text-xs text-fg-muted">
+            <tr>
+              <th class="px-4 py-2 font-medium">Name</th>
+              <th class="px-4 py-2 font-medium">Agent</th>
+              <th class="px-4 py-2 font-medium">{{ g.kind === 'local' ? 'Location' : 'IP' }}</th>
+              <th class="px-4 py-2 font-medium">OS</th>
+              <th class="px-4 py-2 text-right font-medium">Memory</th>
+              <th class="px-4 py-2 text-right font-medium">Disk /</th>
+              <th class="px-4 py-2 font-medium">pm2</th>
+              <th class="px-4 py-2 font-medium">Last seen</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="s in g.rows"
+              :key="s.id"
+              class="cursor-pointer border-b border-border last:border-0 hover:bg-muted/60"
+              @click="$router.push({name: 'server', params: {id: s.id}})"
+            >
+              <td class="px-4 py-2.5">
+                <span class="font-medium">{{ s.name }}</span>
+                <Badge v-if="s.facts?.wsl" class="ml-2">Windows</Badge>
+                <Badge v-if="s.setupPending" tone="warn" class="ml-2">needs setup</Badge>
+                <Badge v-if="s.agentUpdateAvailable" class="ml-2">agent update</Badge>
+              </td>
+              <td class="px-4 py-2.5">
+                <AgentStatus :status="s.agentStatus" />
+                <span v-if="s.agentVersion" class="tabular ml-1.5 text-xs text-fg-muted">v{{ s.agentVersion }}</span>
+              </td>
+              <td class="px-4 py-2.5 font-mono text-xs">
+                <span v-if="g.kind === 'local'" class="font-sans text-fg-muted">{{ s.location ?? '—' }}</span>
+                <template v-else>{{ s.publicIp ?? '—' }}</template>
+              </td>
+              <td class="px-4 py-2.5 text-fg-muted">{{ s.facts?.os ?? '—' }}</td>
+              <td class="tabular px-4 py-2.5 text-right">
+                <template v-if="s.heartbeat && s.facts">
+                  {{ pct(s.heartbeat.memUsedBytes, s.facts.memTotalBytes) }}%
+                  <span class="text-fg-muted">of {{ bytes(s.facts.memTotalBytes) }}</span>
+                </template>
+                <span v-else class="text-fg-muted">—</span>
+              </td>
+              <td class="tabular px-4 py-2.5 text-right">
+                <template v-if="rootDisk(s.heartbeat)">
+                  <span :class="pct(rootDisk(s.heartbeat)!.usedBytes, rootDisk(s.heartbeat)!.totalBytes) > 85 && 'font-medium text-bad'">
+                    {{ pct(rootDisk(s.heartbeat)!.usedBytes, rootDisk(s.heartbeat)!.totalBytes) }}%
+                  </span>
+                  <span class="text-fg-muted"> of {{ bytes(rootDisk(s.heartbeat)!.totalBytes) }}</span>
+                </template>
+                <span v-else class="text-fg-muted">—</span>
+              </td>
+              <td class="px-4 py-2.5">
+                <template v-if="s.pm2Count !== null">
+                  <span class="tabular">{{ s.pm2Count }}</span>
+                  <Badge v-if="s.pm2Unhealthy" tone="bad" class="ml-1.5">{{ s.pm2Unhealthy }} down</Badge>
+                </template>
+                <span v-else class="text-fg-muted">—</span>
+              </td>
+              <td class="px-4 py-2.5 text-fg-muted">{{ ago(s.lastSeenAt) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </Card>
+    </section>
+  </template>
 
   <TaskModal v-model:task-id="taskId" @finished="refreshAfterUpdate" />
   <RegisterServer v-model:open="registering" @registered="qc.invalidateQueries({queryKey: ['servers.list']})" />

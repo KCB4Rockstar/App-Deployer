@@ -25,6 +25,14 @@ const steps = computed(() => [
 const setupDone = computed(() => steps.value.every((s) => s.done))
 
 const count = (v: number) => String(v)
+// Cloud servers and local servers (at client sites) are shown apart.
+const serverGroups = computed(() => {
+  const all = fleet.data.value?.servers ?? []
+  return [
+    {kind: 'droplet', title: 'Cloud servers', rows: all.filter((s) => s.kind !== 'local')},
+    {kind: 'local', title: 'Local servers', rows: all.filter((s) => s.kind === 'local')},
+  ].filter((g) => g.rows.length)
+})
 const TONE = {bad: 'border-bad/40 bg-bad/8 text-bad', warn: 'border-warn/40 bg-warn/8 text-warn', neutral: 'border-border bg-muted text-fg-muted'}
 </script>
 
@@ -55,16 +63,20 @@ const TONE = {bad: 'border-bad/40 bg-bad/8 text-bad', warn: 'border-warn/40 bg-w
     </ol>
   </Card>
 
-  <section class="mb-8">
+  <section v-if="fleet.data.value && !fleet.data.value.servers.length" class="mb-8">
     <h2 class="mb-3 text-sm font-semibold">Servers</h2>
-    <p v-if="fleet.data.value && !fleet.data.value.servers.length" class="text-sm text-fg-muted">No servers yet. <RouterLink to="/servers" class="underline">Register one</RouterLink>.</p>
+    <p class="text-sm text-fg-muted">No servers yet. <RouterLink to="/servers" class="underline">Register one</RouterLink>.</p>
+  </section>
+  <section v-for="g in serverGroups" :key="g.kind" class="mb-8">
+    <h2 class="mb-3 text-sm font-semibold">{{ g.title }} <span class="tabular font-normal text-fg-muted">{{ g.rows.length }}</span></h2>
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <div v-for="s in fleet.data.value?.servers ?? []" :key="s.id" class="space-y-3 rounded-lg border border-border bg-panel p-4">
+      <div v-for="s in g.rows" :key="s.id" class="space-y-3 rounded-lg border border-border bg-panel p-4">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <RouterLink :to="`/servers/${s.id}`" class="font-medium hover:underline">{{ s.name }}</RouterLink>
             <p class="text-xs text-fg-muted">
-              <span class="font-mono">{{ s.publicIp ?? 'no IP yet' }}</span> ·
+              <span v-if="s.kind === 'local'">{{ s.location ?? 'local' }}<template v-if="s.wsl"> · Windows</template></span>
+              <span v-else class="font-mono">{{ s.publicIp ?? 'no IP yet' }}</span> ·
               <RouterLink :to="{path: '/clients'}" class="hover:underline">
                 {{ s.clients }} client{{ s.clients === 1 ? '' : 's' }}<template v-if="s.onPm2"> ({{ s.onPm2 }} on pm2)</template>
               </RouterLink>

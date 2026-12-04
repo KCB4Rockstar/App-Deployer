@@ -22,6 +22,8 @@ const props = defineProps<{
   agentUpdateAvailable: boolean
   agentCanSelfUpdate: boolean
   manualUpdateCommand: string
+  /** A local server: Docker is left out of "Set up everything" and asks first (see installStep). */
+  local?: boolean
 }>()
 
 const STEPS: Record<SetupStep, {label: string; about: string}> = {
@@ -51,7 +53,24 @@ const tasks = useQuery({
   refetchInterval: (q) => (q.state.data?.some((t) => t.status === 'running') ? 2000 : 15_000),
 })
 const running = computed(() => tasks.data.value?.find((t) => t.status === 'running') ?? null)
-const pending = computed(() => props.setup?.filter((c) => c.state === 'missing') ?? [])
+const pending = computed(() => props.setup?.filter((c) => c.state === 'missing' && !(props.local && c.step === 'docker')) ?? [])
+// On a machine at a client's site, Docker adds its own networks (172.17.0.0/16 and up). If the site's network or VPN
+// uses those addresses, the machine can stop reaching them, which can include how it's reached remotely.
+function installStep(step: SetupStep) {
+  if (
+    props.local &&
+    step === 'docker' &&
+    !confirm(
+      [
+        'Install Docker on this local machine?',
+        "Docker adds networks in 172.17.0.0/16 and up. If the client's office network or VPN uses 172.16-172.31 addresses, this machine can stop reaching them, possibly including your remote access. Check first on the machine with: ip -4 addr",
+        "It's only needed once clients run here in containers.",
+      ].join('\n\n'),
+    )
+  )
+    return
+  runSetup.mutate([step])
+}
 
 // When a task finishes, the agent sends a fresh inventory; reload the server to show it.
 watch(running, (now, before) => {
@@ -155,7 +174,7 @@ const tone = taskTone
             size="sm"
             variant="secondary"
             :disabled="!online || !!running"
-            @click="runSetup.mutate([c.step])"
+            @click="installStep(c.step)"
           >
             {{ c.detail?.includes('installed but') ? 'Finish' : 'Install' }}
           </Button>
