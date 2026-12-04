@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -175,8 +176,14 @@ func winPgTool(name string) (string, error) {
 	return paths[0], nil
 }
 
+// Arguments that go into cmd.exe's command line for a Windows Postgres program: no spaces, quotes or anything cmd
+// treats specially (the SQL is written without spaces, e.g. select(1)).
+var reWinPgArg = regexp.MustCompile(`^[A-Za-z0-9_.:=/(),-]+$`)
+
 // pgCommand runs a Postgres client program for c: Linux's, or Windows' through interop for a Windows app's database.
-// The password goes through the environment, never the command line (WSLENV passes it on to Windows).
+// The password never goes on a command line. Linux's programs get it in their environment. For Windows', the
+// environment doesn't carry it across from WSL (WSLENV didn't pass it: "no password supplied"), so cmd.exe reads it
+// from its input (set /p, which takes the text as it is) and starts the program with it set.
 func (c dbConn) pgCommand(ctx context.Context, tool string, args ...string) (*exec.Cmd, error) {
 	if !c.windows {
 		path, err := pgTool(tool)
@@ -195,19 +202,36 @@ func (c dbConn) pgCommand(ctx context.Context, tool string, args ...string) (*ex
 	if sock == "" {
 		return nil, fmt.Errorf("WSL's interop socket isn't there (/run/WSL)")
 	}
+	if strings.ContainsAny(c.password, "\r\n") {
+		return nil, errors.New("the database password in the .env spans lines, which can't be handed to Windows")
+	}
+	for _, a := range args {
+		if !reWinPgArg.MatchString(a) {
+			return nil, fmt.Errorf("can't pass %q to a Windows program", a)
+		}
+	}
 	// Never wait at a password prompt: on Windows it reads the console, which nothing answers, so the program would
 	// just hang until it's killed. Without a usable password it fails at once and says why.
-	cmd := exec.CommandContext(ctx, path, append([]string{"--no-password"}, args...)...)
+	//
 	// Postgres's programs find themselves (and each other) from the name they were started with; started as
 	// /mnt/c/..., Windows can't resolve that ("could not find a "psql.exe" to execute"). Started by their bare name
-	// from their own folder, they find themselves there.
-	cmd.Args[0] = filepath.Base(path)
+	// from their own folder (cmd looks there first), they find themselves there.
+	line := "set /p PGPASSWORD= & " + filepath.Base(path) + " --no-password " + strings.Join(args, " ")
+	cmd := exec.CommandContext(ctx, winCmd, "/d", "/c", line)
 	cmd.Dir = filepath.Dir(path)
-	wslenv := "PGPASSWORD/u:PGSSLMODE/u:PGCONNECT_TIMEOUT/u"
+	cmd.Stdin = strings.NewReader(c.password + "\r\n")
+	// Not secret, so the environment is fine for these; if WSL drops them the defaults apply.
+	wslenv := "PGSSLMODE/u:PGCONNECT_TIMEOUT/u"
 	if v := os.Getenv("WSLENV"); v != "" {
 		wslenv = v + ":" + wslenv
 	}
-	cmd.Env = append(c.env(), "WSL_INTEROP="+sock, "WSLENV="+wslenv)
+	env := []string{"WSL_INTEROP=" + sock, "WSLENV=" + wslenv, "PGSSLMODE=" + c.sslmode, "PGCONNECT_TIMEOUT=10"}
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "PGPASSWORD=") {
+			env = append(env, e)
+		}
+	}
+	cmd.Env = env
 	return cmd, nil
 }
 

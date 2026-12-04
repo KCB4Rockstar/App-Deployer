@@ -208,7 +208,7 @@ func databaseSize(ctx context.Context, c dbConn) (*int64, *string) {
 	e = sizeEntry{at: time.Now()}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd, err := c.pgCommand(cctx, "psql", append([]string{"-X", "-At", "-c", "select pg_database_size(current_database())"}, c.args()...)...)
+	cmd, err := c.pgCommand(cctx, "psql", append([]string{"-X", "-At", "-c", "select(pg_database_size(current_database()))"}, c.args()...)...)
 	if err != nil {
 		e.err = strPtr(err.Error())
 	} else {
