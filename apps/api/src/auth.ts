@@ -20,7 +20,10 @@ export const auth = betterAuth({
   database: drizzleAdapter(db, {provider: 'pg', schema: authSchema}),
   emailAndPassword: {enabled: true, disableSignUp: true, minPasswordLength: 8},
   session: {expiresIn: 60 * 60 * 12, updateAge: 60 * 60},
-  rateLimit: {enabled: true, window: 60, max: 30},
+  // Password attempts keep Better Auth's own stricter limit (3 per 10 seconds per address). The session check is left
+  // out: the dashboard asks it on every page change, a few open tabs passed 30 a minute, and a refused check looked
+  // like being signed out, so even a correct sign-in went straight back to the login page.
+  rateLimit: {enabled: true, window: 60, max: 30, customRules: {'/get-session': false}},
   advanced: {useSecureCookies: webOrigin.protocol === 'https:'},
   plugins: [
     username({minUsernameLength: 3, maxUsernameLength: 30}),
