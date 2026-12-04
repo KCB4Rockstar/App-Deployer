@@ -156,12 +156,46 @@ async function hostOwners() {
   }
 }
 
+/** The clients whose database is on a cluster: dashboard deployments, and old pm2 clients by database name. */
+const clusterCache = new Map<string, {at: number; codes: Set<string>}>()
+async function clusterClients(clusterId: string) {
+  const hit = clusterCache.get(clusterId)
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.codes
+  const codes = new Set(
+    (
+      await db
+        .select({codename: schema.clients.codename})
+        .from(schema.deployments)
+        .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+        .where(eq(schema.deployments.dbClusterId, clusterId))
+    ).map((r) => r.codename),
+  )
+  const [{discoverClients}, {connect}] = await Promise.all([import('../routers/dns.ts'), import('../routers/clusters.ts')])
+  const known = new Set(((await discoverClients(false).catch(() => null))?.result?.clients ?? []).map((c) => c.codename))
+  let client
+  try {
+    client = await connect(clusterId)
+    const r = await client.query<{name: string}>(`select datname as name from pg_database where not datistemplate`)
+    // Old databases are usually named after the client, often with "db" on the end (athdb).
+    for (const d of r.rows) {
+      const code = [d.name, d.name.replace(/_?db$/i, '')].map((n) => n.toLowerCase().replace(/_/g, '-')).find((n) => known.has(n))
+      if (code) codes.add(code)
+    }
+  } catch {
+    // Unreachable cluster: only the dashboard's own deployments are counted.
+  } finally {
+    await client?.end().catch(() => {})
+  }
+  clusterCache.set(clusterId, {at: Date.now(), codes})
+  return codes
+}
+
 const median = (xs: number[]) => {
   const s = xs.filter((x) => x > 0).sort((a, b) => a - b)
   return s.length ? s[Math.floor(s.length / 2)]! : 0
 }
 
-export async function requestReport(input: {hours: number; client?: string; serverId?: string}) {
+export async function requestReport(input: {hours: number; client?: string; serverId?: string; clusterId?: string}) {
   const from = new Date(Date.now() - input.hours * 3600_000)
   const step = input.hours <= 24 ? 300 : 3600
   const rs = schema.requestSamples
@@ -190,7 +224,8 @@ export async function requestReport(input: {hours: number; client?: string; serv
 
   type Row = (typeof rows)[number] & {codename: string | null; component: string | null}
   const tagged: Row[] = rows.map((r) => ({...r, ...(owner(r.host) ?? {codename: null, component: null})}))
-  const picked = input.client ? tagged.filter((r) => r.codename === input.client) : tagged
+  const only = input.client ? new Set([input.client]) : input.clusterId ? await clusterClients(input.clusterId) : null
+  const picked = only ? tagged.filter((r) => r.codename && only.has(r.codename)) : tagged
 
   // The time series: every slot in the range, zero where nothing was logged.
   const slots = new Map<number, {at: Date; requests: number; s4: number; s5: number; timed: number; msSum: number; peak: number}>()
@@ -268,7 +303,7 @@ export async function requestReport(input: {hours: number; client?: string; serv
   // Network bytes in and out of the server(s); only when not narrowed to a client (it's the whole server's traffic).
   const st = schema.serverTraffic
   const tslot = sql<Date>`to_timestamp(floor(extract(epoch from ${st.bucket}) / ${sql.raw(String(step))}) * ${sql.raw(String(step))})`
-  const trafficRows = input.client
+  const trafficRows = only
     ? []
     : await db
         .select({at: tslot.mapWith((v: string | Date) => new Date(v)), rx: sql<number>`sum(${st.rxBytes})::float8`, tx: sql<number>`sum(${st.txBytes})::float8`})
@@ -276,7 +311,7 @@ export async function requestReport(input: {hours: number; client?: string; serv
         .where(and(gte(st.bucket, from), input.serverId ? eq(st.serverId, input.serverId) : undefined))
         .groupBy(tslot)
   const tmap = new Map(trafficRows.map((r) => [r.at.getTime(), r]))
-  const traffic = input.client ? [] : series.map((s) => ({at: s.at, inBytes: tmap.get(s.at.getTime())?.rx ?? 0, outBytes: tmap.get(s.at.getTime())?.tx ?? 0}))
+  const traffic = only ? [] : series.map((s) => ({at: s.at, inBytes: tmap.get(s.at.getTime())?.rx ?? 0, outBytes: tmap.get(s.at.getTime())?.tx ?? 0}))
 
   const coverage = servers
     .filter((s) => !input.serverId || s.id === input.serverId)

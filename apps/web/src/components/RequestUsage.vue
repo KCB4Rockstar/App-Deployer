@@ -8,10 +8,10 @@ import {bytes, dateTime} from '@/lib/format'
 import AreaChart from '@/components/ui/AreaChart.vue'
 import Badge from '@/components/ui/Badge.vue'
 
-const props = defineProps<{hours: 6 | 24 | 168 | 720; client?: string; serverId?: string; compact?: boolean}>()
+const props = defineProps<{hours: 6 | 24 | 168 | 720; client?: string; serverId?: string; clusterId?: string; compact?: boolean}>()
 const q = useQuery({
-  queryKey: computed(() => ['metrics.requests', props.hours, props.client ?? '', props.serverId ?? '']),
-  queryFn: () => trpc.metrics.requests.query({hours: props.hours, client: props.client, serverId: props.serverId}),
+  queryKey: computed(() => ['metrics.requests', props.hours, props.client ?? '', props.serverId ?? '', props.clusterId ?? '']),
+  queryFn: () => trpc.metrics.requests.query({hours: props.hours, client: props.client, serverId: props.serverId, clusterId: props.clusterId}),
   refetchInterval: 2 * 60_000,
 })
 const d = computed(() => q.data.value)
@@ -33,6 +33,7 @@ const busier = (r: {perMinute: number; lastHourPerMinute: number}) => r.perMinut
   <div v-else-if="d" class="space-y-6">
     <p v-if="!d.series.length" class="text-sm text-fg-muted">
       No requests recorded yet. They're read every 2 minutes from servers whose agent is on 0.9.0 or later.
+      <template v-if="serverId && d.coverage[0]?.note"> {{ d.coverage[0].note }}.</template>
     </p>
     <template v-else>
       <div class="grid gap-6 md:grid-cols-2">
@@ -84,7 +85,7 @@ const busier = (r: {perMinute: number; lastHourPerMinute: number}) => r.perMinut
       </div>
     </template>
 
-    <div v-if="d.traffic.length && !compact" class="grid gap-6 md:grid-cols-2">
+    <div v-if="d.traffic.length" class="grid gap-6 md:grid-cols-2">
       <div>
         <p class="mb-2 text-xs font-medium">Network in <span class="font-normal text-fg-muted">(everything the server{{ serverId ? '' : 's' }} received)</span></p>
         <AreaChart :points="d.traffic.map((t) => ({at: t.at, value: t.inBytes}))" :format="per" :gap-ms="gapMs" label="Network bytes in" />

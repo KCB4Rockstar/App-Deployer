@@ -18,7 +18,7 @@ export const metricsRouter = router({
 
   /** Requests per hostname from the servers' access logs, and the servers' network traffic. */
   requests: protectedProcedure
-    .input(z.object({hours: Hours, client: z.string().max(64).optional(), serverId: z.string().uuid().optional()}))
+    .input(z.object({hours: Hours, client: z.string().max(64).optional(), serverId: z.string().uuid().optional(), clusterId: z.string().uuid().optional()}))
     .query(({input}) => requestReport(input)),
 
   /** What the Analytics page lists: every server and cluster, by name. */

@@ -11,7 +11,6 @@ import ClusterUsage from '@/components/ClusterUsage.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
 
 const hours = ref<6 | 24 | 168 | 720>(24)
-const requestServer = ref('')
 const resources = useQuery({queryKey: ['metrics.resources'], queryFn: () => trpc.metrics.resources.query()})
 </script>
 
@@ -21,23 +20,12 @@ const resources = useQuery({queryKey: ['metrics.resources'], queryFn: () => trpc
   </PageHeader>
 
   <section class="mb-8 space-y-4">
-    <div class="flex items-center justify-between gap-3">
-      <h2 class="text-sm font-semibold">Requests</h2>
-      <select v-model="requestServer" class="h-8 rounded-md border border-border bg-panel px-2 text-xs" aria-label="Server">
-        <option value="">All servers</option>
-        <option v-for="s in resources.data.value?.servers ?? []" :key="s.id" :value="s.id">{{ s.name }}</option>
-      </select>
-    </div>
-    <Card>
-      <RequestUsage :hours="hours" :server-id="requestServer || undefined" />
-    </Card>
-  </section>
-
-  <section class="mb-8 space-y-4">
     <h2 class="text-sm font-semibold">Servers</h2>
     <Card v-for="s in resources.data.value?.servers ?? []" :key="s.id">
       <RouterLink :to="`/servers/${s.id}`" class="mb-3 inline-block font-medium hover:underline">{{ s.name }}</RouterLink>
       <ServerUsage :server-id="s.id" :name="s.name" :hours="hours" />
+      <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests</h3>
+      <RequestUsage :hours="hours" :server-id="s.id" compact />
     </Card>
   </section>
 
@@ -46,6 +34,15 @@ const resources = useQuery({queryKey: ['metrics.resources'], queryFn: () => trpc
     <Card v-for="c in resources.data.value?.clusters ?? []" :key="c.id">
       <RouterLink to="/clusters" class="mb-3 inline-block font-medium hover:underline">{{ c.name }}</RouterLink>
       <ClusterUsage :cluster-id="c.id" :name="c.name" :hours="hours" />
+      <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests <span class="font-normal text-fg-muted">to the clients whose database is on {{ c.name }}</span></h3>
+      <RequestUsage :hours="hours" :cluster-id="c.id" compact />
+    </Card>
+  </section>
+
+  <section class="mt-8 space-y-4">
+    <h2 class="text-sm font-semibold">Requests across all servers</h2>
+    <Card>
+      <RequestUsage :hours="hours" />
     </Card>
   </section>
 </template>
