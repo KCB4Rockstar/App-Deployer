@@ -100,9 +100,11 @@ func (c dbConn) args() []string {
 	return []string{"--host", c.host, "--port", strconv.Itoa(c.port), "--username", c.user, "--dbname", c.database}
 }
 
-// appEnv reads the .env in a pm2 app's folder (nil if there isn't a readable one).
+// appEnv reads the .env in a pm2 app's folder (nil if there isn't a readable one). Only the folders of Varion's own
+// apps count (vec-core-backend and other vec-* repos, which have their own .env): a .env anywhere else, such as a
+// copy kept in /root that another app happens to start from, isn't an app's settings.
 func appEnv(p Pm2Process) map[string]string {
-	if p.Cwd == nil || *p.Cwd == "" {
+	if p.Cwd == nil || *p.Cwd == "" || !strings.HasPrefix(filepath.Base(*p.Cwd), "vec-") {
 		return nil
 	}
 	path := filepath.Join(*p.Cwd, ".env")
@@ -301,7 +303,7 @@ func localBackup(ctx context.Context, s localBackupSpec, out io.Writer) (map[str
 	}
 	env := appEnv(p)
 	if env == nil {
-		return nil, fmt.Errorf("no readable .env in %s's folder", s.Pm2Name)
+		return nil, fmt.Errorf("no readable .env in %s's folder (only vec-* app folders are read)", s.Pm2Name)
 	}
 	c, ok := connFromEnv(env)
 	if !ok {
