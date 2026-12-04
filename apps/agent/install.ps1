@@ -115,10 +115,16 @@ if ($distros -notcontains $Distro) {
   Step "Downloading Ubuntu 24.04 for WSL ($file)"
   $ProgressPreference = "SilentlyContinue" # the progress bar makes Invoke-WebRequest very slow in PowerShell 5
   Invoke-WebRequest "$base/$file" -OutFile $tar -UseBasicParsing
-  $sums = (Invoke-WebRequest "$base/SHA256SUMS" -UseBasicParsing).Content
-  $want = ($sums -split "`n" | Where-Object { $_ -match ([regex]::Escape($file) + '\s*$') } | ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1
+  # Saved to a file and read as text: Canonical serves SHA256SUMS without a content type, which Windows PowerShell 5.1
+  # would otherwise return as raw bytes.
+  $sumsFile = Join-Path $root "SHA256SUMS"
+  Invoke-WebRequest "$base/SHA256SUMS" -OutFile $sumsFile -UseBasicParsing
+  $sums = Get-Content $sumsFile -Raw
+  Remove-Item $sumsFile -Force
+  $want = ($sums -split "`r?`n" | Where-Object { $_ -match ('[\s*]' + [regex]::Escape($file) + '\s*$') } | ForEach-Object { ($_.Trim() -split '\s+')[0] }) | Select-Object -First 1
+  if ($want -notmatch '^[0-9a-fA-F]{64}$') { Remove-Item $tar -Force; throw "Couldn't find the checksum for $file in Canonical's SHA256SUMS. Nothing was installed." }
   $got = (Get-FileHash $tar -Algorithm SHA256).Hash.ToLower()
-  if (-not $want -or $got -ne $want.ToLower()) { Remove-Item $tar -Force; throw "The Ubuntu image doesn't match Canonical's checksum. Nothing was installed." }
+  if ($got -ne $want.ToLower()) { Remove-Item $tar -Force; throw "The Ubuntu image doesn't match Canonical's checksum (expected $want, got $got). Nothing was installed." }
   Step "Creating the $Distro distro in $dir"
   Wsl --import $Distro $dir $tar --version 2 | Out-Null
   Remove-Item $tar -Force
