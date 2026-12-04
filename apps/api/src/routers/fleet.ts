@@ -51,6 +51,7 @@ export const fleetRouter = router({
             kind: s.kind,
             location: s.location,
             wsl: !!s.facts?.wsl,
+            os: s.facts?.os ?? null,
             lastSeenAt: s.lastSeenAt,
             clients: Math.max(live.size, onDashboard),
             onPm2: Math.max(0, live.size - onDashboard),

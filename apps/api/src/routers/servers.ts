@@ -149,7 +149,7 @@ export const serversRouter = router({
    */
   agents: protectedProcedure.query(async () => {
     const release = await agentRelease()
-    const rows = await db.select({id: schema.servers.id, name: schema.servers.name, kind: schema.servers.kind, agentVersion: schema.servers.agentVersion}).from(schema.servers).orderBy(schema.servers.name)
+    const rows = await db.select({id: schema.servers.id, name: schema.servers.name, kind: schema.servers.kind, agentVersion: schema.servers.agentVersion, facts: schema.servers.facts}).from(schema.servers).orderBy(schema.servers.name)
     const running = await db.select({serverId: schema.serverTasks.serverId, kind: schema.serverTasks.kind}).from(schema.serverTasks).where(eq(schema.serverTasks.status, 'running'))
     const [rollout] = await db.select({id: schema.rollouts.id}).from(schema.rollouts).where(eq(schema.rollouts.status, 'running')).limit(1)
     const latest = release?.version ?? null
@@ -169,6 +169,8 @@ export const serversRouter = router({
           id: s.id,
           name: s.name,
           kind: s.kind,
+          os: s.facts?.os ?? null,
+          wsl: !!s.facts?.wsl,
           agentVersion: s.agentVersion,
           behind,
           /** What the server gets by updating: every change after its version, up to the latest. */

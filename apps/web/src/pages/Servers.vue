@@ -5,6 +5,7 @@ import {Plus} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, bytes, pct} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
+import OsIcon from '@/components/OsIcon.vue'
 import AgentStatus from '@/components/AgentStatus.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
@@ -164,6 +165,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
             :aria-label="`Include ${s.name}`"
             @change="toggle(s.id, ($event.target as HTMLInputElement).checked)"
           />
+          <OsIcon :os="s.os" :wsl="s.wsl" />
           <RouterLink :to="`/servers/${s.id}`" class="font-medium hover:underline">{{ s.name }}</RouterLink>
           <span class="tabular text-xs text-fg-muted">{{ s.agentVersion ?? '?' }} → {{ agents.data.value.latest }}</span>
           <Badge v-if="s.safeNow" tone="ok">safe to update now</Badge>
@@ -241,8 +243,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
               @click="$router.push({name: 'server', params: {id: s.id}})"
             >
               <td class="px-4 py-2.5">
-                <span class="font-medium">{{ s.name }}</span>
-                <Badge v-if="s.facts?.wsl" class="ml-2">Windows</Badge>
+                <span class="inline-flex items-center gap-2 font-medium"><OsIcon :os="s.facts?.os" :wsl="s.facts?.wsl" />{{ s.name }}</span>
                 <Badge v-if="s.setupPending" tone="warn" class="ml-2">needs setup</Badge>
                 <Badge v-if="s.agentUpdateAvailable" class="ml-2">agent update</Badge>
               </td>

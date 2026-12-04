@@ -6,6 +6,7 @@ import {RefreshCw, KeyRound, Pencil, Trash2} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, bytes, duration, pct} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
+import OsIcon from '@/components/OsIcon.vue'
 import AgentStatus from '@/components/AgentStatus.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
@@ -106,6 +107,7 @@ const sortedSites = computed(() =>
       "
     >
       <template #crumbs><RouterLink to="/servers" class="text-xs text-fg-muted hover:text-fg">Servers /</RouterLink></template>
+      <template #icon><OsIcon :os="s.facts?.os" :wsl="s.facts?.wsl" /></template>
       <Button variant="secondary" :loading="refresh.isPending.value" :disabled="s.agentStatus !== 'online'" @click="refresh.mutate()">
         <RefreshCw class="size-4" />Refresh inventory
       </Button>

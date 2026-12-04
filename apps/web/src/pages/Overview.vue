@@ -4,6 +4,7 @@ import {useQuery} from '@tanstack/vue-query'
 import {trpc} from '@/lib/trpc'
 import {bytes} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
+import OsIcon from '@/components/OsIcon.vue'
 import AgentStatus from '@/components/AgentStatus.vue'
 import Card from '@/components/ui/Card.vue'
 import Button from '@/components/ui/Button.vue'
@@ -73,7 +74,7 @@ const TONE = {bad: 'border-bad/40 bg-bad/8 text-bad', warn: 'border-warn/40 bg-w
       <div v-for="s in g.rows" :key="s.id" class="space-y-3 rounded-lg border border-border bg-panel p-4">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
-            <RouterLink :to="`/servers/${s.id}`" class="font-medium hover:underline">{{ s.name }}</RouterLink>
+            <RouterLink :to="`/servers/${s.id}`" class="inline-flex items-center gap-2 font-medium hover:underline"><OsIcon :os="s.os" :wsl="s.wsl" />{{ s.name }}</RouterLink>
             <p class="text-xs text-fg-muted">
               <span v-if="s.kind === 'local'">{{ s.location ?? 'local' }}<template v-if="s.wsl"> · Windows</template></span>
               <span v-else class="font-mono">{{ s.publicIp ?? 'no IP yet' }}</span> ·
