@@ -19,7 +19,10 @@ param(
   # Optional cap on WSL's memory, in GB (added to %USERPROFILE%\.wslconfig unless a limit is already set there).
   [int]$MemoryGB = 0,
   # auto: mirrored networking on Windows 11 unless .wslconfig already sets one or Docker Desktop is installed.
-  [ValidateSet("auto", "mirrored", "keep")][string]$Networking = "auto"
+  [ValidateSet("auto", "mirrored", "keep")][string]$Networking = "auto",
+  # Optional: Canonical's Ubuntu 24.04 WSL image (ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz) already copied to this
+  # machine, for sites whose internet is too slow to download 340 MB. It's checked against Canonical's checksum.
+  [string]$Image = ""
 )
 $ErrorActionPreference = "Stop"
 $ControlPlane = "__CONTROL_PLANE__"
@@ -111,10 +114,9 @@ if ($distros -notcontains $Distro) {
   $root = Join-Path $env:ProgramData "vec"
   $dir = Join-Path $root "wsl\$Distro"
   New-Item -ItemType Directory -Force $dir | Out-Null
-  $tar = Join-Path $root $file
-  Step "Downloading Ubuntu 24.04 for WSL ($file)"
   $ProgressPreference = "SilentlyContinue" # the progress bar makes Invoke-WebRequest very slow in PowerShell 5
-  Invoke-WebRequest "$base/$file" -OutFile $tar -UseBasicParsing
+
+  # Canonical's checksum first (a small file), so an image already here can be checked before downloading anything.
   # Saved to a file and read as text: Canonical serves SHA256SUMS without a content type, which Windows PowerShell 5.1
   # would otherwise return as raw bytes.
   $sumsFile = Join-Path $root "SHA256SUMS"
@@ -122,12 +124,53 @@ if ($distros -notcontains $Distro) {
   $sums = Get-Content $sumsFile -Raw
   Remove-Item $sumsFile -Force
   $want = ($sums -split "`r?`n" | Where-Object { $_ -match ('[\s*]' + [regex]::Escape($file) + '\s*$') } | ForEach-Object { ($_.Trim() -split '\s+')[0] }) | Select-Object -First 1
-  if ($want -notmatch '^[0-9a-fA-F]{64}$') { Remove-Item $tar -Force; throw "Couldn't find the checksum for $file in Canonical's SHA256SUMS. Nothing was installed." }
-  $got = (Get-FileHash $tar -Algorithm SHA256).Hash.ToLower()
-  if ($got -ne $want.ToLower()) { Remove-Item $tar -Force; throw "The Ubuntu image doesn't match Canonical's checksum (expected $want, got $got). Nothing was installed." }
+  if ($want -notmatch '^[0-9a-fA-F]{64}$') { throw "Couldn't find the checksum for $file in Canonical's SHA256SUMS. Nothing was installed." }
+  function Test-Image($path) { (Test-Path $path) -and ((Get-FileHash $path -Algorithm SHA256).Hash.ToLower() -eq $want.ToLower()) }
+
+  if ($Image) {
+    # An image brought to this machine (USB stick, network share), for sites whose internet is too slow for 340 MB.
+    if (-not (Test-Path $Image)) { throw "$Image doesn't exist." }
+    Step "Checking $Image against Canonical's checksum"
+    if (-not (Test-Image $Image)) { throw "$Image isn't Canonical's $file (its checksum differs). Download that exact file from $base/ and try again. Nothing was installed." }
+    $tar = (Resolve-Path $Image).Path
+    $keepTar = $true
+  } else {
+    $tar = Join-Path $root $file
+    $keepTar = $false
+    if (Test-Image $tar) {
+      Step "Ubuntu image already downloaded"
+    } else {
+      $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+      if (-not (Test-Path $curl)) { throw "curl.exe isn't on this machine (Windows 10 1803 or later has it). Copy the image here and use -Image <path> instead." }
+      Step "Downloading Ubuntu 24.04 for WSL ($file, about 340 MB)"
+      Write-Host "On a slow connection this takes a while. If it stops or this window closes, run the same command again: it continues where it left off."
+      # curl continues a partial file (-C -), gives up on a stalled connection after 2 minutes, and is retried here.
+      $stuck = 0
+      for ($i = 1; $i -le 50; $i++) {
+        $before = if (Test-Path $tar) { (Get-Item $tar).Length } else { 0 }
+        & $curl -fL -C - --connect-timeout 30 --speed-limit 1 --speed-time 120 -# -o $tar "$base/$file"
+        if ($LASTEXITCODE -eq 0) { break }
+        if (Test-Image $tar) { break } # already complete (the server refuses to continue a finished file)
+        $after = if (Test-Path $tar) { (Get-Item $tar).Length } else { 0 }
+        if ($after -le $before) { $stuck++ } else { $stuck = 0 }
+        if ($stuck -ge 3) {
+          # Three tries without a byte more: the partial file is probably unusable, so start it again once.
+          Write-Host "No progress after 3 tries; starting the download from the beginning." -ForegroundColor Yellow
+          Remove-Item $tar -Force -ErrorAction SilentlyContinue
+          $stuck = 0
+        }
+        Write-Host "The download was interrupted (curl exit $LASTEXITCODE). Continuing in 15 seconds (try $i of 50)..." -ForegroundColor Yellow
+        Start-Sleep -Seconds 15
+      }
+      if (-not (Test-Image $tar)) {
+        Remove-Item $tar -Force -ErrorAction SilentlyContinue
+        throw "The Ubuntu image couldn't be downloaded completely, or doesn't match Canonical's checksum. Run this again to retry, or copy the file here and use -Image <path>. Nothing was installed."
+      }
+    }
+  }
   Step "Creating the $Distro distro in $dir"
   Wsl --import $Distro $dir $tar --version 2 | Out-Null
-  Remove-Item $tar -Force
+  if (-not $keepTar) { Remove-Item $tar -Force }
 } else {
   Step "The $Distro distro already exists; keeping it"
 }
