@@ -32,8 +32,10 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       if (t.adopt.length) return `Take over ${t.adopt.map((u) => u.replace(/^varion-tunnel-/, '')).join(', ')} into the tunnel`
       return t.proxies.length ? `Tunnel: publish ${t.proxies.length / 2} name${t.proxies.length === 2 ? '' : 's'}` : 'Tunnel: stop publishing'
     }
-    case 'restore':
-      return 'Restore the database from a backup'
+    case 'restore': {
+      const r = (a as {localDatabase?: {database: string}}).localDatabase
+      return r ? `Restore ${r.database} from a backup` : 'Restore the database from a backup'
+    }
     case 'domain': {
       const d = (a as {domain?: {hostname: string; action: string}}).domain
       return d ? `${d.action === 'remove' ? 'Remove' : 'Connect'} ${d.hostname}` : 'Custom domain'

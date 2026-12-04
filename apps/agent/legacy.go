@@ -30,14 +30,30 @@ type pm2ActionSpec struct {
 var rePm2Name = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
 // findPm2 looks the app up in pm2's own list, so only a real pm2 app's folder is ever read.
+// findPm2 finds a Linux pm2 app: everything that acts on an app (stops it, reads its .env or files) uses it, so pm2
+// for Windows's apps are left out.
 func findPm2(ctx context.Context, name string) (Pm2Process, error) {
+	return findPm2In(ctx, name, false)
+}
+
+// findPm2Any also finds pm2 for Windows's apps, for reading their logs.
+func findPm2Any(ctx context.Context, name string) (Pm2Process, error) {
+	return findPm2In(ctx, name, true)
+}
+
+func findPm2In(ctx context.Context, name string, windows bool) (Pm2Process, error) {
 	if !rePm2Name.MatchString(name) {
 		return Pm2Process{}, errors.New("bad pm2 app name")
 	}
 	procs, perr := collectPm2(ctx)
 	for _, p := range procs {
-		if p.Name == name {
+		if p.Name == name && (windows || !p.Windows) {
 			return p, nil
+		}
+	}
+	for _, p := range procs {
+		if p.Name == name {
+			return Pm2Process{}, fmt.Errorf("%s runs under pm2 on Windows, which the agent only reads", name)
 		}
 	}
 	if perr != nil {

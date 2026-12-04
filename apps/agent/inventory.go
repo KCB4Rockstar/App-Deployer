@@ -190,7 +190,24 @@ func pm2Shell(user, args string) string {
 	return "pm2 " + args
 }
 
+// collectPm2 lists every pm2 app: Linux's, and on WSL also those of pm2 for Windows (marked Windows, only read).
 func collectPm2(ctx context.Context) ([]Pm2Process, *string) {
+	procs, err := collectLinuxPm2(ctx)
+	win, winErr := collectWindowsPm2(ctx)
+	procs = append(procs, win...)
+	switch {
+	case len(win) > 0 && len(procs) == len(win):
+		err = winErr // Linux has no pm2 here; that's expected when the apps run on Windows
+	case winErr != nil && err != nil:
+		msg := *err + "; " + *winErr
+		err = &msg
+	case winErr != nil:
+		err = winErr
+	}
+	return procs, err
+}
+
+func collectLinuxPm2(ctx context.Context) ([]Pm2Process, *string) {
 	users := pm2Users()
 	procs := []Pm2Process{}
 	if len(users) == 0 {

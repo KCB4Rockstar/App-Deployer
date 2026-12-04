@@ -67,6 +67,29 @@ const download = useMutation({
   onSuccess: (r) => window.open(r.url, '_blank', 'noopener'),
   onError,
 })
+// Restoring a backup over its database (typed confirmation, like a client's restore).
+type LocalBackupRow = NonNullable<typeof data.value>['backups'][number]
+const restoring = ref<LocalBackupRow | null>(null)
+const confirmText = ref('')
+const restore = useMutation({
+  mutationFn: () => trpc.localBackups.restore.mutate({backupId: restoring.value!.id, confirm: confirmText.value}),
+  onSuccess: (r) => {
+    restoring.value = null
+    started(r)
+  },
+})
+function askRestore(b: LocalBackupRow) {
+  restoring.value = b
+  confirmText.value = ''
+  restore.reset()
+}
+/** Whether a backup can be restored: its database is still backed up and on the machine, and the dump is somewhere. */
+function restorable(b: LocalBackupRow) {
+  const d = data.value?.databases.find((x) => x.tracked?.id === b.localDatabaseId)
+  return b.status === 'succeeded' && !!d?.found?.onMachine && (b.onServer || b.offsite === 'uploaded')
+}
+const restoringApps = computed(() => data.value?.databases.find((x) => x.tracked?.id === restoring.value?.localDatabaseId)?.found?.pm2Names.filter((n) => !/^meil/i.test(n)) ?? [])
+
 // Another task on the server turns a new one away with a message; this only greys out the obvious cases.
 const canRun = computed(() => props.online && !!data.value?.agentReady && !data.value.backups.some((b) => b.status === 'running' || b.offsite === 'uploading'))
 
@@ -209,6 +232,16 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
                   upload
                 </button>
                 <button v-if="b.offsite === 'uploaded'" type="button" class="ml-3 text-xs hover:underline" @click="download.mutate(b.id)">download</button>
+                <button
+                  v-if="restorable(b)"
+                  type="button"
+                  class="ml-3 text-xs hover:underline disabled:opacity-50"
+                  :disabled="!canRun || !data.restoreReady"
+                  :title="data.restoreReady ? 'Restore the database to this backup' : `Restoring needs agent ${data.restoreSince} or later`"
+                  @click="askRestore(b)"
+                >
+                  restore
+                </button>
               </td>
             </tr>
           </tbody>
@@ -232,6 +265,32 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
       </div>
       <p v-if="add.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(add.error.value) }}</p>
     </form>
+  </Modal>
+  <Modal :open="!!restoring" :title="`Restore ${restoring?.databaseName}?`" wide @update:open="(v) => !v && (restoring = null)">
+    <template v-if="restoring">
+      <p class="mb-3 text-sm">
+        Puts {{ restoring.databaseName }} back to the backup of <strong>{{ dateTime(restoring.createdAt) }}</strong>
+        ({{ restoring.onServer ? 'the dump on this machine' : 'its off-site copy, downloaded to the machine' }}).
+      </p>
+      <ol class="mb-3 list-decimal space-y-1 pl-5 text-sm">
+        <li>The database as it is now is backed up first (listed as "pre-restore"), so this can be undone by restoring that one.</li>
+        <li>The backup is restored into a separate copy on the same Postgres while the apps keep running. If that fails, nothing changes.</li>
+        <li>
+          pm2 stops <span class="font-mono">{{ restoringApps.join(', ') || 'the apps using it' }}</span> for a few seconds while the copy takes the database's
+          place, then starts them again.
+        </li>
+      </ol>
+      <p class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">Anything written to the database after this backup is gone from it afterwards (it stays in the pre-restore backup).</p>
+      <label class="mb-1 block text-xs text-fg-muted" for="ldb-confirm">Type <span class="font-mono">{{ restoring.databaseName }}</span> to confirm</label>
+      <Input id="ldb-confirm" v-model="confirmText" autocomplete="off" />
+      <div class="mt-4 flex gap-2">
+        <Button variant="danger" :disabled="confirmText !== restoring.databaseName" :loading="restore.isPending.value" @click="restore.mutate()">
+          Back up current, then restore
+        </Button>
+        <Button variant="ghost" @click="restoring = null">Cancel</Button>
+      </div>
+      <p v-if="restore.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(restore.error.value) }}</p>
+    </template>
   </Modal>
   <TaskModal v-model:task-id="taskId" @finished="reload" />
 </template>

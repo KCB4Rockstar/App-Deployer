@@ -3,12 +3,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,20 +26,43 @@ import (
 // It runs as the postgres user through Postgres's local socket (Ubuntu's default "peer" sign-in), so no password is
 // handled: creating and dropping databases needs more than the app's own login usually has.
 
+//
+// Restoring a local backup (from 0.14.0) works the same way as on the cloud servers: the dump goes into an empty
+// <db>_restoring while the pm2 app keeps using the real one; once that has fully worked the control plane stops the
+// app, "swap" renames the real database to <db>_before_restore and the copy into its place, and "cleanup" drops
+// what's left once the app is back.
+
 type localDatabaseSpec struct {
-	Action   string `json:"action"` // clone | drop
+	Action   string `json:"action"` // clone | drop (staging) | restore | swap | cleanup (restores)
 	Pm2Name  string `json:"pm2Name"`
 	Database string `json:"database"`
+	// restore: one of the agent's own dumps of this database (a file name in its backup folder), or an off-site copy.
+	File string `json:"file,omitempty"`
+	URL  string `json:"url,omitempty"`
 }
 
-const stagingSuffix = "_staging"
+const (
+	stagingSuffix   = "_staging"
+	restoringSuffix = "_restoring"
+	oldSuffix       = "_before_restore"
+)
+
+// Only these copies are ever created or dropped next to a client's database.
+var droppableSuffixes = []string{stagingSuffix, restoringSuffix, oldSuffix}
 
 func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) error {
-	if s.Action != "clone" && s.Action != "drop" {
+	switch s.Action {
+	case "clone", "drop", "restore", "swap", "cleanup":
+	default:
 		return errors.New("bad action")
 	}
-	if !reDBName.MatchString(s.Database) || !reDBName.MatchString(s.Database+stagingSuffix) {
+	if !reDBName.MatchString(s.Database) {
 		return errors.New("bad database name")
+	}
+	for _, suffix := range droppableSuffixes {
+		if !reDBName.MatchString(s.Database + suffix) {
+			return fmt.Errorf("the database name %s is too long to keep a copy of it alongside", s.Database)
+		}
 	}
 	p, err := findPm2(ctx, s.Pm2Name)
 	if err != nil {
@@ -55,31 +82,27 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 	if !isThisMachine(c.host) {
 		return fmt.Errorf("%s's database is on %s, not this machine", s.Pm2Name, c.host)
 	}
+	switch s.Action {
+	case "drop":
+		return dropIfThere(ctx, c.port, s.Database+stagingSuffix, out)
+	case "cleanup":
+		if err := dropIfThere(ctx, c.port, s.Database+restoringSuffix, out); err != nil {
+			return err
+		}
+		return dropIfThere(ctx, c.port, s.Database+oldSuffix, out)
+	case "swap":
+		return swapRestored(ctx, c, out)
+	case "restore":
+		return restoreLocal(ctx, c, s, out)
+	}
 	target := s.Database + stagingSuffix
-
 	if err := dropIfThere(ctx, c.port, target, out); err != nil {
 		return err
 	}
-	if s.Action == "drop" {
-		return nil
+	if err := roomForCopy(ctx, c, out); err != nil {
+		return err
 	}
-
-	// Room for the copy: about the database's size again, plus 1 GB.
-	size, _ := databaseSize(ctx, c)
-	dataDir := "/var/lib/postgresql"
-	if _, err := os.Stat(dataDir); err != nil {
-		dataDir = "/"
-	}
-	if free, err := freeBytes(dataDir); err == nil && size != nil {
-		need := uint64(*size) + 1<<30
-		if free < need {
-			return fmt.Errorf("not enough disk space for the copy: %s free, %s needed", humanBytes(int64(free)), humanBytes(int64(need)))
-		}
-		fmt.Fprintf(out, "%s is %s; %s free\n", c.database, humanBytes(*size), humanBytes(int64(free)))
-	}
-
-	fmt.Fprintf(out, "Creating %s (owner %s)\n", target, c.user)
-	if _, err := asPostgres(ctx, 30*time.Second, c.port, "postgres", "CREATE DATABASE "+quoteIdent(target)+" OWNER "+quoteIdent(c.user)); err != nil {
+	if err := createOwned(ctx, c, target, out); err != nil {
 		return err
 	}
 
@@ -135,10 +158,177 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 	return nil
 }
 
-// dropIfThere drops <name> (always a *_staging database here) after closing its connections.
+// roomForCopy checks the disk Postgres keeps its data on has room for another copy of the database, plus 1 GB.
+func roomForCopy(ctx context.Context, c dbConn, out io.Writer) error {
+	size, _ := databaseSize(ctx, c)
+	dataDir := "/var/lib/postgresql"
+	if _, err := os.Stat(dataDir); err != nil {
+		dataDir = "/"
+	}
+	if free, err := freeBytes(dataDir); err == nil && size != nil {
+		need := uint64(*size) + 1<<30
+		if free < need {
+			return fmt.Errorf("not enough disk space for the copy: %s free, %s needed", humanBytes(int64(free)), humanBytes(int64(need)))
+		}
+		fmt.Fprintf(out, "%s is %s; %s free\n", c.database, humanBytes(*size), humanBytes(int64(free)))
+	}
+	return nil
+}
+
+func createOwned(ctx context.Context, c dbConn, name string, out io.Writer) error {
+	fmt.Fprintf(out, "Creating %s (owner %s)\n", name, c.user)
+	_, err := asPostgres(ctx, 30*time.Second, c.port, "postgres", "CREATE DATABASE "+quoteIdent(name)+" OWNER "+quoteIdent(c.user))
+	return err
+}
+
+// restoreLocal restores one of this database's dumps (on this machine, or an off-site copy) into an empty
+// <db>_restoring, as the postgres user with everything owned by the app's own login (the dumps carry no owners).
+// The real database isn't touched; a copy that didn't restore cleanly is dropped.
+func restoreLocal(ctx context.Context, c dbConn, s localDatabaseSpec, out io.Writer) error {
+	var src io.Reader
+	switch {
+	case s.File != "" && s.URL == "":
+		if !reDumpFile.MatchString(s.File) {
+			return errors.New("bad dump file name")
+		}
+		path := filepath.Join(localBackupDir, c.key(), s.File)
+		f, err := os.Open(path)
+		if err != nil {
+			return fmt.Errorf("the dump isn't on this machine any more (%s): %w", path, err)
+		}
+		defer f.Close()
+		if info, err := f.Stat(); err == nil {
+			fmt.Fprintf(out, "Restoring %s (%s)\n", path, humanBytes(info.Size()))
+		}
+		src = f
+	case s.URL != "" && s.File == "":
+		if !reSpacesURL.MatchString(s.URL) {
+			return errors.New("restores only come from DigitalOcean Spaces")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
+		if err != nil {
+			return errors.New("bad download link")
+		}
+		res, err := http.DefaultClient.Do(req)
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err // a pre-signed URL is a credential: keep only the cause
+		}
+		if err != nil {
+			return fmt.Errorf("downloading the backup: %w", err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return fmt.Errorf("downloading the backup: status %d", res.StatusCode)
+		}
+		if res.ContentLength > 0 {
+			fmt.Fprintf(out, "Restoring the off-site copy (%s)\n", humanBytes(res.ContentLength))
+		}
+		src = res.Body
+	default:
+		return errors.New("a restore needs either a dump file or a download link")
+	}
+	body := bufio.NewReaderSize(src, 1<<20)
+	if head, err := body.Peek(5); err != nil || string(head) != "PGDMP" {
+		return errors.New("the backup isn't a custom-format pg_dump file")
+	}
+
+	target := c.database + restoringSuffix
+	if err := dropIfThere(ctx, c.port, target, out); err != nil {
+		return err
+	}
+	if err := roomForCopy(ctx, c, out); err != nil {
+		return err
+	}
+	if err := createOwned(ctx, c, target, out); err != nil {
+		return err
+	}
+	pgRestore, err := pgTool("pg_restore")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "\n==> Restoring into %s\n", target)
+	started := time.Now()
+	cctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "runuser", "-u", "postgres", "--", pgRestore, "--port", strconv.Itoa(c.port),
+		"--no-owner", "--no-acl", "--role", c.user, "--dbname", target)
+	cmd.Stdin = body
+	errs := &restoreErrors{out: out}
+	cmd.Stdout = out
+	cmd.Stderr = errs
+	cmd.WaitDelay = 10 * time.Second
+	runErr := cmd.Run()
+	fail := func(e error) error {
+		_ = dropIfThere(context.Background(), c.port, target, io.Discard)
+		return e
+	}
+	switch {
+	case ctx.Err() != nil:
+		return fail(ctx.Err())
+	case len(errs.errs) > 0 && !onlyHarmlessErrors(errs.errs):
+		for _, e := range errs.errs {
+			if !harmlessError(e) {
+				return fail(fmt.Errorf("pg_restore reported %d error(s); first that matters: %s", len(errs.errs), e))
+			}
+		}
+	case runErr != nil && len(errs.errs) == 0:
+		return fail(fmt.Errorf("pg_restore failed: %w", runErr))
+	case len(errs.errs) > 0:
+		fmt.Fprintf(out, "Ignored %d harmless error(s): extensions already installed, or settings this server version doesn't have\n", len(errs.errs))
+	}
+	fmt.Fprintf(out, "Restored in %s\n", time.Since(started).Round(time.Second))
+	return nil
+}
+
+// swapRestored puts <db>_restoring in the real database's place; the real one becomes <db>_before_restore (an older
+// one left there is dropped first). The control plane has stopped the apps that use it. If the second rename fails
+// the first is undone.
+func swapRestored(ctx context.Context, c dbConn, out io.Writer) error {
+	live, copy, old := c.database, c.database+restoringSuffix, c.database+oldSuffix
+	there, err := asPostgres(ctx, 30*time.Second, c.port, "postgres", "SELECT 1 FROM pg_database WHERE datname = '"+copy+"'")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(there) != "1" {
+		return fmt.Errorf("%s isn't there, so there's nothing to switch to", copy)
+	}
+	if err := dropIfThere(ctx, c.port, old, out); err != nil {
+		return err
+	}
+	for attempt := 1; ; attempt++ {
+		terminate(ctx, c.port, live)
+		_, err := asPostgres(ctx, time.Minute, c.port, "postgres", "ALTER DATABASE "+quoteIdent(live)+" RENAME TO "+quoteIdent(old))
+		if err == nil {
+			break
+		}
+		// Something reconnected between closing the connections and renaming: try again a couple of times.
+		if attempt >= 3 || !strings.Contains(err.Error(), "being accessed by other users") {
+			return fmt.Errorf("renaming %s: %w", live, err)
+		}
+		time.Sleep(time.Second)
+	}
+	terminate(ctx, c.port, copy)
+	if _, err := asPostgres(ctx, time.Minute, c.port, "postgres", "ALTER DATABASE "+quoteIdent(copy)+" RENAME TO "+quoteIdent(live)); err != nil {
+		_, _ = asPostgres(context.Background(), time.Minute, c.port, "postgres", "ALTER DATABASE "+quoteIdent(old)+" RENAME TO "+quoteIdent(live))
+		return fmt.Errorf("renaming %s into place (the real database was put back): %w", copy, err)
+	}
+	fmt.Fprintf(out, "%s is now %s; the previous database is %s until the app is back up\n", copy, live, old)
+	return nil
+}
+
+func terminate(ctx context.Context, port int, name string) {
+	_, _ = asPostgres(ctx, 30*time.Second, port, "postgres", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+name+"' AND pid <> pg_backend_pid()")
+}
+
+// dropIfThere drops <name>, which must be one of the copies kept next to a database, after closing its connections.
 func dropIfThere(ctx context.Context, port int, name string, out io.Writer) error {
-	if !strings.HasSuffix(name, stagingSuffix) || !reDBName.MatchString(name) {
-		return errors.New("refusing to drop a database that isn't a staging copy")
+	ok := false
+	for _, suffix := range droppableSuffixes {
+		ok = ok || strings.HasSuffix(name, suffix)
+	}
+	if !ok || !reDBName.MatchString(name) {
+		return errors.New("refusing to drop a database that isn't a staging or restore copy")
 	}
 	exists, err := asPostgres(ctx, 30*time.Second, port, "postgres", "SELECT 1 FROM pg_database WHERE datname = '"+name+"'")
 	if err != nil {
@@ -148,7 +338,7 @@ func dropIfThere(ctx context.Context, port int, name string, out io.Writer) erro
 		return nil
 	}
 	fmt.Fprintf(out, "Dropping the old %s\n", name)
-	_, _ = asPostgres(ctx, 30*time.Second, port, "postgres", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+name+"' AND pid <> pg_backend_pid()")
+	terminate(ctx, port, name)
 	_, err = asPostgres(ctx, 2*time.Minute, port, "postgres", "DROP DATABASE "+quoteIdent(name))
 	return err
 }

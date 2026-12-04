@@ -53,7 +53,7 @@ func readLiveLog(ctx context.Context, s liveLogSpec) (map[string]string, error) 
 	var l liveLog
 	switch s.Kind {
 	case "pm2":
-		p, err := findPm2(ctx, s.Name)
+		p, err := findPm2Any(ctx, s.Name)
 		if err != nil {
 			return nil, err
 		}

@@ -10,7 +10,7 @@ import {startJob} from '../deploy/jobs.ts'
 import {backupTarget, downloadUrl} from '../deploy/spaces.ts'
 import {nightlyConfig} from '../deploy/nightly.ts'
 import {compareVersions} from '../agent/release.ts'
-import {LOCAL_BACKUP_AGENT_SINCE, backupLocalDatabase, uploadLocalBackup} from '../deploy/localbackups.ts'
+import {LOCAL_BACKUP_AGENT_SINCE, LOCAL_RESTORE_AGENT_SINCE, backupLocalDatabase, restoreLocalBackup, uploadLocalBackup} from '../deploy/localbackups.ts'
 
 const ld = schema.localDatabases
 const lb = schema.localBackups
@@ -40,6 +40,8 @@ export const localBackupsRouter = router({
     return {
       agentReady: compareVersions(s.agentVersion ?? '0', LOCAL_BACKUP_AGENT_SINCE) >= 0,
       since: LOCAL_BACKUP_AGENT_SINCE,
+      restoreReady: compareVersions(s.agentVersion ?? '0', LOCAL_RESTORE_AGENT_SINCE) >= 0,
+      restoreSince: LOCAL_RESTORE_AGENT_SINCE,
       pgDump: s.inventory?.pgDump ?? null,
       bucket: !!(await backupTarget()),
       nightly: {enabled: cfg.enabled, hourUtc: cfg.hourUtc, keepDays: cfg.keepDays, localKeepDays: cfg.localKeepDays},
@@ -163,6 +165,25 @@ export const localBackupsRouter = router({
       (job) => uploadLocalBackup(job, b.id),
     )
     await audit(ctx.user, 'localdb.upload', `server:${s.id}`, {database: b.databaseName, file: b.file, task: r.taskId}, ctx.ip)
+    return r
+  }),
+
+  /** Restores a backup over the database it was made of; see restoreLocalBackup. `confirm` is the database's name. */
+  restore: protectedProcedure.input(z.object({backupId: z.string().uuid(), confirm: z.string()})).mutation(async ({ctx, input}) => {
+    const [b] = await db.select().from(lb).where(eq(lb.id, input.backupId))
+    if (!b || b.status !== 'succeeded' || !b.serverId) throw new TRPCError({code: 'NOT_FOUND', message: 'No finished backup with that id'})
+    if (input.confirm !== b.databaseName) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${b.databaseName} to confirm`})
+    if (!b.localDatabaseId) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'That database is no longer set up for backups'})
+    const t = await loadTracked(b.localDatabaseId)
+    const s = await loadServer(b.serverId)
+    if (compareVersions(s.agentVersion ?? '0', LOCAL_RESTORE_AGENT_SINCE) < 0)
+      throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Restoring needs agent ${LOCAL_RESTORE_AGENT_SINCE} or later. Update it first.`})
+    const {localKeepDays} = await nightlyConfig()
+    const r = await startJob(
+      {serverId: s.id, deploymentId: null, kind: 'restore', args: {localDatabase: {action: 'restore', pm2Name: t.pm2Name, database: b.databaseName}}, requestedBy: ctx.user.label},
+      (job) => restoreLocalBackup(job, b.id, ctx.user.label, localKeepDays),
+    )
+    await audit(ctx.user, 'localdb.restore', `server:${s.id}`, {database: b.databaseName, file: b.file, task: r.taskId}, ctx.ip)
     return r
   }),
 

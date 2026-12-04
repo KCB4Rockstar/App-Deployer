@@ -52,6 +52,8 @@ type Pm2Process struct {
 	CPUPercent    float64  `json:"cpuPercent"`
 	Port          *int     `json:"port"`
 	User          *string  `json:"user"`
+	// Windows: run by pm2 for Windows on the machine WSL runs on; only read (see windows.go).
+	Windows bool `json:"windows,omitempty"`
 	// Where pm2 writes the app's error output; for readErrorLogs, not sent in the inventory.
 	errLog string
 	outLog string

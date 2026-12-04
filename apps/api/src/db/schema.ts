@@ -320,7 +320,7 @@ export const localBackups = pgTable('local_backups', {
   serverName: text('server_name').notNull(),
   databaseName: text('database_name').notNull(),
   port: integer('port').notNull(),
-  reason: text('reason', {enum: ['nightly', 'manual']}).notNull(),
+  reason: text('reason', {enum: ['nightly', 'manual', 'pre-restore']}).notNull(),
   /** The dump's file name in /var/backups/vec-agent/<database>-<port>/ on the server. */
   file: text('file'),
   sizeBytes: bigint('size_bytes', {mode: 'number'}),

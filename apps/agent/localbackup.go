@@ -54,7 +54,7 @@ type LocalDump struct {
 type localBackupSpec struct {
 	Pm2Name  string `json:"pm2Name"`
 	Database string `json:"database"`
-	Reason   string `json:"reason"`   // nightly | manual
+	Reason   string `json:"reason"`   // nightly | manual | pre-restore
 	KeepDays int    `json:"keepDays"` // dumps older than this are deleted after a new one succeeds
 }
 
@@ -66,7 +66,7 @@ type uploadLocalSpec struct {
 	PartURLs []string `json:"partUrls"`
 }
 
-var reDumpFile = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}-\d{8}-\d{6}-(nightly|manual)\.dump$`)
+var reDumpFile = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}-\d{8}-\d{6}-(nightly|manual|pre-restore)\.dump$`)
 
 // dbConn is what an app's .env says about its database.
 type dbConn struct {
@@ -104,7 +104,7 @@ func (c dbConn) args() []string {
 // apps count (vec-core-backend and other vec-* repos, which have their own .env): a .env anywhere else, such as a
 // copy kept in /root that another app happens to start from, isn't an app's settings.
 func appEnv(p Pm2Process) map[string]string {
-	if p.Cwd == nil || *p.Cwd == "" || !strings.HasPrefix(filepath.Base(*p.Cwd), "vec-") {
+	if p.Windows || p.Cwd == nil || *p.Cwd == "" || !strings.HasPrefix(filepath.Base(*p.Cwd), "vec-") {
 		return nil
 	}
 	path := filepath.Join(*p.Cwd, ".env")
@@ -291,7 +291,7 @@ func freeBytes(dir string) (uint64, error) {
 
 // localBackup dumps the database a pm2 app uses to this machine's disk and returns the file's name and size.
 func localBackup(ctx context.Context, s localBackupSpec, out io.Writer) (map[string]string, error) {
-	if s.Reason != "nightly" && s.Reason != "manual" {
+	if s.Reason != "nightly" && s.Reason != "manual" && s.Reason != "pre-restore" {
 		return nil, errors.New("bad reason")
 	}
 	if s.KeepDays < 1 || s.KeepDays > 365 {

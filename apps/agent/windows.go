@@ -1,0 +1,252 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// pm2 for Windows, seen from an agent in WSL (from 0.14.0). Some local machines run the apps on Windows itself, under
+// pm2 for Windows, with WSL only there for the agent. The agent reads that pm2's list through WSL's interop (it runs
+// Windows' cmd.exe the way a WSL terminal does) and reads the apps' log files through /mnt/c. It only reads: these
+// apps are never started, stopped or copied from here, so findPm2 (used by everything that acts on an app) leaves
+// them out.
+
+const (
+	winCmd     = "/mnt/c/Windows/System32/cmd.exe"
+	winNetstat = "/mnt/c/Windows/System32/NETSTAT.EXE"
+	winTasks   = "/mnt/c/Windows/System32/tasklist.exe"
+	winWmic    = "/mnt/c/Windows/System32/wbem/WMIC.exe"
+	winTimeout = 20 * time.Second
+)
+
+// interopSocket is the socket WSL's interop runs Windows programs through. A service started by systemd doesn't
+// inherit WSL_INTEROP from a terminal, so the newest socket under /run/WSL is used.
+func interopSocket() string {
+	if s := os.Getenv("WSL_INTEROP"); s != "" {
+		return s
+	}
+	socks, _ := filepath.Glob("/run/WSL/*_interop")
+	sort.Slice(socks, func(i, j int) bool {
+		a, _ := os.Stat(socks[i])
+		b, _ := os.Stat(socks[j])
+		return a != nil && b != nil && a.ModTime().After(b.ModTime())
+	})
+	if len(socks) == 0 {
+		return ""
+	}
+	return socks[0]
+}
+
+// onWSL: this Linux is WSL with Windows interop turned on, and Windows' C: drive is mounted.
+func onWSL() bool {
+	for _, f := range []string{"/proc/sys/fs/binfmt_misc/WSLInterop", "/proc/sys/fs/binfmt_misc/WSLInterop-late"} {
+		if _, err := os.Stat(f); err == nil {
+			_, err := os.Stat(winCmd)
+			return err == nil
+		}
+	}
+	return false
+}
+
+// winRun runs a Windows program through interop, from C:\ (cmd.exe refuses a WSL folder as its working folder).
+func winRun(ctx context.Context, name string, args ...string) ([]byte, error) {
+	sock := interopSocket()
+	if sock == "" {
+		return nil, fmt.Errorf("WSL's interop socket isn't there (/run/WSL)")
+	}
+	ctx, cancel := context.WithTimeout(ctx, winTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = "/mnt/c/"
+	cmd.Env = append(os.Environ(), "WSL_INTEROP="+sock)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
+	if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+		return out, fmt.Errorf("%s: %s", err, strings.TrimSpace(string(ee.Stderr)))
+	}
+	return out, err
+}
+
+// winEcho expands Windows environment variables (cmd.exe's %NAME%) for the interop user. An unset one comes back as
+// "%NAME%", returned as "".
+func winEcho(ctx context.Context, names ...string) (map[string]string, error) {
+	parts := make([]string, len(names))
+	for i, n := range names {
+		parts[i] = "%" + n + "%"
+	}
+	out, err := winRun(ctx, winCmd, "/d", "/c", "echo "+strings.Join(parts, ";"))
+	if err != nil {
+		return nil, err
+	}
+	vals := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(out), "\r", "")), ";")
+	m := map[string]string{}
+	for i, n := range names {
+		if i < len(vals) && vals[i] != "%"+n+"%" {
+			m[n] = vals[i]
+		}
+	}
+	return m, nil
+}
+
+var reWinPath = regexp.MustCompile(`^([A-Za-z]):[\\/](.*)$`)
+
+// linuxPath is where a Windows path (C:\Users\x\.pm2\logs\vec-out.log) is under WSL's drive mounts, or "".
+func linuxPath(win string) string {
+	m := reWinPath.FindStringSubmatch(strings.TrimSpace(win))
+	if m == nil {
+		return ""
+	}
+	return "/mnt/" + strings.ToLower(m[1]) + "/" + strings.ReplaceAll(m[2], `\`, "/")
+}
+
+// winPm2Alive reports whether a pm2 daemon runs in pm2Home (a Windows path): `pm2 jlist` would otherwise start one.
+func winPm2Alive(ctx context.Context, pm2Home string) bool {
+	pid, err := strconv.Atoi(readFirstLine(filepath.Join(linuxPath(pm2Home), "pm2.pid")))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	out, err := winRun(ctx, winTasks, "/NH", "/FO", "CSV", "/FI", fmt.Sprintf("PID eq %d", pid))
+	return err == nil && strings.Contains(string(out), fmt.Sprintf(`"%d"`, pid))
+}
+
+// winListening maps Windows process ids to the TCP ports they listen on, from netstat.
+func winListening(ctx context.Context) map[int][]int {
+	ports := map[int][]int{}
+	out, err := winRun(ctx, winNetstat, "-ano", "-p", "TCP")
+	if err != nil {
+		return ports
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 5 || f[0] != "TCP" || f[3] != "LISTENING" {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[4])
+		i := strings.LastIndex(f[1], ":")
+		port, err2 := strconv.Atoi(f[1][i+1:])
+		if err1 == nil && err2 == nil && i >= 0 {
+			ports[pid] = append(ports[pid], port)
+		}
+	}
+	return ports
+}
+
+// winChildren maps Windows process ids to their children (an app started with `npm start` listens from a child).
+func winChildren(ctx context.Context) map[int][]int {
+	kids := map[int][]int{}
+	out, err := winRun(ctx, winWmic, "process", "get", "ProcessId,ParentProcessId", "/format:csv")
+	if err != nil {
+		return kids
+	}
+	// Node,ParentProcessId,ProcessId
+	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n") {
+		f := strings.Split(strings.TrimSpace(line), ",")
+		if len(f) != 3 {
+			continue
+		}
+		parent, err1 := strconv.Atoi(f[1])
+		pid, err2 := strconv.Atoi(f[2])
+		if err1 == nil && err2 == nil {
+			kids[parent] = append(kids[parent], pid)
+		}
+	}
+	return kids
+}
+
+// collectWindowsPm2 lists the apps pm2 for Windows runs, or nil when this isn't WSL. An error is only returned when
+// Windows is there but its pm2 couldn't be read.
+func collectWindowsPm2(ctx context.Context) ([]Pm2Process, *string) {
+	if !onWSL() {
+		return nil, nil
+	}
+	fail := func(format string, a ...any) ([]Pm2Process, *string) {
+		msg := "pm2 on Windows: " + fmt.Sprintf(format, a...)
+		return nil, &msg
+	}
+	env, err := winEcho(ctx, "USERNAME", "USERPROFILE", "PM2_HOME")
+	if err != nil {
+		return fail("can't run Windows programs from WSL (%v)", err)
+	}
+	home := env["PM2_HOME"]
+	if home == "" && env["USERPROFILE"] != "" {
+		home = env["USERPROFILE"] + `\.pm2`
+	}
+	if linuxPath(home) == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(linuxPath(home)); err != nil {
+		return nil, nil // pm2 was never used on Windows by this user
+	}
+	if !winPm2Alive(ctx, home) {
+		return fail("no pm2 daemon running in %s", home)
+	}
+	out, err := winRun(ctx, winCmd, "/d", "/c", "pm2 jlist")
+	if err != nil {
+		return fail("pm2 jlist: %v", err)
+	}
+	raw := string(out)
+	if i := strings.Index(raw, "["); i > 0 {
+		raw = raw[i:]
+	}
+	var entries []pm2Entry
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		return fail("unreadable pm2 jlist output")
+	}
+	ports := winListening(ctx)
+	var kids map[int][]int
+	user := "windows"
+	if env["USERNAME"] != "" {
+		user = env["USERNAME"] + " (Windows)"
+	}
+	procs := []Pm2Process{}
+	for _, e := range entries {
+		u := user
+		p := Pm2Process{
+			Name:        e.Name,
+			PmID:        e.PmID,
+			Status:      e.Env.Status,
+			Cwd:         strPtr(e.Env.Cwd),
+			Script:      strPtr(e.Env.ExecPath),
+			NodeVersion: strPtr(e.Env.NodeVersion),
+			Restarts:    e.Env.Restarts,
+			MemoryBytes: e.Monit.Memory,
+			CPUPercent:  e.Monit.CPU,
+			User:        &u,
+			Windows:     true,
+			errLog:      linuxPath(e.Env.ErrLog),
+			outLog:      linuxPath(e.Env.OutLog),
+		}
+		if e.Env.Status == "online" && e.Env.Uptime > 0 {
+			up := time.Since(time.UnixMilli(e.Env.Uptime)).Seconds()
+			p.UptimeSeconds = &up
+		}
+		if e.PID > 0 {
+			if ps := ports[e.PID]; len(ps) > 0 {
+				p.Port = &ps[0]
+			} else {
+				if kids == nil {
+					kids = winChildren(ctx)
+				}
+				for _, pid := range descendants(e.PID, kids) {
+					if ps := ports[pid]; len(ps) > 0 {
+						p.Port = &ps[0]
+						break
+					}
+				}
+			}
+		}
+		procs = append(procs, p)
+	}
+	return procs, nil
+}

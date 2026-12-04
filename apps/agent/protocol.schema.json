@@ -198,6 +198,9 @@
                     "string",
                     "null"
                   ]
+                },
+                "windows": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1317,7 +1320,8 @@
                     "type": "string",
                     "enum": [
                       "nightly",
-                      "manual"
+                      "manual",
+                      "pre-restore"
                     ]
                   },
                   "keepDays": {
@@ -1448,7 +1452,10 @@
                     "type": "string",
                     "enum": [
                       "clone",
-                      "drop"
+                      "drop",
+                      "restore",
+                      "swap",
+                      "cleanup"
                     ]
                   },
                   "pm2Name": {
@@ -1457,7 +1464,13 @@
                   },
                   "database": {
                     "type": "string",
-                    "pattern": "^[a-z_][a-z0-9_]{0,54}$"
+                    "pattern": "^[a-z_][a-z0-9_]{0,47}$"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
                   }
                 },
                 "required": [

@@ -274,7 +274,10 @@ const sortedSites = computed(() =>
                   </span>
                 </template>
               </td>
-              <td class="px-4 py-2"><Badge :tone="p.status === 'online' ? 'ok' : 'bad'">{{ p.status }}</Badge></td>
+              <td class="px-4 py-2 whitespace-nowrap">
+                <Badge :tone="p.status === 'online' ? 'ok' : 'bad'">{{ p.status }}</Badge>
+                <Badge v-if="p.windows" class="ml-1" :title="`Run by pm2 for Windows (${p.user}); the dashboard only reads it`">Windows</Badge>
+              </td>
               <td class="tabular px-4 py-2 font-mono text-xs">{{ p.port ?? '—' }}</td>
               <td class="px-4 py-2 font-mono text-xs text-fg-muted">{{ p.nodeVersion ?? '—' }}</td>
               <td class="tabular px-4 py-2 text-right">{{ bytes(p.memoryBytes) }}</td>

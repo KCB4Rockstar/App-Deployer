@@ -54,6 +54,8 @@ export const Pm2Process = z.object({
   /** PORT from the process env when pm2 exposes it. */
   port: z.number().int().nullable(),
   user: z.string().nullable(),
+  /** Run by pm2 for Windows on the machine the agent's WSL runs on (agents from 0.14.0); only read, never acted on. */
+  windows: z.boolean().optional(),
 })
 export type Pm2Process = z.infer<typeof Pm2Process>
 
@@ -460,7 +462,7 @@ export type ApplyTunnel = z.infer<typeof ApplyTunnel>
 export const LocalBackup = z.object({
   pm2Name: Pm2Name,
   database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
-  reason: z.enum(['nightly', 'manual']),
+  reason: z.enum(['nightly', 'manual', 'pre-restore']),
   keepDays: z.number().int().min(1).max(365),
 })
 export type LocalBackup = z.infer<typeof LocalBackup>
@@ -504,7 +506,14 @@ export const CopyLegacyFiles = z.object({pm2Name: Pm2Name, code: Codename, compo
  * localDatabase (agents from 0.13.0): clone makes <database>_staging on the machine's Postgres, a full copy of the
  * database the pm2 app's .env names (an older copy is dropped first); drop removes <database>_staging.
  */
-export const LocalDatabaseCmd = z.object({action: z.enum(['clone', 'drop']), pm2Name: Pm2Name, database: z.string().regex(/^[a-z_][a-z0-9_]{0,54}$/)})
+/** localDatabase: staging copies (clone, drop) and restores (restore from file or url, swap, cleanup); see the agent's localdb.go. */
+export const LocalDatabaseCmd = z.object({
+  action: z.enum(['clone', 'drop', 'restore', 'swap', 'cleanup']),
+  pm2Name: Pm2Name,
+  database: z.string().regex(/^[a-z_][a-z0-9_]{0,47}$/),
+  file: z.string().optional(),
+  url: z.string().optional(),
+})
 
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
