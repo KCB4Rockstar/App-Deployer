@@ -11,6 +11,7 @@ import type {AlertDelivery} from '../db/schema.ts'
 import {decryptSecret} from '../crypto.ts'
 import {env} from '../env.ts'
 import {setShared, removeShared} from './settings.ts'
+import {clusterNow} from './metrics.ts'
 
 export type AlertRules = {clientDown: boolean; disk: boolean; serverOffline: boolean; taskFailed: boolean; crashLoop: boolean; newError: boolean}
 export type AlertConfig = {
@@ -402,6 +403,39 @@ let lastErrorCheck = new Date()
 const alertedFingerprints = new Set<string>()
 
 /** Errors whose kind was never seen before from that backend. */
+/** Postgres turning a connection away because it's at max_connections. */
+const CONNECTIONS_FULL = /remaining connection slots are reserved|too many clients already/i
+
+/**
+ * One alert for apps on a server that were turned away by a full database: which database server (cluster) it was,
+ * its limit, and what helps. Each app's Sequelize pool holds up to 5 connections on older backends (3 on current
+ * ones, SEQUELIZE_MAX_CONNECTIONS), so a few busy apps can fill a small cluster's 22.
+ */
+async function alertConnectionsFull(c: AlertConfig, serverId: string, rows: {client: string | null; sourceName: string; server: string | null}[]) {
+  const apps = [...new Set(rows.map((r) => r.client ?? r.sourceName))]
+  const [server] = serverId ? await db.select().from(schema.servers).where(eq(schema.servers.id, serverId)) : []
+  // Which databases the apps use, from the server's inventory (the hosts in their .env), matched to known clusters.
+  const hosts = new Set(
+    (server?.inventory?.databases ?? []).filter((d) => d.pm2Names.some((n) => rows.some((r) => r.sourceName === n))).map((d) => d.host),
+  )
+  const clusters = await db.select({id: schema.dbClusters.id, name: schema.dbClusters.name, host: schema.dbClusters.host}).from(schema.dbClusters)
+  const hit = clusters.filter((k) => hosts.has(k.host))
+  const limits = await Promise.all(hit.map((k) => clusterNow(k.id).then((s) => ('maxConnections' in s ? `${k.name} allows ${s.maxConnections} (${s.connections} in use now)` : k.name)).catch(() => k.name)))
+  const where = hit.length ? hit.map((k) => k.name).join(', ') : 'their database server'
+  await alertEvent(c, {
+    key: `db_full:${serverId}:${Date.now()}`,
+    kind: 'new_error',
+    title: `${where} ran out of connections: ${apps.length} app${apps.length === 1 ? '' : 's'}${server ? ` on ${server.name}` : ''} couldn't connect`,
+    detail:
+      `${apps.join(', ')} were turned away with "remaining connection slots are reserved" at the same moment, so the database server ` +
+      `was at its connection limit, not something wrong in one client.` +
+      (limits.length ? `\n\n${limits.join('; ')}.` : '') +
+      `\n\nEach app keeps its own pool of connections (up to 5 on older backends, 3 on current ones). Moving clients onto current ` +
+      `versions, a DigitalOcean connection pool in front of the cluster, or a larger cluster gives more room.`,
+    link: hit.length ? '/clusters' : '/errors',
+  })
+}
+
 async function checkNewErrors(c: AlertConfig) {
   // Logs are read every 2 minutes and keep the time the line was written, so look back a little further.
   const since = new Date(lastErrorCheck.getTime() - 3 * 60_000)
@@ -424,6 +458,12 @@ async function checkNewErrors(c: AlertConfig) {
     .orderBy(e.fingerprint, e.firstAt)
   for (const f of fresh) alertedFingerprints.add(f)
   if (alertedFingerprints.size > 5000) alertedFingerprints.clear()
+  // Apps that couldn't get a connection: the database they share ran out, which is one problem, not one per app.
+  const full = rows.filter((r) => CONNECTIONS_FULL.test(r.title))
+  for (const serverId of new Set(full.map((r) => r.serverId ?? '')))
+    await alertConnectionsFull(c, serverId, full.filter((r) => (r.serverId ?? '') === serverId))
+  const rest = rows.filter((r) => !CONNECTIONS_FULL.test(r.title))
+  rows.splice(0, rows.length, ...rest)
   for (const r of rows.slice(0, 5))
     await alertEvent(c, {
       key: `new_error:${r.fingerprint}`,
