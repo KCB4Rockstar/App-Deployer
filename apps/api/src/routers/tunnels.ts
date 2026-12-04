@@ -53,11 +53,11 @@ export const tunnelsRouter = router({
       }),
     )
     .mutation(async ({ctx, input}) => {
-      if (input.server) await setShared('tunnel', 'server', input.server, false, ctx.user.email)
-      if (input.serverPort) await setShared('tunnel', 'serverPort', String(input.serverPort), false, ctx.user.email)
-      if (input.domain) await setShared('tunnel', 'domain', input.domain, false, ctx.user.email)
+      if (input.server) await setShared('tunnel', 'server', input.server, false, ctx.user.label)
+      if (input.serverPort) await setShared('tunnel', 'serverPort', String(input.serverPort), false, ctx.user.label)
+      if (input.domain) await setShared('tunnel', 'domain', input.domain, false, ctx.user.label)
       if (input.token !== undefined) {
-        if (input.token) await setShared('tunnel', 'token', input.token, true, ctx.user.email)
+        if (input.token) await setShared('tunnel', 'token', input.token, true, ctx.user.label)
         else await removeShared('tunnel', 'token')
       }
       await audit(ctx.user, 'tunnel.settings', 'tunnel', {changed: Object.keys(input)}, ctx.ip)
@@ -115,10 +115,10 @@ export const tunnelsRouter = router({
       if (taken) throw new TRPCError({code: 'CONFLICT', message: `Port ${taken.port} is already used by ${taken.name} on this server`})
       const [row] = await db
         .insert(schema.tunnels)
-        .values({serverId: input.serverId, name: input.name, clientId: await clientIdFor(input.client), frontendPort, backendPort, createdBy: ctx.user.email})
+        .values({serverId: input.serverId, name: input.name, clientId: await clientIdFor(input.client), frontendPort, backendPort, createdBy: ctx.user.label})
         .returning({id: schema.tunnels.id})
       await audit(ctx.user, 'tunnel.add', `server:${input.serverId}`, {name: input.name, client: input.client, frontendPort, backendPort}, ctx.ip)
-      return {id: row!.id, ...(await tryApply(input.serverId, ctx.user.email))}
+      return {id: row!.id, ...(await tryApply(input.serverId, ctx.user.label))}
     }),
 
   update: protectedProcedure
@@ -135,19 +135,19 @@ export const tunnelsRouter = router({
       await db.update(schema.tunnels).set({frontendPort, backendPort, clientId}).where(eq(schema.tunnels.id, t.id))
       await audit(ctx.user, 'tunnel.update', `server:${t.serverId}`, {name: t.name, client: input.client, frontendPort, backendPort}, ctx.ip)
       const portsChanged = frontendPort !== t.frontendPort || backendPort !== t.backendPort
-      return portsChanged ? await tryApply(t.serverId, ctx.user.email) : {taskId: null, applyError: null}
+      return portsChanged ? await tryApply(t.serverId, ctx.user.label) : {taskId: null, applyError: null}
     }),
 
   remove: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const [t] = await db.delete(schema.tunnels).where(eq(schema.tunnels.id, input.id)).returning()
     if (!t) throw new TRPCError({code: 'NOT_FOUND'})
     await audit(ctx.user, 'tunnel.remove', `server:${t.serverId}`, {name: t.name}, ctx.ip)
-    return tryApply(t.serverId, ctx.user.email)
+    return tryApply(t.serverId, ctx.user.label)
   }),
 
   /** Sends the server's tunnel list to its agent again (after an offline change, or to restart frpc). */
   republish: protectedProcedure.input(z.object({serverId: z.string().uuid()})).mutation(async ({ctx, input}) => {
-    const r = await applyTunnels(input.serverId, {requestedBy: ctx.user.email})
+    const r = await applyTunnels(input.serverId, {requestedBy: ctx.user.label})
     await audit(ctx.user, 'tunnel.apply', `server:${input.serverId}`, null, ctx.ip)
     return r
   }),
@@ -179,10 +179,10 @@ export const tunnelsRouter = router({
           const [c] = await db.select({id: schema.clients.id}).from(schema.clients).where(eq(schema.clients.codename, legacy.name))
           clientId = c?.id ?? null
         }
-        await db.insert(schema.tunnels).values({serverId: input.serverId, name: legacy.name, clientId, frontendPort, backendPort, createdBy: ctx.user.email})
+        await db.insert(schema.tunnels).values({serverId: input.serverId, name: legacy.name, clientId, frontendPort, backendPort, createdBy: ctx.user.label})
       }
       await audit(ctx.user, 'tunnel.adopt', `server:${input.serverId}`, {unit: input.unit, name: legacy.name}, ctx.ip)
-      const {taskId} = await applyTunnels(input.serverId, {requestedBy: ctx.user.email, adopt: [input.unit]})
+      const {taskId} = await applyTunnels(input.serverId, {requestedBy: ctx.user.label, adopt: [input.unit]})
       return {taskId}
     }),
 })

@@ -92,8 +92,8 @@ export const deploySettingsRouter = router({
         throw new TRPCError({code: 'BAD_REQUEST', message: `Spaces didn't accept it: ${(e as Error).message}`})
       }
       for (const k of ['region', 'bucket', 'prefix', 'accessKeyId'] as const)
-        await setShared('backup', k, target[k], false, ctx.user.email)
-      await setShared('backup', 'secretAccessKey', secretAccessKey, true, ctx.user.email)
+        await setShared('backup', k, target[k], false, ctx.user.label)
+      await setShared('backup', 'secretAccessKey', secretAccessKey, true, ctx.user.label)
       await audit(ctx.user, 'settings.backup', 'settings:backup', {region: input.region, bucket: input.bucket, prefix: input.prefix}, ctx.ip)
     }),
 
@@ -103,7 +103,7 @@ export const deploySettingsRouter = router({
     .mutation(async ({ctx, input}) => {
       if (input.enabled && !(await backupTarget()))
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket first'})
-      await setNightlyConfig(input, ctx.user.email)
+      await setNightlyConfig(input, ctx.user.label)
       await audit(ctx.user, 'settings.nightly', 'settings:backup', input, ctx.ip)
       // A shorter keep applies straight away rather than at the next hourly check.
       if (input.enabled) await prune(input.keepDays)
@@ -120,8 +120,8 @@ export const deploySettingsRouter = router({
       } catch (e) {
         throw new TRPCError({code: 'BAD_REQUEST', message: `GHCR didn't accept it: ${(e as Error).message}`})
       }
-      await setShared('registry', 'username', input.username, false, ctx.user.email)
-      await setShared('registry', 'token', input.token, true, ctx.user.email)
+      await setShared('registry', 'username', input.username, false, ctx.user.label)
+      await setShared('registry', 'token', input.token, true, ctx.user.label)
       await audit(ctx.user, 'settings.registry', 'settings:registry', {username: input.username}, ctx.ip)
       return {versions}
     }),
@@ -136,7 +136,7 @@ export const deploySettingsRouter = router({
       const [c] = await db.select({repo: schema.components.repo}).from(schema.components).where(eq(schema.components.key, 'backend'))
       const res = await github(`/repos/${c?.repo ?? 'Varion-Technologies/vec-core-backend'}/tags?per_page=1`, input.token)
       if (!res.ok) throw new TRPCError({code: 'BAD_REQUEST', message: `GitHub answered ${res.status}: the token needs read access to the repos' contents.`})
-      await setShared('registry', 'githubToken', input.token, true, ctx.user.email)
+      await setShared('registry', 'githubToken', input.token, true, ctx.user.label)
     }
     await audit(ctx.user, 'settings.github_token', 'settings:registry', {removed: input.token === null}, ctx.ip)
   }),
@@ -168,7 +168,7 @@ export const deploySettingsRouter = router({
     .mutation(async ({ctx, input}) => {
       if (MANAGED_KEYS.has(input.key))
         throw new TRPCError({code: 'BAD_REQUEST', message: `${input.key} is set per deployment by the dashboard`})
-      await setShared('env', input.key, input.value, input.secret, ctx.user.email)
+      await setShared('env', input.key, input.value, input.secret, ctx.user.label)
       await audit(ctx.user, 'settings.shared_set', `setting:${input.key}`, {key: input.key, secret: input.secret}, ctx.ip)
     }),
 

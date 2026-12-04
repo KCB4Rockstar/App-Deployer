@@ -113,7 +113,7 @@ async function signOut() {
           Add a passkey or authenticator app.
         </RouterLink>
         <div class="flex items-center justify-between gap-2">
-          <span class="truncate text-xs text-fg-muted">{{ me.data.value?.email }}</span>
+          <span class="truncate text-xs text-fg-muted">{{ me.data.value?.username ?? me.data.value?.name }}</span>
           <button class="rounded p-1 text-fg-muted hover:bg-muted" aria-label="Sign out" title="Sign out" @click="signOut">
             <LogOut class="size-4" />
           </button>

@@ -1,8 +1,9 @@
-// Creates a dashboard user. Public sign-up is disabled, so this is the only way in.
-//   pnpm user:create <email> "<name>"
+// Creates a dashboard user from the command line. Normally users are created by "admin" under Settings → Users; this is
+// for when no one can sign in.
+//   pnpm user:create <username> ["<name>"]
 // The password is read from the terminal without echo, never from arguments (they end up in shell history).
 import {createInterface} from 'node:readline'
-import {auth} from '../auth.ts'
+import {USERNAME, createUser, usernameTaken} from '../users.ts'
 import {pool} from '../db/index.ts'
 
 function askHidden(question: string): Promise<string> {
@@ -24,9 +25,14 @@ function askHidden(question: string): Promise<string> {
   })
 }
 
-const [email, name] = process.argv.slice(2)
-if (!email || !name) {
-  console.error('usage: pnpm user:create <email> "<name>"')
+const [rawUsername, name] = process.argv.slice(2)
+const username = (rawUsername ?? '').trim().toLowerCase()
+if (!USERNAME.test(username)) {
+  console.error('usage: pnpm user:create <username> ["<name>"]  (username: 3 to 30 letters, digits, dots, underscores)')
+  process.exit(1)
+}
+if (await usernameTaken(username)) {
+  console.error(`${username} already exists.`)
   process.exit(1)
 }
 
@@ -40,17 +46,6 @@ if ((await askHidden('Repeat password: ')) !== password) {
   process.exit(1)
 }
 
-const ctx = await auth.$context
-if (await ctx.internalAdapter.findUserByEmail(email)) {
-  console.error(`${email} already exists.`)
-  process.exit(1)
-}
-const user = await ctx.internalAdapter.createUser({email, name, emailVerified: true}, {method: 'admin'})
-await ctx.internalAdapter.linkAccount({
-  userId: user.id,
-  providerId: 'credential',
-  accountId: user.id,
-  password: await ctx.password.hash(password),
-})
-console.log(`Created ${email}. Sign in, then add a passkey or authenticator under Settings → Security.`)
+await createUser(username, name || username, password)
+console.log(`Created ${username}. Sign in, then add a passkey or authenticator under Settings → Security.`)
 await pool.end()

@@ -30,7 +30,7 @@ import {backupTarget} from '../deploy/spaces.ts'
 /** Components the dashboard can deploy (each also needs an image). csr joins once its repo has a release pipeline. */
 const DEPLOYABLE = new Set(['backend', 'admin', 'inventory-assistant'])
 
-type Ctx = {user: {id: string; email: string}; ip: string}
+type Ctx = {user: {id: string; email: string; label: string}; ip: string}
 
 async function deploymentOrThrow(id: string) {
   try {
@@ -55,9 +55,9 @@ async function startDeploy(ctx: Ctx, deploymentId: string, component: string, ve
       deploymentId,
       kind: 'deploy',
       args: deploySummary(d.client.codename, component, version),
-      requestedBy: ctx.user.email,
+      requestedBy: ctx.user.label,
     },
-    (job) => deployComponent(job, deploymentId, component, version, ctx.user.email, {rollback}),
+    (job) => deployComponent(job, deploymentId, component, version, ctx.user.label, {rollback}),
   )
   await audit(ctx.user, rollback ? 'deployment.rollback' : 'deployment.deploy', `deployment:${deploymentId}`, {component, version, task: r.taskId}, ctx.ip)
   return r
@@ -244,8 +244,8 @@ export const deploymentsRouter = router({
         })
       }
       const r = await startJob(
-        {serverId: d.server.id, deploymentId: input.id, kind: 'deploy', args: deploySummary(d.client.codename, input.component, input.version), requestedBy: ctx.user.email},
-        (job) => addComponent(job, input.id, input.component, input.version, ctx.user.email),
+        {serverId: d.server.id, deploymentId: input.id, kind: 'deploy', args: deploySummary(d.client.codename, input.component, input.version), requestedBy: ctx.user.label},
+        (job) => addComponent(job, input.id, input.component, input.version, ctx.user.label),
       )
       await audit(ctx.user, 'deployment.add_component', `deployment:${input.id}`, {component: input.component, version: input.version, task: r.taskId}, ctx.ip)
       return r
@@ -310,12 +310,12 @@ export const deploymentsRouter = router({
         }
         return dep!.id
       })
-      await initialSettings(deploymentId, input.codename, cluster, hostFor('admin'), ctx.user.email)
+      await initialSettings(deploymentId, input.codename, cluster, hostFor('admin'), ctx.user.label)
 
       const versions = Object.fromEntries(input.components.map((c) => [c.key, c.version]))
       const r = await startJob(
-        {serverId: server.id, deploymentId, kind: 'provision', args: {}, requestedBy: ctx.user.email},
-        (job) => provision(job, deploymentId, versions, ctx.user.email),
+        {serverId: server.id, deploymentId, kind: 'provision', args: {}, requestedBy: ctx.user.label},
+        (job) => provision(job, deploymentId, versions, ctx.user.label),
       )
       await audit(ctx.user, 'client.create', `deployment:${deploymentId}`, {codename: input.codename, server: server.name, cluster: cluster.name, versions}, ctx.ip)
       return {deploymentId, taskId: r.taskId}
@@ -329,8 +329,8 @@ export const deploymentsRouter = router({
       const notReady = serverNotReady(d.server)
       if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
       const r = await startJob(
-        {serverId: d.server.id, deploymentId: input.id, kind: 'provision', args: {}, requestedBy: ctx.user.email},
-        (job) => provision(job, input.id, input.versions, ctx.user.email),
+        {serverId: d.server.id, deploymentId: input.id, kind: 'provision', args: {}, requestedBy: ctx.user.label},
+        (job) => provision(job, input.id, input.versions, ctx.user.label),
       )
       await audit(ctx.user, 'deployment.reprovision', `deployment:${input.id}`, {versions: input.versions, task: r.taskId}, ctx.ip)
       return r
@@ -373,7 +373,7 @@ export const deploymentsRouter = router({
           deploymentId: input.id,
           kind: 'componentAction',
           args: {componentAction: {code: d.client.codename, component: input.component, action: input.action}},
-          requestedBy: ctx.user.email,
+          requestedBy: ctx.user.label,
         },
         (job) => componentAction(job, input.id, input.component, input.action),
       )
@@ -410,8 +410,8 @@ export const deploymentsRouter = router({
       if (!d.server || !isConnected(d.server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "The current server's agent isn't connected, so the files can't be copied"})
       if (await serverBusy(d.server.id)) throw new TRPCError({code: 'CONFLICT', message: `Another task is still running on ${d.server.name}`})
       const r = await startJob(
-        {serverId: input.serverId, deploymentId: input.id, kind: 'move', args: {move: {code: d.client.codename, from: d.server.name, to: target!.name}} as never, requestedBy: ctx.user.email},
-        (job) => moveDeployment(job, input.id, input.serverId, ctx.user.email),
+        {serverId: input.serverId, deploymentId: input.id, kind: 'move', args: {move: {code: d.client.codename, from: d.server.name, to: target!.name}} as never, requestedBy: ctx.user.label},
+        (job) => moveDeployment(job, input.id, input.serverId, ctx.user.label),
       )
       await audit(ctx.user, 'deployment.move', `deployment:${input.id}`, {codename: d.client.codename, from: d.server.name, to: target!.name, task: r.taskId}, ctx.ip)
       return r
@@ -434,9 +434,9 @@ export const deploymentsRouter = router({
           deploymentId: input.id,
           kind: 'removeDeployment',
           args: {removeDeployment: {code: d.client.codename, deleteFiles: true}},
-          requestedBy: ctx.user.email,
+          requestedBy: ctx.user.label,
         },
-        (job) => removeDeployment(job, input.id, ctx.user.email),
+        (job) => removeDeployment(job, input.id, ctx.user.label),
       )
       await audit(ctx.user, 'client.remove', `deployment:${input.id}`, {codename: d.client.codename, database: d.deployment.databaseName, task: r.taskId}, ctx.ip)
       return r
@@ -485,7 +485,7 @@ export const deploymentsRouter = router({
     .mutation(async ({ctx, input}) => {
       if (MANAGED_KEYS.has(input.key))
         throw new TRPCError({code: 'BAD_REQUEST', message: `${input.key} is managed by the dashboard`})
-      await setDeploymentSetting(input.id, input.key, input.value, input.secret, ctx.user.email)
+      await setDeploymentSetting(input.id, input.key, input.value, input.secret, ctx.user.label)
       await audit(ctx.user, 'deployment.setting_set', `deployment:${input.id}`, {key: input.key, secret: input.secret}, ctx.ip)
     }),
 

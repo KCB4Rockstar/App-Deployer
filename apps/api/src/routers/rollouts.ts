@@ -93,7 +93,7 @@ export const rolloutsRouter = router({
       const id = await db.transaction(async (tx) => {
         const [r] = await tx
           .insert(schema.rollouts)
-          .values({componentId: component.id, version: input.version, createdBy: ctx.user.email})
+          .values({componentId: component.id, version: input.version, createdBy: ctx.user.label})
           .returning({id: schema.rollouts.id})
         await tx.insert(schema.rolloutTargets).values(
           input.targets.map((t) => ({

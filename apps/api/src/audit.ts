@@ -1,6 +1,6 @@
 import {db, schema} from './db/index.ts'
 
-type Actor = {id: string; email: string} | null
+type Actor = {id: string; email: string; label?: string} | null
 
 /** Records who did what. `details` must never contain secret values. */
 export async function audit(
@@ -12,7 +12,7 @@ export async function audit(
 ) {
   await db.insert(schema.auditLog).values({
     actorId: actor?.id ?? null,
-    actorLabel: actor?.email ?? 'system',
+    actorLabel: actor?.label ?? actor?.email ?? 'system',
     action,
     target,
     details,

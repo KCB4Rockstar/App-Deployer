@@ -166,12 +166,12 @@ export const migrationsRouter = router({
             stagingDatabase: `${env.DB2_DATABASE}_staging`,
             liveSettings: {ADMIN_URI: env.ADMIN_URI ?? ''},
             settingsReview: review,
-            createdBy: ctx.user.email,
+            createdBy: ctx.user.label,
           })
           .returning({id: schema.migrations.id})
         return {deploymentId: dep!.id, migrationId: m!.id}
       })
-      for (const [k, v] of Object.entries(store)) await setDeploymentSetting(deploymentId, k, v.value, v.secret, ctx.user.email)
+      for (const [k, v] of Object.entries(store)) await setDeploymentSetting(deploymentId, k, v.value, v.secret, ctx.user.label)
       await audit(
         ctx.user,
         'migration.prepare',
@@ -204,8 +204,8 @@ export const migrationsRouter = router({
       const notReady = serverNotReady(target)
       if (notReady) fail('PRECONDITION_FAILED', notReady)
       const r = await startJob(
-        {serverId: target.id, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.email},
-        (job) => stageMigration(job, m.id, input.versions, ctx.user.email),
+        {serverId: target.id, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.label},
+        (job) => stageMigration(job, m.id, input.versions, ctx.user.label),
       )
       await audit(ctx.user, 'migration.stage', `deployment:${m.deploymentId}`, {versions: input.versions, task: r.taskId}, ctx.ip)
       return r
@@ -215,7 +215,7 @@ export const migrationsRouter = router({
   verify: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const m = await migrationOrThrow(input.id)
     if (m.stage !== 'staging') fail('PRECONDITION_FAILED', 'Only a staged migration can be marked verified')
-    await db.update(schema.migrations).set({stage: 'verified', verifiedBy: ctx.user.email, verifiedAt: new Date()}).where(eq(schema.migrations.id, m.id))
+    await db.update(schema.migrations).set({stage: 'verified', verifiedBy: ctx.user.label, verifiedAt: new Date()}).where(eq(schema.migrations.id, m.id))
     await audit(ctx.user, 'migration.verify', `deployment:${m.deploymentId}`, {}, ctx.ip)
     return {ok: true}
   }),
@@ -234,8 +234,8 @@ export const migrationsRouter = router({
     const notReady = sourceNotReady(source)
     if (notReady) fail('PRECONDITION_FAILED', notReady)
     const r = await startJob(
-      {serverId: row!.serverId!, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.email},
-      (job) => switchOver(job, m.id, ctx.user.email),
+      {serverId: row!.serverId!, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.label},
+      (job) => switchOver(job, m.id, ctx.user.label),
     )
     await audit(ctx.user, 'migration.switch', `deployment:${m.deploymentId}`, {from: source.name, task: r.taskId}, ctx.ip)
     return r
@@ -255,8 +255,8 @@ export const migrationsRouter = router({
     const notReady = sourceNotReady(source)
     if (notReady) fail('PRECONDITION_FAILED', notReady)
     const r = await startJob(
-      {serverId: row!.serverId!, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.email},
-      (job) => switchBack(job, m.id, ctx.user.email),
+      {serverId: row!.serverId!, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.label},
+      (job) => switchBack(job, m.id, ctx.user.label),
     )
     await audit(ctx.user, 'migration.switchBack', `deployment:${m.deploymentId}`, {to: source.name, task: r.taskId}, ctx.ip)
     return r
@@ -274,8 +274,8 @@ export const migrationsRouter = router({
     if (input.confirm !== client!.codename) fail('BAD_REQUEST', `Type ${client!.codename} to confirm`)
     // Always the full clean-up: a staging attempt that failed partway leaves the stage at review with things made.
     const r = await startJob(
-      {serverId: dep!.serverId!, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.email},
-      (job) => cancelMigration(job, m.id, ctx.user.email),
+      {serverId: dep!.serverId!, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.label},
+      (job) => cancelMigration(job, m.id, ctx.user.label),
     )
     await audit(ctx.user, 'migration.cancel', `deployment:${m.deploymentId}`, {pm2: m.pm2Name, task: r.taskId}, ctx.ip)
     return {taskId: r.taskId}

@@ -9,7 +9,7 @@ import Field from '@/components/ui/Field.vue'
 
 const route = useRoute()
 const router = useRouter()
-const email = ref('')
+const username = ref('')
 const password = ref('')
 const code = ref('')
 const step = ref<'password' | 'totp'>('password')
@@ -30,7 +30,7 @@ async function run(fn: () => Promise<void>) {
 
 const signIn = () =>
   run(async () => {
-    const {data, error: e} = await authClient.signIn.email({email: email.value, password: password.value})
+    const {data, error: e} = await authClient.signIn.username({username: username.value.trim().toLowerCase(), password: password.value})
     if (e) return void (error.value = e.message ?? 'Sign-in failed')
     if (data && 'twoFactorRedirect' in data && data.twoFactorRedirect) step.value = 'totp'
     else done()
@@ -60,7 +60,7 @@ const withPasskey = () =>
       </div>
       <div class="rounded-lg border border-border bg-panel p-5">
         <form v-if="step === 'password'" class="space-y-4" @submit.prevent="signIn">
-          <Field label="Email"><Input v-model="email" type="email" autocomplete="username webauthn" /></Field>
+          <Field label="Username"><Input v-model="username" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" /></Field>
           <Field label="Password"><Input v-model="password" type="password" autocomplete="current-password" /></Field>
           <p v-if="error" class="text-sm text-bad">{{ error }}</p>
           <Button type="submit" class="w-full" :loading="busy">Sign in</Button>
@@ -79,7 +79,7 @@ const withPasskey = () =>
           <Button type="submit" class="w-full" :loading="busy">Verify</Button>
         </form>
       </div>
-      <p class="mt-4 text-center text-xs text-fg-muted">Accounts are created by an administrator.</p>
+      <p class="mt-4 text-center text-xs text-fg-muted">Accounts are created by the admin user, under Settings → Users.</p>
     </div>
   </div>
 </template>

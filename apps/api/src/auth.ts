@@ -1,8 +1,9 @@
-// Dashboard sign-in. Accounts are created only from the CLI (`pnpm user:create`); there is no public sign-up.
+// Dashboard sign-in, by username and password. There is no public sign-up: on a new install the dashboard creates the
+// user "admin" (users.ts) and prints its password once, and admin creates everyone else under Settings → Users.
 // Each user adds a TOTP authenticator and/or a passkey from Settings → Security.
 import {betterAuth} from 'better-auth'
 import {drizzleAdapter} from 'better-auth/adapters/drizzle'
-import {twoFactor} from 'better-auth/plugins'
+import {twoFactor, username} from 'better-auth/plugins'
 import {passkey} from '@better-auth/passkey'
 import {db} from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
@@ -22,6 +23,7 @@ export const auth = betterAuth({
   rateLimit: {enabled: true, window: 60, max: 30},
   advanced: {useSecureCookies: webOrigin.protocol === 'https:'},
   plugins: [
+    username({minUsernameLength: 3, maxUsernameLength: 30}),
     twoFactor({issuer: 'VEC Deploy'}),
     passkey({rpID: webOrigin.hostname, rpName: 'VEC Deploy', origin: env.WEB_ORIGIN}),
   ],

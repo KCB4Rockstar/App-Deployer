@@ -17,5 +17,7 @@ export const router = t.router
 
 export const protectedProcedure = t.procedure.use(({ctx, next}) => {
   if (!ctx.session) throw new TRPCError({code: 'UNAUTHORIZED'})
-  return next({ctx: {...ctx, user: ctx.session.user}})
+  const user = ctx.session.user
+  // label: how this user shows in the audit log and task history (their username; the email for old accounts).
+  return next({ctx: {...ctx, user: {...user, label: user.username ?? user.email}}})
 })

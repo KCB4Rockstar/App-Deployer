@@ -1,4 +1,5 @@
 import {existsSync} from 'node:fs'
+import {ensureAdminUser} from './users.ts'
 import {fileURLToPath} from 'node:url'
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
@@ -83,6 +84,7 @@ if (existsSync(webDist + 'index.html')) {
   app.log.info(`serving the dashboard from ${webDist}`)
 }
 
+await ensureAdminUser()
 await app.listen({port: env.PORT, host: env.HOST})
 await startAgentHub(env.AGENT_PORT)
 startNightlyBackups()

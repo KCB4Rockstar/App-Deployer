@@ -141,6 +141,27 @@
       "when": 1796373138802,
       "tag": "0019_local_servers",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796377466170,
+      "tag": "0020_user_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796377541608,
+      "tag": "0021_usernames",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796377542690,
+      "tag": "0022_drop_user_role",
+      "breakpoints": true
     }
   ]
 }

@@ -137,7 +137,7 @@ export const errorsRouter = router({
     .mutation(async ({ctx, input}) => {
       if (input.state === null) await db.delete(m).where(eq(m.fingerprint, input.fingerprint))
       else {
-        const v = {state: input.state, note: input.note || null, by: ctx.user.email, at: new Date()}
+        const v = {state: input.state, note: input.note || null, by: ctx.user.label, at: new Date()}
         await db.insert(m).values({fingerprint: input.fingerprint, ...v}).onConflictDoUpdate({target: m.fingerprint, set: v})
       }
       await audit(ctx.user, input.state ? `error.${input.state === 'resolved' ? 'resolve' : 'mute'}` : 'error.reopen', `error:${input.fingerprint}`, {note: input.note}, ctx.ip)

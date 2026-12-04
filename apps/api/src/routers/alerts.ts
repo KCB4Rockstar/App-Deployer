@@ -48,7 +48,7 @@ export const alertsRouter = router({
       }),
     )
     .mutation(async ({ctx, input}) => {
-      await setAlertConfig(input, ctx.user.email)
+      await setAlertConfig(input, ctx.user.label)
       // Only which settings changed is logged, never their values.
       await audit(ctx.user, 'alerts.settings', 'alerts', {changed: Object.keys(input)}, ctx.ip)
     }),
@@ -61,7 +61,7 @@ export const alertsRouter = router({
       key: `test:${Date.now()}`,
       kind: 'test',
       title: 'Test alert from VEC Deploy',
-      detail: `Sent by ${ctx.user.email}. If you can read this, alerts reach this channel.`,
+      detail: `Sent by ${ctx.user.label}. If you can read this, alerts reach this channel.`,
       link: '/settings/alerts',
     })
     return deliveries

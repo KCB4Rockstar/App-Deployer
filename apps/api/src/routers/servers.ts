@@ -34,13 +34,13 @@ function updateAvailable(current: string | null, latest: string | null) {
 
 /** Records a long-running task and sends it to the agent. One task per server at a time. */
 async function startTask(
-  ctx: {user: {id: string; email: string}; ip: string},
+  ctx: {user: {id: string; email: string; label: string}; ip: string},
   serverId: string,
   kind: 'setup' | 'agentUpdate',
   command: CommandName,
   args: CommandArgs,
 ) {
-  const {taskId} = await startAgentTask({serverId, kind, command, args, requestedBy: ctx.user.email})
+  const {taskId} = await startAgentTask({serverId, kind, command, args, requestedBy: ctx.user.label})
   await audit(ctx.user, `server.${kind === 'setup' ? 'setup' : 'agent_update'}`, `server:${serverId}`, {task: taskId, ...args, sha256: undefined}, ctx.ip)
   return {taskId}
 }

@@ -94,7 +94,7 @@ export const domainsRouter = router({
       const check = d.server.publicIp ? await checkDns(host, d.server.publicIp, canonicalHost(c.link.hostnames, zone.domain)) : null
       const [row] = await db
         .insert(schema.domainAliases)
-        .values({deploymentId: d.deployment.id, componentId: c.component.id, hostname: host, lastCheck: check, createdBy: ctx.user.email})
+        .values({deploymentId: d.deployment.id, componentId: c.component.id, hostname: host, lastCheck: check, createdBy: ctx.user.label})
         .returning({id: schema.domainAliases.id})
       await audit(ctx.user, 'domain.add', `deployment:${d.deployment.id}`, {hostname: host, component: c.component.key}, ctx.ip)
       return {id: row!.id}
@@ -120,8 +120,8 @@ export const domainsRouter = router({
     if (notReady) fail('PRECONDITION_FAILED', notReady)
     if (await migrating(d.deployment.id)) fail('PRECONDITION_FAILED', 'Finish or cancel the migration first')
     const r = await startJob(
-      {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.client.codename, hostname: alias.hostname, action: 'connect'}} as unknown as CommandArgs, requestedBy: ctx.user.email},
-      (job) => connectAlias(job, alias.id, ctx.user.email),
+      {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.client.codename, hostname: alias.hostname, action: 'connect'}} as unknown as CommandArgs, requestedBy: ctx.user.label},
+      (job) => connectAlias(job, alias.id, ctx.user.label),
     )
     await audit(ctx.user, 'domain.connect', `deployment:${d.deployment.id}`, {hostname: alias.hostname, task: r.taskId}, ctx.ip)
     return r
@@ -139,8 +139,8 @@ export const domainsRouter = router({
     }
     if (await migrating(d.deployment.id)) fail('PRECONDITION_FAILED', 'Finish or cancel the migration first')
     const r = await startJob(
-      {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.client.codename, hostname: alias.hostname, action: 'remove'}} as unknown as CommandArgs, requestedBy: ctx.user.email},
-      (job) => disconnectAlias(job, alias.id, ctx.user.email),
+      {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.client.codename, hostname: alias.hostname, action: 'remove'}} as unknown as CommandArgs, requestedBy: ctx.user.label},
+      (job) => disconnectAlias(job, alias.id, ctx.user.label),
     )
     await audit(ctx.user, 'domain.remove', `deployment:${d.deployment.id}`, {hostname: alias.hostname, task: r.taskId}, ctx.ip)
     return r

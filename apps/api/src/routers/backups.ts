@@ -60,9 +60,9 @@ export const backupsRouter = router({
       if (await openMigration(input.deploymentId))
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'This client is being migrated; the migration takes its own backups until it switches over'})
       const r = await startJob(
-        {serverId: d.server.id, deploymentId: input.deploymentId, kind: 'backup', args: {}, requestedBy: ctx.user.email},
+        {serverId: d.server.id, deploymentId: input.deploymentId, kind: 'backup', args: {}, requestedBy: ctx.user.label},
         async (job) => {
-          await backupDeployment(job, input.deploymentId, 'manual', ctx.user.email, input.description)
+          await backupDeployment(job, input.deploymentId, 'manual', ctx.user.label, input.description)
         },
       )
       await audit(ctx.user, 'deployment.backup', `deployment:${input.deploymentId}`, {task: r.taskId, description: input.description}, ctx.ip)
@@ -86,9 +86,9 @@ export const backupsRouter = router({
     if (await openMigration(deploymentId))
       throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'This client is still being migrated; restores work once it has switched over'})
     const r = await startJob(
-      {serverId: d.server.id, deploymentId, kind: 'restore', args: {}, requestedBy: ctx.user.email},
+      {serverId: d.server.id, deploymentId, kind: 'restore', args: {}, requestedBy: ctx.user.label},
       async (job) => {
-        await restoreDeployment(job, deploymentId, row.id, ctx.user.email)
+        await restoreDeployment(job, deploymentId, row.id, ctx.user.label)
       },
     )
     await audit(ctx.user, 'backup.restore', `backup:${row.id}`, {codename: row.codename, task: r.taskId}, ctx.ip)

@@ -21,6 +21,8 @@ import {cleanupRouter} from './cleanup.ts'
 import {auditRouter} from './audit.ts'
 import {tasksRouter} from './tasks.ts'
 import {tunnelsRouter} from './tunnels.ts'
+import {usersRouter} from './users.ts'
+import {ADMIN} from '../users.ts'
 
 export const appRouter = router({
   servers: serversRouter,
@@ -41,6 +43,7 @@ export const appRouter = router({
   cleanup: cleanupRouter,
   tasks: tasksRouter,
   tunnels: tunnelsRouter,
+  users: usersRouter,
   auditLog: auditRouter,
 
   me: protectedProcedure.query(async ({ctx}) => {
@@ -50,7 +53,8 @@ export const appRouter = router({
       .where(eq(authSchema.passkey.userId, ctx.user.id))) as [{passkeys: number}]
     return {
       id: ctx.user.id,
-      email: ctx.user.email,
+      username: ctx.user.username ?? null,
+      isAdmin: ctx.user.username === ADMIN,
       name: ctx.user.name,
       twoFactorEnabled: !!ctx.user.twoFactorEnabled,
       passkeys,

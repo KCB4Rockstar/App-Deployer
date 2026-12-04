@@ -21,6 +21,10 @@ export const user = pgTable("user", {
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
   twoFactorEnabled: boolean("two_factor_enabled").default(false),
+  // username plugin: people sign in with their username. The email column stays (Better Auth needs it) and holds an
+  // address under .invalid for users created by username.
+  username: text("username").unique(),
+  displayUsername: text("display_username"),
 });
 
 export const session = pgTable(
