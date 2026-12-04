@@ -3,7 +3,8 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {ExternalLink, Eye, EyeOff, Pencil, Play, RotateCw, Square, Trash2, Rocket, Undo2, Truck} from 'lucide-vue-next'
+import {ExternalLink, Eye, EyeOff, Pencil, Play, RotateCw, Square, Trash2, Rocket, Undo2, Truck, ScrollText} from 'lucide-vue-next'
+import {openLog} from '@/lib/logs'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, duration} from '@/lib/format'
 import {taskLabel, taskTone} from '@/lib/tasks'
@@ -200,6 +201,17 @@ const backupNow = useMutation({
   },
 })
 
+// ---- removing an optional component (a frontend such as the inventory assistant)
+const removingComponent = ref<{key: string; name: string; hostnames: string[]} | null>(null)
+const removeComponentConfirm = ref('')
+const removeComponentM = useMutation({
+  mutationFn: () => trpc.deployments.removeComponent.mutate({id: d.data.value!.id, component: removingComponent.value!.key, confirm: removeComponentConfirm.value.trim()}),
+  onSuccess: (r) => {
+    removingComponent.value = null
+    started(r)
+  },
+})
+
 const setAutoBackup = useMutation({
   mutationFn: (on: boolean) => trpc.deployments.setAutoBackup.mutate({id: d.data.value!.id, on}),
   onSuccess: () => qc.invalidateQueries({queryKey: ['deployments.get']}),
@@ -311,6 +323,21 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                   </Badge>
                 </template>
                 <span v-if="c.deployedAt" class="text-xs text-fg-muted">deployed {{ ago(c.deployedAt) }}</span>
+                <span class="ml-auto flex items-center gap-1">
+                  <Button v-if="c.kind === 'api'" size="sm" variant="ghost" title="Open the live log in its own window" @click="openLog({deploymentId: d.data.value.id, component: c.key})">
+                    <ScrollText class="size-3.5" />Log
+                  </Button>
+                  <Button
+                    v-if="!c.required && c.kind !== 'api'"
+                    size="sm"
+                    variant="ghost"
+                    :disabled="!!running || !d.data.value.server.online"
+                    :title="`Remove ${c.name} from this client`"
+                    @click="(removingComponent = c), (removeComponentConfirm = ''), removeComponentM.reset()"
+                  >
+                    <Trash2 class="size-3.5" />Remove
+                  </Button>
+                </span>
               </div>
               <div class="flex flex-wrap gap-3">
                 <a v-for="host in c.hostnames" :key="host" :href="c.kind === 'api' ? `https://${host}/healthz` : `https://${host}/`" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-xs text-fg-muted hover:text-fg">
@@ -546,6 +573,25 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
     <TaskModal v-model:task-id="openTaskId" @finished="taskFinished" />
 
+    <Modal
+      :open="!!removingComponent"
+      :title="`Remove ${removingComponent?.name ?? ''}?`"
+      description="Its container or files and its address on the server are removed, along with its DNS records. The backend is then redeployed at the version it runs, so it stops accepting calls from that address. The client's data isn't touched. It can be added back later."
+      @update:open="(v) => !v && (removingComponent = null)"
+    >
+      <form v-if="removingComponent" @submit.prevent="removeComponentM.mutate()">
+        <p class="mb-2 text-sm">
+          Addresses: <span class="font-mono text-xs">{{ removingComponent.hostnames.join(', ') || 'none' }}</span>
+        </p>
+        <label class="mb-1 block text-xs text-fg-muted" for="rc-confirm">Type <span class="font-mono text-fg">{{ removingComponent.key }}</span> to confirm</label>
+        <Input id="rc-confirm" v-model="removeComponentConfirm" autocomplete="off" />
+        <div class="mt-4 flex gap-2">
+          <Button type="submit" variant="danger" :disabled="removeComponentConfirm.trim() !== removingComponent.key" :loading="removeComponentM.isPending.value">Remove</Button>
+          <Button type="button" variant="ghost" @click="removingComponent = null">Cancel</Button>
+        </div>
+        <p v-if="removeComponentM.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(removeComponentM.error.value) }}</p>
+      </form>
+    </Modal>
     <Modal v-model:open="backupOpen" title="Back up the database" description="Say why this backup is being made. It's shown in the backups list.">
       <form @submit.prevent="backupNow.mutate()">
         <Input v-model="backupWhy" placeholder="e.g. Before importing last year's orders" autocomplete="off" maxlength="500" />

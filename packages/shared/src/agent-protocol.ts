@@ -223,6 +223,8 @@ export const CommandName = z.enum([
   'applyTunnel',
   'localBackup',
   'uploadLocalBackup',
+  'readLiveLog',
+  'removeComponent',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -471,6 +473,28 @@ export const UploadLocalBackup = z.object({
 })
 export type UploadLocalBackup = z.infer<typeof UploadLocalBackup>
 
+/**
+ * readLiveLog (agents from 0.12.0): what a pm2 app or a container the agent started wrote (output and errors) since
+ * `cursor` (what the last call returned; empty the first time, which gives the last few hundred lines). Only reads.
+ * The result's data has one key, `log`: a JSON LiveLog.
+ */
+export const ReadLiveLog = z.object({
+  kind: z.enum(['pm2', 'container']),
+  name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/),
+  cursor: z.string().max(200),
+})
+export const LiveLog = z.object({
+  cursor: z.string(),
+  /** s: out | err. ts: when docker took the line (containers only). */
+  lines: z.array(z.object({s: z.enum(['out', 'err']), ts: z.string().optional(), t: z.string()})),
+  /** More was written than one call returns, so some lines in between weren't read. */
+  skipped: z.boolean(),
+})
+export type LiveLog = z.infer<typeof LiveLog>
+
+/** removeComponent (agents from 0.12.0): removes one component of a deployment: its containers, Caddy route and files. */
+export const RemoveComponent = z.object({code: Codename, component: ComponentKey})
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -492,6 +516,8 @@ export const CommandArgs = z.object({
   applyTunnel: ApplyTunnel.optional(),
   localBackup: LocalBackup.optional(),
   uploadLocalBackup: UploadLocalBackup.optional(),
+  readLiveLog: ReadLiveLog.optional(),
+  removeComponent: RemoveComponent.optional(),
   /**
    * setControlUrls (agents from 0.8.0): the control plane's addresses, tried in order at each reconnect. Used before
    * the dashboard moves to a new address: the new one first, the current one after it.

@@ -54,6 +54,7 @@ type Pm2Process struct {
 	User          *string  `json:"user"`
 	// Where pm2 writes the app's error output; for readErrorLogs, not sent in the inventory.
 	errLog string
+	outLog string
 }
 
 type NginxSite struct {
@@ -154,6 +155,8 @@ type commandArgs struct {
 	ApplyTunnel      *applyTunnelSpec       `json:"applyTunnel"`
 	LocalBackup      *localBackupSpec       `json:"localBackup"`
 	UploadLocal      *uploadLocalSpec       `json:"uploadLocalBackup"`
+	ReadLiveLog      *liveLogSpec           `json:"readLiveLog"`
+	RemoveComponent  *removeComponentSpec   `json:"removeComponent"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

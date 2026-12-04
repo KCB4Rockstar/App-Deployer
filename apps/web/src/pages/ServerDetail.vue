@@ -2,7 +2,8 @@
 import {computed, ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {RefreshCw, KeyRound, Pencil, Trash2} from 'lucide-vue-next'
+import {RefreshCw, KeyRound, Pencil, Trash2, ScrollText} from 'lucide-vue-next'
+import {openLog} from '@/lib/logs'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, bytes, duration, pct} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
@@ -222,6 +223,7 @@ const sortedSites = computed(() =>
               <th class="px-4 py-2 text-right font-medium">Restarts</th>
               <th class="px-4 py-2 text-right font-medium">Uptime</th>
               <th class="px-4 py-2 font-medium">Folder</th>
+              <th class="px-4 py-2"></th>
             </tr>
           </thead>
           <tbody>
@@ -235,6 +237,9 @@ const sortedSites = computed(() =>
               <td :class="['tabular px-4 py-2 text-right', p.restarts > 20 && 'text-warn']">{{ p.restarts }}</td>
               <td class="tabular px-4 py-2 text-right text-fg-muted">{{ duration(p.uptimeSeconds) }}</td>
               <td class="max-w-64 truncate px-4 py-2 font-mono text-xs text-fg-muted" :title="p.cwd ?? ''">{{ p.cwd ?? '—' }}</td>
+              <td class="px-4 py-1.5 text-right">
+                <Button size="sm" variant="ghost" title="Open the live log in its own window" @click="openLog({serverId: s.id, pm2Name: p.name})"><ScrollText class="size-3.5" />Log</Button>
+              </td>
             </tr>
           </tbody>
         </table>

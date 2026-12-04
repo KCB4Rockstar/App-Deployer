@@ -21,11 +21,14 @@ import {
   loadDeployment,
   provision,
   deploySummary,
+  removeComponent,
   removeDeployment,
+  REMOVE_COMPONENT_SINCE,
   serverNotReady,
   setDeploymentSetting,
 } from '../deploy/deployments.ts'
 import {backupTarget} from '../deploy/spaces.ts'
+import {compareVersions} from '../agent/release.ts'
 
 /** Components the dashboard can deploy (each also needs an image). csr joins once its repo has a release pipeline. */
 const DEPLOYABLE = new Set(['backend', 'admin', 'inventory-assistant'])
@@ -194,6 +197,7 @@ export const deploymentsRouter = router({
         key: c.component.key,
         name: c.component.name,
         kind: c.component.kind,
+        required: c.component.required,
         deployable: DEPLOYABLE.has(c.component.key) && !!c.component.image,
         version: c.link.version,
         previousVersion: c.link.previousVersion,
@@ -271,6 +275,26 @@ export const deploymentsRouter = router({
         (job) => addComponent(job, input.id, input.component, input.version, ctx.user.label),
       )
       await audit(ctx.user, 'deployment.add_component', `deployment:${input.id}`, {component: input.component, version: input.version, task: r.taskId}, ctx.ip)
+      return r
+    }),
+
+  /** Takes an optional component (not the backend or the admin) off a client. The caller types its name to confirm. */
+  removeComponent: protectedProcedure
+    .input(z.object({id: z.string().uuid(), component: z.string(), confirm: z.string()}))
+    .mutation(async ({ctx, input}) => {
+      const d = await deploymentOrThrow(input.id)
+      const c = d.components.find((x) => x.component.key === input.component)
+      if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `${input.component} isn't part of this client`})
+      if (c.component.required || c.component.kind === 'api')
+        throw new TRPCError({code: 'BAD_REQUEST', message: `${c.component.name} is required; it can only go with the whole client`})
+      if (input.confirm !== c.component.key) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${c.component.key} to confirm`})
+      if (compareVersions(d.server.agentVersion ?? '0', REMOVE_COMPONENT_SINCE) < 0)
+        throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Removing a component needs agent ${REMOVE_COMPONENT_SINCE} or later on ${d.server.name}. Update it first.`})
+      const r = await startJob(
+        {serverId: d.server.id, deploymentId: input.id, kind: 'deploy', args: {removeComponent: {code: d.client.codename, component: input.component}}, requestedBy: ctx.user.label},
+        (job) => removeComponent(job, input.id, input.component, ctx.user.label),
+      )
+      await audit(ctx.user, 'deployment.remove_component', `deployment:${input.id}`, {component: input.component, hostnames: c.link.hostnames, task: r.taskId}, ctx.ip)
       return r
     }),
 

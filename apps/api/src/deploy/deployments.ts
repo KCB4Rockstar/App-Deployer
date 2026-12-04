@@ -404,6 +404,44 @@ export async function componentAction(job: Job, deploymentId: string, componentK
 
 // ---- removal
 
+export const REMOVE_COMPONENT_SINCE = '0.12.0'
+
+/**
+ * Takes one optional component (a frontend such as the inventory assistant) off a deployment: its container or
+ * files and Caddy route on the server, its DNS records, then its row. The backend is redeployed at the version it
+ * runs, so it stops accepting browser calls from the removed frontend's address.
+ */
+export async function removeComponent(job: Job, deploymentId: string, componentKey: string, by: string) {
+  const d = await loadDeployment(deploymentId)
+  const c = d.components.find((x) => x.component.key === componentKey)
+  if (!c) throw new JobError(`${componentKey} isn't part of this deployment`)
+  await job.log(`## Removing ${c.component.name} from ${d.client.codename}`)
+  await job.agent('removeComponent', {removeComponent: {code: d.client.codename, component: componentKey}}, 3 * 60_000)
+
+  if (d.server.publicIp) {
+    await job.log(`\n### DNS`)
+    const zone = await baseZone()
+    const {token} = await providerToken(zone.providerId)
+    const records = await digitalocean.records(token, zone.domain)
+    for (const host of c.link.hostnames) {
+      if (!host.endsWith('.' + zone.domain)) {
+        await job.log(`${host} isn't in ${zone.domain}; remove its DNS record where it's managed`)
+        continue
+      }
+      const name = host.slice(0, -(zone.domain.length + 1))
+      for (const r of records.filter((r) => r.name === name && r.type === 'A' && r.data === d.server.publicIp)) {
+        await digitaloceanWrite.deleteRecord(token, zone.domain, r.id)
+        await job.log(`Deleted DNS ${host} → ${r.data}`)
+      }
+    }
+  }
+  await db
+    .delete(schema.deploymentComponents)
+    .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, c.component.id)))
+  if (c.component.kind !== 'api') await refreshBackend(job, deploymentId, `Letting the backend stop accepting calls from ${c.link.hostnames[0] ?? componentKey}`, by)
+  await job.log(`✓ ${c.component.name} removed`)
+}
+
 /**
  * Removes a deployment for good: containers, Caddy routes, search key and index, its folder on the server, DNS
  * records pointing at the server, then the database and role. The client row goes last.

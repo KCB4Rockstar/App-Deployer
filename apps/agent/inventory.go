@@ -143,6 +143,7 @@ type pm2Entry struct {
 		NodeVersion string `json:"node_version"`
 		Username    string `json:"username"`
 		ErrLog      string `json:"pm_err_log_path"`
+		OutLog      string `json:"pm_out_log_path"`
 	} `json:"pm2_env"`
 }
 
@@ -229,6 +230,7 @@ func collectPm2(ctx context.Context) ([]Pm2Process, *string) {
 				CPUPercent:  e.Monit.CPU,
 				User:        &u,
 				errLog:      e.Env.ErrLog,
+				outLog:      e.Env.OutLog,
 			}
 			if e.Env.Status == "online" && e.Env.Uptime > 0 {
 				up := time.Since(time.UnixMilli(e.Env.Uptime)).Seconds()

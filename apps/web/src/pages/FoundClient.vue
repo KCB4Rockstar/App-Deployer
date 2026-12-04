@@ -5,7 +5,8 @@ import {computed} from 'vue'
 import {useQuery} from '@tanstack/vue-query'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {bytes} from '@/lib/format'
-import {ArrowRightLeft} from 'lucide-vue-next'
+import {ArrowRightLeft, ScrollText} from 'lucide-vue-next'
+import {openLog} from '@/lib/logs'
 import PageHeader from '@/components/PageHeader.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -69,6 +70,14 @@ const apps = computed(() => {
             <span class="font-medium">{{ a.pm2.name }}</span>
             <RouterLink :to="`/servers/${a.serverId}`" class="text-xs text-fg-muted hover:underline">{{ serverName.get(a.serverId) }}</RouterLink>
             <span v-if="!a.live" class="text-xs text-fg-muted">old copy, no traffic</span>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+              title="Open the live log in its own window"
+              @click="openLog({serverId: a.serverId, pm2Name: a.pm2.name})"
+            >
+              <ScrollText class="size-3" />Log
+            </button>
             <template v-if="a.live && migrationOf(a.serverId, a.pm2.name)">
               <RouterLink v-if="migrationOf(a.serverId, a.pm2.name)!.migration" :to="`/clients/${migrationOf(a.serverId, a.pm2.name)!.migration!.codename}`" class="ml-auto">
                 <Badge :tone="STAGE[migrationOf(a.serverId, a.pm2.name)!.migration!.stage]!.tone">{{ STAGE[migrationOf(a.serverId, a.pm2.name)!.migration!.stage]!.label }}</Badge>

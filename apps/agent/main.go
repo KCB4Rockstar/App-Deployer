@@ -318,7 +318,19 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 				os.Exit(0)
 			}
 		})
-	case "deploy", "componentAction", "removeDeployment", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles":
+	case "readLiveLog":
+		// Reads only, a little at a time, so it doesn't take the task slot.
+		go func() {
+			if m.Args.ReadLiveLog == nil {
+				sendLive(result(m.ID, errors.New("readLiveLog without its arguments")))
+				return
+			}
+			data, err := readLiveLog(ctx, *m.Args.ReadLiveLog)
+			r := result(m.ID, err)
+			r.Data = data
+			sendLive(r)
+		}()
+	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles":
 		fn, err := deployCommand(ctx, m)
 		if err != nil {
 			sendLive(result(m.ID, err))
@@ -424,6 +436,9 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 	case m.Name == "removeDeployment" && m.Args.RemoveDeployment != nil:
 		r := *m.Args.RemoveDeployment
 		return func(out io.Writer) error { return removeDeploymentFiles(ctx, r, out) }, nil
+	case m.Name == "removeComponent" && m.Args.RemoveComponent != nil:
+		r := *m.Args.RemoveComponent
+		return func(out io.Writer) error { return removeComponentFiles(ctx, r, out) }, nil
 	case m.Name == "backupDatabase" && m.Args.BackupDatabase != nil:
 		b := *m.Args.BackupDatabase
 		return func(out io.Writer) error { return backupDatabase(ctx, b, out) }, nil

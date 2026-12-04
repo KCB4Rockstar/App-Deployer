@@ -748,7 +748,9 @@
               "readRequestStats",
               "applyTunnel",
               "localBackup",
-              "uploadLocalBackup"
+              "uploadLocalBackup",
+              "readLiveLog",
+              "removeComponent"
             ]
           },
           "args": {
@@ -1363,6 +1365,50 @@
                   "file",
                   "partSize",
                   "partUrls"
+                ],
+                "additionalProperties": false
+              },
+              "readLiveLog": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "pm2",
+                      "container"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name",
+                  "cursor"
+                ],
+                "additionalProperties": false
+              },
+              "removeComponent": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  }
+                },
+                "required": [
+                  "code",
+                  "component"
                 ],
                 "additionalProperties": false
               },

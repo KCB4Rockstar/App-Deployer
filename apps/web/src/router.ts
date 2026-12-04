@@ -5,6 +5,8 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     {path: '/login', name: 'login', component: () => import('@/pages/Login.vue'), meta: {public: true}},
+    // The live log opens in its own small window, without the sidebar.
+    {path: '/log', name: 'log', component: () => import('@/pages/LogWindow.vue')},
     {
       path: '/',
       component: () => import('@/components/AppShell.vue'),
