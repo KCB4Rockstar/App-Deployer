@@ -239,21 +239,11 @@ func ensureFrpc(ctx context.Context, version, wantSha string, out io.Writer) err
 	name := fmt.Sprintf("frp_%s_linux_%s", version, runtime.GOARCH)
 	url := fmt.Sprintf("https://github.com/fatedier/frp/releases/download/v%s/%s.tar.gz", version, name)
 	fmt.Fprintf(out, "Installing frpc %s from %s\n", version, url)
-	dctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(dctx, http.MethodGet, url, nil)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
+	var buf bytes.Buffer
+	if _, err := download(ctx, url, &buf, 64<<20, out); err != nil {
 		return fmt.Errorf("couldn't download frp (does this site reach github.com?): %w", err)
 	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("frp download failed: %s", res.Status)
-	}
-	archive, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
-	if err != nil {
-		return err
-	}
+	archive := buf.Bytes()
 	sum := sha256.Sum256(archive)
 	if got := hex.EncodeToString(sum[:]); !strings.EqualFold(got, wantSha) {
 		return fmt.Errorf("downloaded frp archive doesn't match: sha256 %s, expected %s", got, wantSha)

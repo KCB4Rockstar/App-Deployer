@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,18 +131,6 @@ func selfUpdate(ctx context.Context, cfg config, version, wantSha string, out io
 	url := base + "/agent/download/" + runtime.GOARCH
 	fmt.Fprintf(out, "Downloading %s\n", url)
 
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("download failed: %s", res.Status)
-	}
-
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -160,7 +147,7 @@ func selfUpdate(ctx context.Context, cfg config, version, wantSha string, out io
 		return err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(res.Body, 128<<20))
+	n, err := download(ctx, url, io.MultiWriter(f, h), 128<<20, out)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

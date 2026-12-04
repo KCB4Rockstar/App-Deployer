@@ -88,12 +88,13 @@ const bulkSummary = computed(() => {
   return parts.join(' · ')
 })
 async function waitForTask(id: string) {
-  const until = Date.now() + 5 * 60_000
+  // A server on a slow link (a client's site) can take a quarter of an hour or more to download the agent.
+  const until = Date.now() + 125 * 60_000
   for (;;) {
     await new Promise((r) => setTimeout(r, 2000))
     const t = await trpc.servers.task.query({taskId: id})
     if (t.status !== 'running') return t
-    if (Date.now() > until) return {status: 'failed' as const, error: 'Still running after 5 minutes; check the server page.'}
+    if (Date.now() > until) return {status: 'failed' as const, error: 'Still running after 2 hours; check the server page.'}
   }
 }
 
