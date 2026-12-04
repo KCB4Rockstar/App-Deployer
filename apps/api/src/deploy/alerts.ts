@@ -4,7 +4,7 @@
 // Conditions are checked every minute and only raised after they've held for a few checks in a row, so a blip or a
 // deploy doesn't page anyone. Each condition is sent once when it starts and once when it clears; the alerts table
 // keeps the history. A failed task is a one-off event.
-import {and, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql} from 'drizzle-orm'
+import {and, desc, eq, gt, gte, inArray, isNotNull, isNull, like, ne, notInArray, or, sql} from 'drizzle-orm'
 import nodemailer from 'nodemailer'
 import {db, schema} from '../db/index.ts'
 import type {AlertDelivery} from '../db/schema.ts'
@@ -196,10 +196,14 @@ async function checkServers(c: AlertConfig) {
       )
     // A silent server's last heartbeat is stale, so its disks are left as they were.
     if (!c.rules.disk || s.agentStatus !== 'online') continue
+    // Disks under 1 GB are system mounts, not where data lives: WSL attaches its kernel headers as a small read-only
+    // disk that is always 100% full (agents from 0.11.3 don't report read-only disks at all).
+    const watched: string[] = []
     for (const d of s.heartbeat?.disks ?? []) {
-      if (!d.totalBytes) continue
+      if (!d.totalBytes || d.totalBytes < 1e9) continue
       const pct = Math.round((d.usedBytes / d.totalBytes) * 100)
       const key = `disk:${s.id}:${d.mount}`
+      watched.push(key)
       await observe(
         c,
         'disk',
@@ -215,6 +219,18 @@ async function checkServers(c: AlertConfig) {
         `${s.name}: disk ${d.mount} is at ${pct}%.`,
       )
     }
+    // A disk no longer watched (gone, or one of the above) closes quietly instead of staying open forever.
+    await db
+      .update(schema.alerts)
+      .set({status: 'resolved', resolvedAt: new Date()})
+      .where(
+        and(
+          eq(schema.alerts.kind, 'disk'),
+          eq(schema.alerts.status, 'firing'),
+          like(schema.alerts.key, `disk:${s.id}:%`),
+          watched.length ? notInArray(schema.alerts.key, watched) : undefined,
+        ),
+      )
   }
 }
 

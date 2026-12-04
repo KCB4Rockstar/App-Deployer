@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {and, desc, eq} from 'drizzle-orm'
+import {and, desc, eq, inArray} from 'drizzle-orm'
 import {SetupStep, type CommandArgs, type CommandName, type Inventory} from '@vec/shared'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
@@ -45,6 +45,60 @@ async function startTask(
   const {taskId} = await startAgentTask({serverId, kind, command, args, requestedBy: ctx.user.label})
   await audit(ctx.user, `server.${kind === 'setup' ? 'setup' : 'agent_update'}`, `server:${serverId}`, {task: taskId, ...args, sha256: undefined}, ctx.ip)
   return {taskId}
+}
+
+/** Sends a server the latest agent, after checking it can take it. */
+async function startAgentUpdate(ctx: Parameters<typeof startTask>[0], id: string) {
+  const [row] = await db
+    .select({facts: schema.servers.facts, agentVersion: schema.servers.agentVersion})
+    .from(schema.servers)
+    .where(eq(schema.servers.id, id))
+  if (!row) throw new TRPCError({code: 'NOT_FOUND'})
+  const release = await agentRelease()
+  if (!release) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'No agent build found. Run build.ps1 in apps/agent.'})
+  const arch = row.facts?.arch as keyof typeof release.sha256 | undefined
+  const sha256 = arch ? release.sha256[arch] : undefined
+  if (!sha256) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `No agent build for ${row.facts?.arch ?? 'this architecture'}`})
+  if (!canSelfUpdate(row.agentVersion))
+    throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Agents older than ${SELF_UPDATE_SINCE} can't update themselves. Run the install command on the server once.`})
+  if (row.agentVersion && compareVersions(release.version, row.agentVersion) < 0)
+    throw new TRPCError({code: 'BAD_REQUEST', message: `The server runs ${row.agentVersion}, newer than ${release.version}`})
+  return startTask(ctx, id, 'agentUpdate', 'updateAgent', {version: release.version, sha256})
+}
+
+// ---- bulk agent update: kept here, not in the browser, so it carries on when the page is left
+
+type BulkItem = {serverId: string; name: string; state: 'waiting' | 'starting' | 'updating' | 'done' | 'failed'; taskId?: string; error?: string}
+type BulkRun = {running: boolean; version: string; startedBy: string; startedAt: string; items: BulkItem[]}
+let bulk: BulkRun | null = null
+
+async function runBulk(ctx: Parameters<typeof startTask>[0], run: BulkRun) {
+  // One at a time, to the end: every server downloads the new agent through the dashboard's own connection, and
+  // several downloads at once can choke it enough to drop every agent's connection.
+  for (const item of run.items) {
+    item.state = 'starting'
+    try {
+      const {taskId} = await startAgentUpdate(ctx, item.serverId)
+      Object.assign(item, {state: 'updating', taskId})
+      // A server on a slow link (a client's site) can take a quarter of an hour or more to download the agent.
+      const until = Date.now() + 125 * 60_000
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 3000))
+        const [t] = await db.select({status: schema.serverTasks.status, error: schema.serverTasks.error}).from(schema.serverTasks).where(eq(schema.serverTasks.id, taskId))
+        if (t && t.status !== 'running') {
+          Object.assign(item, t.status === 'succeeded' ? {state: 'done'} : {state: 'failed', error: t.error ?? 'Failed'})
+          break
+        }
+        if (Date.now() > until) {
+          Object.assign(item, {state: 'failed', error: 'Still running after 2 hours; check the server page.'})
+          break
+        }
+      }
+    } catch (e) {
+      Object.assign(item, {state: 'failed', error: (e as Error).message})
+    }
+  }
+  run.running = false
 }
 
 /** What to paste on the server. The token is shown once and only its hash is stored. */
@@ -156,6 +210,8 @@ export const serversRouter = router({
     return {
       latest,
       changes: AGENT_CHANGES,
+      /** The current or last bulk update, if not cleared. */
+      bulk,
       servers: rows.map((s) => {
         const behind = updateAvailable(s.agentVersion, latest)
         const busy = running.filter((t) => t.serverId === s.id)
@@ -218,22 +274,37 @@ export const serversRouter = router({
     }),
 
   /** Has the agent replace itself with the version this control plane serves, then restart. */
-  updateAgent: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
-    const [row] = await db
-      .select({facts: schema.servers.facts, agentVersion: schema.servers.agentVersion})
-      .from(schema.servers)
-      .where(eq(schema.servers.id, input.id))
-    if (!row) throw new TRPCError({code: 'NOT_FOUND'})
+  updateAgent: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(({ctx, input}) => startAgentUpdate(ctx, input.id)),
+
+  /**
+   * Updates the agent on several servers, one after another, run by the dashboard itself: leaving the page doesn't
+   * stop it, and `agents` reports how far it got. One run at a time. A restart of the dashboard ends the run (the
+   * update already sent to a server still finishes there).
+   */
+  bulkUpdate: protectedProcedure.input(z.object({ids: z.array(z.string().uuid()).min(1).max(200)})).mutation(async ({ctx, input}) => {
+    if (bulk?.running) throw new TRPCError({code: 'CONFLICT', message: 'A bulk update is already running'})
     const release = await agentRelease()
     if (!release) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'No agent build found. Run build.ps1 in apps/agent.'})
-    const arch = row.facts?.arch as keyof typeof release.sha256 | undefined
-    const sha256 = arch ? release.sha256[arch] : undefined
-    if (!sha256) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `No agent build for ${row.facts?.arch ?? 'this architecture'}`})
-    if (!canSelfUpdate(row.agentVersion))
-      throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Agents older than ${SELF_UPDATE_SINCE} can't update themselves. Run the install command on the server once.`})
-    if (row.agentVersion && compareVersions(release.version, row.agentVersion) < 0)
-      throw new TRPCError({code: 'BAD_REQUEST', message: `The server runs ${row.agentVersion}, newer than ${release.version}`})
-    return startTask(ctx, input.id, 'agentUpdate', 'updateAgent', {version: release.version, sha256})
+    const rows = await db.select({id: schema.servers.id, name: schema.servers.name}).from(schema.servers).where(inArray(schema.servers.id, input.ids))
+    const run: BulkRun = {
+      running: true,
+      version: release.version,
+      startedBy: ctx.user.label,
+      startedAt: new Date().toISOString(),
+      items: input.ids.flatMap((id) => {
+        const r = rows.find((r) => r.id === id)
+        return r ? [{serverId: r.id, name: r.name, state: 'waiting' as const}] : []
+      }),
+    }
+    bulk = run
+    await audit(ctx.user, 'server.agent_bulk_update', null, {version: release.version, servers: run.items.map((i) => i.name)}, ctx.ip)
+    void runBulk(ctx, run)
+    return {ok: true}
+  }),
+
+  /** Hides a finished bulk run's results. */
+  bulkClear: protectedProcedure.mutation(() => {
+    if (bulk && !bulk.running) bulk = null
   }),
 
   /** Recent tasks, without their output, with the client each was for (null for the server's own tasks). */

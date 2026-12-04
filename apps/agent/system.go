@@ -112,6 +112,10 @@ func realMounts() []string {
 			continue
 		}
 		dev, mount, fstype := fields[0], fields[1], fields[2]
+		// Read-only disks can't fill up: WSL attaches its kernel headers as a small one that is always 100% used.
+		if len(fields) > 3 && strings.HasPrefix(fields[3]+",", "ro,") {
+			continue
+		}
 		if !strings.HasPrefix(dev, "/dev/") || strings.HasPrefix(dev, "/dev/loop") {
 			continue
 		}
