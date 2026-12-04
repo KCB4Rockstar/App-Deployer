@@ -10,4 +10,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.7.1', adds: "Migrations off pm2: reads the old .env, copies the client's files, stops the old app at the switch."},
   {version: '0.8.0', adds: "Reads the backends' error logs for the Errors page, and lists Docker images for the cleanup report (both only read). Can be given the dashboard's new address before it moves."},
   {version: '0.9.0', adds: "Counts requests per hostname from Caddy's and nginx's access logs (turns on Caddy's access log; nginx is left as it is) and the server's network traffic, for Analytics. Only counts leave the server."},
+  {version: '0.9.1', adds: "Can't get stuck: a pm2 or Docker call that never returns no longer silences the agent, and if it ever stops sending heartbeats it restarts itself. Restarting it no longer stops pm2 apps it happened to start."},
 ]

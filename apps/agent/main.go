@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,6 +27,41 @@ import (
 )
 
 var version = "dev"
+
+// lastBeat is when the connected session last got through its loop (unix seconds; 0 while not connected). If it
+// stops moving, something the loop called is stuck and the agent restarts itself rather than stay silent.
+var lastBeat atomic.Int64
+
+const stuckAfter = 5 * time.Minute
+
+func watchStuck(log *slog.Logger) {
+	for range time.Tick(30 * time.Second) {
+		if at := lastBeat.Load(); at != 0 && time.Since(time.Unix(at, 0)) > stuckAfter {
+			log.Error("stuck: no heartbeat sent for 5 minutes, restarting")
+			os.Exit(1) // systemd starts it again
+		}
+	}
+}
+
+// ensureKillMode makes systemd stop only the agent itself on a restart, not everything it started. A pm2 daemon
+// that a `pm2 jlist` happened to start belongs to the agent's cgroup, and restarting the agent must not take down
+// the apps under it. install.sh writes this into the unit; servers installed before get it here.
+func ensureKillMode(log *slog.Logger) {
+	const dir = "/etc/systemd/system/vec-agent.service.d"
+	const file = dir + "/10-killmode.conf"
+	if _, err := os.Stat(file); err == nil || os.Getenv("INVOCATION_ID") == "" {
+		return // already there, or not running under systemd
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Warn("couldn't set KillMode", "err", err)
+		return
+	}
+	if err := os.WriteFile(file, []byte("[Service]\nKillMode=process\n"), 0o644); err != nil {
+		log.Warn("couldn't set KillMode", "err", err)
+		return
+	}
+	_ = exec.Command("systemctl", "daemon-reload").Run()
+}
 
 const configPath = "/etc/vec-agent/config.json"
 
@@ -103,6 +139,8 @@ func runAgent() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	ensureKillMode(log)
+	go watchStuck(log)
 
 	backoff := time.Second
 	at := 0 // which of the control plane's addresses is being tried
@@ -118,6 +156,7 @@ func runAgent() {
 		started := time.Now()
 		err := session(ctx, try, log)
 		liveSend.Store(nil)
+		lastBeat.Store(0)
 		if ctx.Err() != nil {
 			break
 		}
@@ -222,6 +261,7 @@ func session(ctx context.Context, cfg config, log *slog.Logger) error {
 	invEvery := time.Duration(max(w.InventorySeconds, 30)) * time.Second
 	log.Info("registered", "server", w.ServerID)
 
+	lastBeat.Store(time.Now().Unix())
 	_ = send(collectHeartbeat())
 	_ = send(collectInventory(sessCtx))
 	hb := time.NewTicker(hbEvery)
@@ -240,6 +280,7 @@ func session(ctx context.Context, cfg config, log *slog.Logger) error {
 			if err := send(collectHeartbeat()); err != nil {
 				return err
 			}
+			lastBeat.Store(time.Now().Unix())
 		case <-inv.C:
 			if err := send(collectInventory(sessCtx)); err != nil {
 				return err

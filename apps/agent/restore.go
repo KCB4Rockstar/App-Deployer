@@ -138,6 +138,7 @@ func restoreDatabase(ctx context.Context, s restoreSpec, out io.Writer) error {
 		"-e", "PGPASSWORD", "-e", "PGSSLMODE", image,
 		"pg_restore", "--no-owner", "--no-acl",
 		"--host", s.Host, "--port", fmt.Sprint(s.Port), "--username", s.Username, "--dbname", s.Database)
+	cmd.WaitDelay = 10 * time.Second // a child that keeps the output open (a daemon it started) can't hold us past the timeout
 	// The password reaches the container through the environment, never the command line.
 	cmd.Env = append(os.Environ(), "PGPASSWORD="+s.Password, "PGSSLMODE="+sslmode)
 	cmd.Stdin = body

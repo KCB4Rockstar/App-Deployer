@@ -138,6 +138,7 @@ func routeID(code, component string) string { return "vec-" + code + "-" + compo
 // docker runs a docker command, streaming its output, and fails with the exit status.
 func docker(ctx context.Context, out io.Writer, args ...string) error {
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.WaitDelay = 10 * time.Second // a child that keeps the output open (a daemon it started) can't hold us past the timeout
 	cmd.Stdout = out
 	cmd.Stderr = out
 	return cmd.Run()
@@ -569,6 +570,7 @@ func pull(ctx context.Context, ref string, auth *registryAuth, out io.Writer) er
 	}
 	defer os.RemoveAll(dir)
 	login := exec.CommandContext(pctx, "docker", "--config", dir, "login", auth.Server, "-u", auth.Username, "--password-stdin")
+login.WaitDelay = 10 * time.Second // a child that keeps the output open (a daemon it started) can't hold us past the timeout
 	login.Stdin = strings.NewReader(auth.Password)
 	login.Stdout = out
 	login.Stderr = out

@@ -22,7 +22,11 @@ import (
 func run(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	cmd := exec.CommandContext(ctx, name, args...)
+	// Without this, Output waits for every process holding the pipe, not just the one started: `pm2 jlist` run just
+	// as a pm2 daemon dies starts a new daemon that keeps stdout open forever, and the agent hung there.
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
 	if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
 		return out, fmt.Errorf("%s: %s", err, strings.TrimSpace(string(ee.Stderr)))
 	}

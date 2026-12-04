@@ -132,6 +132,7 @@ func runSetup(ctx context.Context, steps []string, out io.Writer) error {
 		}
 		stepCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		cmd := exec.CommandContext(stepCtx, "bash", "-s")
+		cmd.WaitDelay = 10 * time.Second // a child that keeps the output open (a daemon it started) can't hold us past the timeout
 		cmd.Stdin = strings.NewReader(string(script))
 		cmd.Stdout = out
 		cmd.Stderr = out

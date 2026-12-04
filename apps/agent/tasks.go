@@ -175,7 +175,9 @@ func selfUpdate(ctx context.Context, cfg config, version, wantSha string, out io
 	}
 	fmt.Fprintf(out, "Downloaded %d bytes, sha256 matches\n", n)
 
-	v, err := exec.CommandContext(ctx, tmp, "version").Output()
+	vc := exec.CommandContext(ctx, tmp, "version")
+	vc.WaitDelay = 10 * time.Second
+	v, err := vc.Output()
 	if err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("new binary doesn't run: %w", err)

@@ -82,6 +82,7 @@ func backupDatabase(ctx context.Context, s backupSpec, out io.Writer) error {
 		"-e", "PGPASSWORD", "-e", "PGSSLMODE", image,
 		"pg_dump", "--format=custom", "--no-owner", "--no-acl",
 		"--host", s.Host, "--port", fmt.Sprint(s.Port), "--username", s.Username, "--dbname", s.Database)
+	cmd.WaitDelay = 10 * time.Second // a child that keeps the output open (a daemon it started) can't hold us past the timeout
 	// The password reaches the container through the environment, never the command line.
 	cmd.Env = append(os.Environ(), "PGPASSWORD="+s.Password, "PGSSLMODE="+sslmode)
 	cmd.Stderr = out
