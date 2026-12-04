@@ -33,7 +33,7 @@ const serverGroups = computed(() => {
       <h3 class="mb-3 text-xs font-semibold">Requests across all {{ g.title.toLowerCase() }}</h3>
       <RequestUsage :hours="hours" :server-kind="g.kind" compact />
     </Card>
-    <Card v-for="s in g.rows" :key="s.id">
+    <Card v-for="s in g.rows" :key="s.id" :data-subsection="s.name">
       <RouterLink :to="`/servers/${s.id}`" class="mb-3 inline-block font-medium hover:underline">{{ s.name }}</RouterLink>
       <ServerUsage :server-id="s.id" :name="s.name" :hours="hours" />
       <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests</h3>
@@ -43,7 +43,7 @@ const serverGroups = computed(() => {
 
   <section class="space-y-4">
     <h2 class="text-sm font-semibold">Database clusters</h2>
-    <Card v-for="c in resources.data.value?.clusters ?? []" :key="c.id">
+    <Card v-for="c in resources.data.value?.clusters ?? []" :key="c.id" :data-subsection="c.name">
       <RouterLink to="/clusters" class="mb-3 inline-block font-medium hover:underline">{{ c.name }}</RouterLink>
       <ClusterUsage :cluster-id="c.id" :name="c.name" :hours="hours" />
       <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests <span class="font-normal text-fg-muted">to the clients whose database is on {{ c.name }}</span></h3>

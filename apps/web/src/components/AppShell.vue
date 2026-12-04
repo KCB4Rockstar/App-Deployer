@@ -6,6 +6,7 @@ import {LayoutDashboard, Users, Server, Database, Settings, ScrollText, LogOut, 
 import {trpc} from '@/lib/trpc'
 import {authClient} from '@/lib/auth'
 import QuickJump from '@/components/QuickJump.vue'
+import PageSections from '@/components/PageSections.vue'
 import {queryErrors} from '@/lib/queryErrors'
 
 const router = useRouter()
@@ -34,6 +35,7 @@ const jumping = ref(false)
 const firstLoads = useIsFetching({predicate: (q) => q.state.data === undefined})
 const errors = computed(() => [...new Set(queryErrors.values())].slice(0, 3))
 const menuOpen = ref(false)
+const pageEl = ref<HTMLElement | null>(null)
 watch(
   () => route.path,
   () => {
@@ -123,7 +125,8 @@ async function signOut() {
     <div v-if="firstLoads > 0" class="fixed inset-x-0 top-0 z-[60] h-0.5 overflow-hidden" role="progressbar" aria-label="Loading">
       <div class="h-full w-1/3 animate-[loading_1.2s_ease-in-out_infinite] bg-fg-muted" />
     </div>
-    <main class="min-w-0 flex-1 px-4 pt-16 pb-6 md:px-8 md:pt-6">
+    <main class="flex min-w-0 flex-1 gap-8 px-4 pt-16 pb-6 md:px-8 md:pt-6">
+      <div ref="pageEl" class="min-w-0 flex-1">
       <div v-if="errors.length" class="mb-4 flex items-start gap-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm" role="alert">
         <div class="min-w-0 flex-1">
           <p class="font-medium text-bad">Some of this page couldn't load</p>
@@ -132,6 +135,8 @@ async function signOut() {
         <button class="rounded p-1 text-fg-muted hover:bg-muted" aria-label="Dismiss" @click="queryErrors.clear()"><X class="size-4" /></button>
       </div>
       <RouterView />
+      </div>
+      <PageSections :root="pageEl" />
     </main>
     <QuickJump v-model:open="jumping" :pages="nav" />
   </div>

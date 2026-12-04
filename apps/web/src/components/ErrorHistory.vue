@@ -11,7 +11,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 
-const props = defineProps<{client?: string; serverId?: string; clusterId?: string; /** Hide where it happened when it's always the same place. */ fixed?: boolean}>()
+const props = defineProps<{client?: string; serverId?: string; clusterId?: string; /** Hide where it happened when it's always the same place. */ fixed?: boolean; /** Scroll inside its card (on a page with other sections). */ scroll?: boolean}>()
 
 type Kind = 'crash' | 'restart' | 'unhealthy' | 'error' | 'syntax' | 'db_error' | 'unhandled' | 'slow_query'
 const KINDS: {key: Kind; label: string; tone: 'bad' | 'warn' | 'neutral'}[] = [
@@ -148,7 +148,7 @@ const where = (a: (typeof items.value)[number]) =>
       <Button v-if="filtered" size="sm" variant="ghost" @click="reset">Clear filters</Button>
     </div>
 
-    <Card flush>
+    <Card flush :scroll="scroll">
       <p v-if="list.isLoading.value" class="px-4 py-6 text-sm text-fg-muted">Loading…</p>
       <p v-else-if="!items.length" class="px-4 py-6 text-sm text-fg-muted">
         {{ filtered ? 'Nothing matches these filters.' : status === 'open' ? 'Nothing open in the last 7 days.' : status === 'resolved' ? 'Nothing resolved in the last 7 days.' : 'Nothing muted in the last 7 days.' }}

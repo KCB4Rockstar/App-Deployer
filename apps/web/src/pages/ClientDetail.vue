@@ -408,7 +408,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           @started="started"
         />
 
-        <Card title="Environment" description="This deployment's own values and the shared ones it inherits. Changes apply at the next deploy." flush>
+        <Card title="Environment" description="This deployment's own values and the shared ones it inherits. Changes apply at the next deploy." flush scroll>
           <template #actions>
             <Button size="sm" variant="secondary" @click="editing = {key: '', value: '', secret: true}">Add or override</Button>
           </template>
@@ -454,7 +454,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </table>
           <p v-if="saveSetting.error.value || reveal.error.value" class="px-4 pb-3 text-sm text-bad">{{ errorMessage(saveSetting.error.value ?? reveal.error.value) }}</p>
         </Card>
-        <Card title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush>
+        <Card title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush scroll>
           <template #actions>
             <label
               class="flex items-center gap-2 text-xs text-fg-muted"
@@ -472,7 +472,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
         <section>
           <h2 class="mb-2 text-sm font-semibold">Errors and crashes</h2>
-          <ErrorHistory :client="d.data.value.client.codename" />
+          <ErrorHistory :client="d.data.value.client.codename" scroll />
         </section>
 
         <Card title="Requests" description="Last 24 hours, from the server's access log.">
@@ -540,7 +540,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </dl>
         </Card>
 
-        <Card v-if="tasks.data.value?.length" title="History" flush>
+        <Card v-if="tasks.data.value?.length" title="History" flush scroll>
           <ul class="max-h-[32rem] divide-y divide-border overflow-y-auto">
             <li v-for="t in tasks.data.value" :key="t.id" class="cursor-pointer px-4 py-2.5 text-sm hover:bg-muted/60" @click="openTaskId = t.id">
               <div class="flex items-center gap-2">

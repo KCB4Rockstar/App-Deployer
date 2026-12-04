@@ -210,7 +210,7 @@ const sortedSites = computed(() =>
       <p class="mb-2 text-xs text-fg-muted">
         Crashes and restarts of the backends on this server<template v-if="!logsOk(s.agentVersion)">. Errors from their logs show once the agent is on 0.8.0 or later (it's on {{ s.agentVersion ?? 'an unknown version' }})</template><template v-else>, and the errors they log</template>.
       </p>
-      <ErrorHistory :server-id="s.id" />
+      <ErrorHistory :server-id="s.id" scroll />
     </section>
 
     <Empty
@@ -225,7 +225,7 @@ const sortedSites = computed(() =>
         <Badge>inventory {{ ago(s.inventoryAt) }}</Badge>
       </div>
 
-      <Card title="pm2 processes" :description="`${sortedPm2.length} processes`" flush>
+      <Card title="pm2 processes" :description="`${sortedPm2.length} processes`" flush scroll>
         <p v-if="inv.pm2Error" class="p-4 text-sm text-warn">Couldn't read pm2: {{ inv.pm2Error }}</p>
         <table v-else class="w-full text-sm">
           <thead class="border-b border-border text-left text-xs text-fg-muted">
@@ -279,7 +279,7 @@ const sortedSites = computed(() =>
         </table>
       </Card>
 
-      <Card title="nginx sites" :description="`${sortedSites.length} server blocks in sites-enabled`" flush>
+      <Card title="nginx sites" :description="`${sortedSites.length} server blocks in sites-enabled`" flush scroll>
         <p v-if="inv.nginxError" class="p-4 text-sm text-warn">Couldn't read nginx: {{ inv.nginxError }}</p>
         <table v-else class="w-full text-sm">
           <thead class="border-b border-border text-left text-xs text-fg-muted">

@@ -113,7 +113,7 @@ const apps = computed(() => {
 
   <section>
     <h2 class="mb-2 text-sm font-semibold">Errors and crashes</h2>
-    <ErrorHistory :client="codename" />
+    <ErrorHistory :client="codename" scroll />
   </section>
 
   <Card title="Requests" description="Last 24 hours, from the server's access log." class="mt-6">

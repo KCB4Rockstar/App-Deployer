@@ -170,7 +170,7 @@ const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'ba
     </div>
 
     <div class="mt-8 grid grid-cols-2 gap-4">
-      <Card title="nginx sites without a DNS record here" :description="`${strayNginx.length} hostnames: usually custom domains, or leftovers.`" flush>
+      <Card title="nginx sites without a DNS record here" :description="`${strayNginx.length} hostnames: usually custom domains, or leftovers.`" flush scroll>
         <ul class="max-h-72 overflow-y-auto text-sm">
           <li v-for="x in strayNginx" :key="x.serverId + x.hostname" class="flex justify-between gap-3 border-b border-border px-4 py-1.5 last:border-0">
             <span class="font-mono text-xs">{{ x.hostname }}</span>
@@ -178,7 +178,7 @@ const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'ba
           </li>
         </ul>
       </Card>
-      <Card title="pm2 processes no site points at" :description="`${strayPm2.length} processes: workers, tunnels, or leftovers.`" flush>
+      <Card title="pm2 processes no site points at" :description="`${strayPm2.length} processes: workers, tunnels, or leftovers.`" flush scroll>
         <ul class="max-h-72 overflow-y-auto text-sm">
           <li v-for="x in strayPm2" :key="x.serverId + x.name" class="flex justify-between gap-3 border-b border-border px-4 py-1.5 last:border-0">
             <span>{{ x.name }} <span class="font-mono text-xs text-fg-muted">{{ x.port ?? '' }}</span></span>

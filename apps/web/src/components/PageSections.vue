@@ -1,0 +1,141 @@
+<script setup lang="ts">
+// "On this page": a list of the page's sections, built from its headings, to jump between them on long pages. A right
+// rail on wide screens, a button with a list on narrower ones. Top-level headings (a Card's title, a section's h2)
+// are the main entries; headings inside them, and anything marked data-subsection="Name", are indented under them.
+// It follows what's on screen (data loads in after the page opens) and highlights the section being read.
+import {nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {useRoute} from 'vue-router'
+import {ListTree, X} from 'lucide-vue-next'
+
+type Entry = {el: HTMLElement; label: string; level: 1 | 2}
+const props = defineProps<{root: HTMLElement | null}>()
+const route = useRoute()
+const entries = ref<Entry[]>([])
+const active = ref(-1)
+const open = ref(false)
+const MIN = 3
+
+function labelOf(h: HTMLElement) {
+  // The heading's own text, without counts or badges in it.
+  const own = [...h.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? '').join(' ').trim()
+  return (own || h.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+}
+
+function scan() {
+  const root = props.root
+  if (!root) return (entries.value = [])
+  const found: Entry[] = []
+  for (const el of root.querySelectorAll<HTMLElement>('h2, [data-subsection]')) {
+    if (el.closest('[role="dialog"], [data-no-sections]')) continue
+    if (el.offsetParent === null) continue // hidden
+    const sub = el.getAttribute('data-subsection')
+    const label = sub ?? labelOf(el)
+    if (!label) continue
+    const section = sub ? el : (el.closest('section') as HTMLElement | null) ?? el
+    const nested = !!section.parentElement?.closest('section')
+    found.push({el: section, label, level: sub || nested ? 2 : 1})
+  }
+  // The same element twice (a section whose h2 and Card title coincide) shows once.
+  entries.value = found.filter((e, i) => found.findIndex((f) => f.el === e.el) === i)
+  onScroll()
+}
+
+let raf = 0
+function onScroll() {
+  cancelAnimationFrame(raf)
+  raf = requestAnimationFrame(() => {
+    let cur = -1
+    for (const [i, e] of entries.value.entries()) if (e.el.getBoundingClientRect().top <= 140) cur = i
+    // At the very bottom the last sections can't reach the top; count them as reached.
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = entries.value.length - 1
+    active.value = cur
+  })
+}
+
+function go(e: Entry) {
+  open.value = false
+  const top = e.el.getBoundingClientRect().top + window.scrollY - (window.innerWidth < 768 ? 72 : 20)
+  window.scrollTo({top, behavior: 'smooth'})
+}
+
+let timer: ReturnType<typeof setTimeout> | null = null
+const observer = new MutationObserver(() => {
+  if (timer) clearTimeout(timer)
+  timer = setTimeout(scan, 250)
+})
+function watchRoot(root: HTMLElement | null) {
+  observer.disconnect()
+  if (root) observer.observe(root, {childList: true, subtree: true})
+  scan()
+}
+watch(() => props.root, watchRoot)
+watch(
+  () => route.fullPath,
+  () => {
+    open.value = false
+    void nextTick(scan)
+  },
+)
+onMounted(() => {
+  watchRoot(props.root)
+  window.addEventListener('scroll', onScroll, {passive: true})
+  window.addEventListener('resize', onScroll, {passive: true})
+})
+onBeforeUnmount(() => {
+  observer.disconnect()
+  if (timer) clearTimeout(timer)
+  window.removeEventListener('scroll', onScroll)
+  window.removeEventListener('resize', onScroll)
+})
+</script>
+
+<template>
+  <template v-if="entries.length >= MIN">
+    <!-- Wide screens: a rail beside the page. -->
+    <nav aria-label="On this page" class="sticky top-6 hidden max-h-[calc(100vh-3rem)] w-48 shrink-0 self-start overflow-y-auto xl:block">
+      <p class="mb-2 text-xs font-semibold text-fg-muted">On this page</p>
+      <ul class="border-l border-border text-[13px]">
+        <li v-for="(e, i) in entries" :key="i">
+          <button
+            type="button"
+            :class="[
+              '-ml-px block w-full truncate border-l py-1 text-left hover:text-fg',
+              e.level === 2 ? 'pl-6 text-xs' : 'pl-3',
+              i === active ? 'border-fg font-medium text-fg' : 'border-transparent text-fg-muted',
+            ]"
+            :title="e.label"
+            @click="go(e)"
+          >
+            {{ e.label }}
+          </button>
+        </li>
+      </ul>
+    </nav>
+    <!-- Narrower screens: a button that opens the list. -->
+    <div class="fixed right-4 bottom-4 z-40 flex flex-col items-end xl:hidden">
+      <div v-if="open" class="mb-2 max-h-[60vh] w-64 overflow-y-auto rounded-lg border border-border bg-panel p-2 shadow-lg">
+        <div class="mb-1 flex items-center justify-between px-2">
+          <span class="text-xs font-semibold text-fg-muted">On this page</span>
+          <button type="button" class="rounded p-1 text-fg-muted hover:bg-muted" aria-label="Close" @click="open = false"><X class="size-3.5" /></button>
+        </div>
+        <button
+          v-for="(e, i) in entries"
+          :key="i"
+          type="button"
+          :class="['block w-full truncate rounded px-2 py-1.5 text-left text-sm hover:bg-muted', e.level === 2 && 'pl-5 text-xs', i === active ? 'font-medium text-fg' : 'text-fg-muted']"
+          @click="go(e)"
+        >
+          {{ e.label }}
+        </button>
+      </div>
+      <button
+        type="button"
+        class="flex items-center gap-1.5 rounded-full border border-border bg-panel px-3 py-2 text-sm shadow-md hover:bg-muted"
+        :aria-expanded="open"
+        @click="open = !open"
+      >
+        <ListTree class="size-4" />Sections
+      </button>
+    </div>
+  </template>
+</template>
