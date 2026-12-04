@@ -129,6 +129,15 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 	}
 
 	for _, u := range s.Adopt {
+		extra, err := legacyExtraProxies(u)
+		if err != nil {
+			return fmt.Errorf("couldn't check what %s publishes, so it wasn't taken over: %w", u, err)
+		}
+		if len(extra) > 0 {
+			return fmt.Errorf("%s also publishes %s, which the agent's tunnel wouldn't keep (it could be how this machine is reached remotely). Nothing was changed", u, strings.Join(extra, ", "))
+		}
+	}
+	for _, u := range s.Adopt {
 		fmt.Fprintf(out, "Taking over %s: stopping and disabling it (its names move to vec-tunnel).\n", u)
 		if _, err := run(ctx, 60*time.Second, "systemctl", "disable", "--now", u); err != nil {
 			return fmt.Errorf("couldn't stop %s: %w", u, err)
@@ -583,4 +592,44 @@ func refreshWSLTargets(ctx context.Context) {
 		return
 	}
 	_, _ = run(ctx, 60*time.Second, "systemctl", "restart", tunnelUnit)
+}
+
+// legacyExtraProxies lists what a hand-installed tunnel publishes besides <name>-web and <name>-api (for example SSH
+// or remote desktop added by hand). Taking over would drop those, which could cut off remote access, so it's refused.
+func legacyExtraProxies(unit string) ([]string, error) {
+	name := strings.TrimPrefix(unit, "varion-tunnel-")
+	b, err := os.ReadFile("/etc/systemd/system/" + unit + ".service")
+	if err != nil {
+		return nil, err
+	}
+	var conf string
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "ExecStart=") {
+			if m := reExecConfig.FindStringSubmatch(line); m != nil {
+				conf = m[1]
+			}
+		}
+	}
+	if conf == "" {
+		return nil, fmt.Errorf("couldn't find the config %s runs", unit)
+	}
+	c, err := os.ReadFile(conf)
+	if err != nil {
+		return nil, err
+	}
+	var extra []string
+	for _, line := range strings.Split(string(c), "\n") {
+		t := strings.TrimSpace(line)
+		// Old INI-style configs ([section] per proxy) aren't what the installer writes: treat any section as unknown.
+		if strings.HasPrefix(t, "[") && t != "[[proxies]]" && !strings.HasPrefix(t, "[[") {
+			extra = append(extra, t)
+			continue
+		}
+		if m := reTomlKV.FindStringSubmatch(line); m != nil && m[1] == "name" {
+			if n := strings.TrimSpace(m[2]); n != name+"-web" && n != name+"-api" {
+				extra = append(extra, n)
+			}
+		}
+	}
+	return extra, nil
 }

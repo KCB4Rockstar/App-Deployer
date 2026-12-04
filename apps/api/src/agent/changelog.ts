@@ -15,4 +15,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.9.3', adds: "New setup step \"Updates don't restart apps\": stops Ubuntu's automatic updates from restarting pm2 or Docker on any server, including ones without Docker. Restarts nothing."},
   {version: '0.10.0', adds: "Local servers: runs the client's tunnel (frpc, downloaded from GitHub and checked against its checksum) from the names set on the server's page, shows whether each name is live, and can take over tunnels set up by hand before. Knows when it runs in WSL on Windows and reaches apps run by Windows itself."},
   {version: '0.10.1', adds: "On Windows (WSL), the tunnel follows the Windows host's new address after a restart instead of losing the apps run by Windows."},
+  {version: '0.10.2', adds: "Won't take over a tunnel set up by hand if it publishes anything besides the front end and API (such as SSH added by hand), so taking over can't cut off remote access."},
 ]
