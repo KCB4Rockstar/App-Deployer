@@ -90,7 +90,7 @@ const remove = useMutation({
 })
 
 /** Local servers don't get Caddy or the shared Meilisearch yet: they're reached through the tunnel, not ports 80/443. */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local'])
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
 const setupChecks = computed((): SetupCheck[] | undefined => {
   const all = inv.value?.setup
   if (s.value?.kind !== 'local' || !all) return all
@@ -99,6 +99,8 @@ const setupChecks = computed((): SetupCheck[] | undefined => {
   for (const step of ['caddy-local', 'meilisearch-local'] as const) {
     if (!checks.some((c) => c.step === step)) checks.push({step, state: 'blocked', detail: 'Needs agent 0.13.0 or later. Update the agent first.'})
   }
+  if (s.value.facts?.wsl && !checks.some((c) => c.step === 'wsl-mirrored'))
+    checks.push({step: 'wsl-mirrored', state: 'blocked', detail: 'Needs agent 0.16.0 or later. Update the agent first.'})
   return checks
 })
 

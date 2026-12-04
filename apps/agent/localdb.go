@@ -67,10 +67,15 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 			return fmt.Errorf("the database name %s is too long to keep a copy of it alongside", s.Database)
 		}
 	}
-	// Copies and restores need Postgres's superuser through the local socket, so pm2 for Windows's apps don't count.
-	c, from, err := connFor(ctx, s.Pm2Name, s.Code, s.Component, false)
+	// On Linux, copies and restores use Postgres's superuser through the local socket. Windows' Postgres (pm2 for
+	// Windows apps, and the clients moved from them into containers) has no such sign-in: there the app's own login
+	// does it, through Windows' own programs, and only staging copies are made (restores aren't done there yet).
+	c, from, err := connFor(ctx, s.Pm2Name, s.Code, s.Component, true)
 	if err != nil {
 		return err
+	}
+	if c.windows && s.Action != "clone" && s.Action != "drop" {
+		return errors.New("restoring a database on Windows' own Postgres isn't supported yet")
 	}
 	if c.database != s.Database {
 		return fmt.Errorf("%s name database %s, not %s", from, c.database, s.Database)
@@ -80,19 +85,19 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 	}
 	switch s.Action {
 	case "drop":
-		return dropIfThere(ctx, c.port, s.Database+stagingSuffix, out)
+		return dropIfThere(ctx, c, s.Database+stagingSuffix, out)
 	case "cleanup":
-		if err := dropIfThere(ctx, c.port, s.Database+restoringSuffix, out); err != nil {
+		if err := dropIfThere(ctx, c, s.Database+restoringSuffix, out); err != nil {
 			return err
 		}
-		return dropIfThere(ctx, c.port, s.Database+oldSuffix, out)
+		return dropIfThere(ctx, c, s.Database+oldSuffix, out)
 	case "swap":
 		return swapRestored(ctx, c, out)
 	case "restore":
 		return restoreLocal(ctx, c, s, out)
 	}
 	target := s.Database + stagingSuffix
-	if err := dropIfThere(ctx, c.port, target, out); err != nil {
+	if err := dropIfThere(ctx, c, target, out); err != nil {
 		return err
 	}
 	if err := roomForCopy(ctx, c, out); err != nil {
@@ -100,6 +105,9 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 	}
 	if err := createOwned(ctx, c, target, out); err != nil {
 		return err
+	}
+	if c.windows {
+		return cloneWindows(ctx, c, target, out)
 	}
 
 	pgDump, err := pgTool("pg_dump")
@@ -138,31 +146,92 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 	rerr := restore.Wait()
 	derr := dump.Wait()
 	if derr != nil {
-		_ = dropIfThere(context.Background(), c.port, target, io.Discard)
+		_ = dropIfThere(context.Background(), c, target, io.Discard)
 		return fmt.Errorf("pg_dump failed: %v: %s", derr, lastLines(dumpErr.String(), 10))
 	}
 	if rerr != nil {
 		// pg_restore also exits non-zero for errors it carried on past; show them and keep the copy only if none.
-		_ = dropIfThere(context.Background(), c.port, target, io.Discard)
+		_ = dropIfThere(context.Background(), c, target, io.Discard)
 		return fmt.Errorf("pg_restore failed: %v: %s", rerr, lastLines(restoreErr.String(), 10))
 	}
-	if size, _ := databaseSize(ctx, dbConn{host: c.host, port: c.port, user: c.user, password: c.password, database: target, sslmode: c.sslmode}); size != nil {
+	reportCopied(ctx, c, target, started, out)
+	return nil
+}
+
+func reportCopied(ctx context.Context, c dbConn, target string, started time.Time, out io.Writer) {
+	copied := c
+	copied.database = target
+	if size, _ := databaseSize(ctx, copied); size != nil {
 		fmt.Fprintf(out, "Copied in %s: %s is %s\n", time.Since(started).Round(time.Second), target, humanBytes(*size))
 	} else {
 		fmt.Fprintf(out, "Copied in %s\n", time.Since(started).Round(time.Second))
 	}
+}
+
+// cloneWindows makes the staging copy on Windows' Postgres with Windows' pg_dump and pg_restore, as the app's own
+// login: the dump goes to a file on C: (so it never crosses into WSL) and is deleted afterwards. Everything in the
+// copy is owned by that login, which is what the backend signs in as.
+func cloneWindows(ctx context.Context, c dbConn, target string, out io.Writer) error {
+	if err := os.MkdirAll(winTmp, 0o755); err != nil {
+		return err
+	}
+	file := c.database + stagingSuffix + ".dump"
+	defer os.Remove(filepath.Join(winTmp, file))
+	fmt.Fprintf(out, "\n==> Copying %s into %s with Windows' pg_dump and pg_restore (as %s)\n", c.database, target, c.user)
+	started := time.Now()
+	cctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
+	defer cancel()
+	dump, err := c.pgCommand(cctx, "pg_dump", append([]string{"--format=custom", "--no-owner", "--no-acl", "--file=" + winTmpOnWin + "/" + file}, c.args()...)...)
+	if err != nil {
+		return err
+	}
+	if _, err := runCaptured(dump, nil); err != nil {
+		_ = dropIfThere(context.Background(), c, target, io.Discard)
+		return fmt.Errorf("pg_dump failed: %w", err)
+	}
+	into := c
+	into.database = target
+	restore, err := c.pgCommand(cctx, "pg_restore", append(append([]string{"--no-owner", "--no-acl"}, into.args()...), winTmpOnWin+"/"+file)...)
+	if err != nil {
+		return err
+	}
+	if _, err := runCaptured(restore, out); err != nil {
+		// pg_restore also exits non-zero for errors it carried on past; keep the copy only if there were none.
+		_ = dropIfThere(context.Background(), c, target, io.Discard)
+		return fmt.Errorf("pg_restore failed: %w", err)
+	}
+	reportCopied(ctx, c, target, started, out)
 	return nil
 }
 
-// roomForCopy checks the disk Postgres keeps its data on has room for another copy of the database, plus 1 GB.
+// admin runs one SQL statement with the rights to create, rename and drop databases: Postgres's superuser through
+// the local socket on Linux, or the app's own login on Windows' Postgres.
+func (c dbConn) admin(ctx context.Context, timeout time.Duration, database, sql string) (string, error) {
+	if c.windows {
+		out, err := c.winSQL(ctx, timeout, database, sql)
+		if err != nil {
+			return "", fmt.Errorf("as %s on Windows' Postgres: %w", c.user, err)
+		}
+		return out, nil
+	}
+	return asPostgres(ctx, timeout, c.port, database, sql)
+}
+
+// roomForCopy checks the disk Postgres keeps its data on has room for another copy of the database, plus 1 GB
+// (on Windows, plus the dump the copy is made from, on the same C: drive).
 func roomForCopy(ctx context.Context, c dbConn, out io.Writer) error {
 	size, _ := databaseSize(ctx, c)
 	dataDir := "/var/lib/postgresql"
-	if _, err := os.Stat(dataDir); err != nil {
+	if c.windows {
+		dataDir = "/mnt/c"
+	} else if _, err := os.Stat(dataDir); err != nil {
 		dataDir = "/"
 	}
 	if free, err := freeBytes(dataDir); err == nil && size != nil {
 		need := uint64(*size) + 1<<30
+		if c.windows {
+			need += uint64(*size)
+		}
 		if free < need {
 			return fmt.Errorf("not enough disk space for the copy: %s free, %s needed", humanBytes(int64(free)), humanBytes(int64(need)))
 		}
@@ -173,7 +242,7 @@ func roomForCopy(ctx context.Context, c dbConn, out io.Writer) error {
 
 func createOwned(ctx context.Context, c dbConn, name string, out io.Writer) error {
 	fmt.Fprintf(out, "Creating %s (owner %s)\n", name, c.user)
-	_, err := asPostgres(ctx, 30*time.Second, c.port, "postgres", "CREATE DATABASE "+quoteIdent(name)+" OWNER "+quoteIdent(c.user))
+	_, err := c.admin(ctx, 30*time.Second, "postgres", "CREATE DATABASE "+quoteIdent(name)+" OWNER "+quoteIdent(c.user))
 	return err
 }
 
@@ -230,7 +299,7 @@ func restoreLocal(ctx context.Context, c dbConn, s localDatabaseSpec, out io.Wri
 	}
 
 	target := c.database + restoringSuffix
-	if err := dropIfThere(ctx, c.port, target, out); err != nil {
+	if err := dropIfThere(ctx, c, target, out); err != nil {
 		return err
 	}
 	if err := roomForCopy(ctx, c, out); err != nil {
@@ -256,7 +325,7 @@ func restoreLocal(ctx context.Context, c dbConn, s localDatabaseSpec, out io.Wri
 	cmd.WaitDelay = 10 * time.Second
 	runErr := cmd.Run()
 	fail := func(e error) error {
-		_ = dropIfThere(context.Background(), c.port, target, io.Discard)
+		_ = dropIfThere(context.Background(), c, target, io.Discard)
 		return e
 	}
 	switch {
@@ -282,19 +351,19 @@ func restoreLocal(ctx context.Context, c dbConn, s localDatabaseSpec, out io.Wri
 // the first is undone.
 func swapRestored(ctx context.Context, c dbConn, out io.Writer) error {
 	live, copy, old := c.database, c.database+restoringSuffix, c.database+oldSuffix
-	there, err := asPostgres(ctx, 30*time.Second, c.port, "postgres", "SELECT 1 FROM pg_database WHERE datname = '"+copy+"'")
+	there, err := c.admin(ctx, 30*time.Second, "postgres", "SELECT 1 FROM pg_database WHERE datname = '"+copy+"'")
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(there) != "1" {
 		return fmt.Errorf("%s isn't there, so there's nothing to switch to", copy)
 	}
-	if err := dropIfThere(ctx, c.port, old, out); err != nil {
+	if err := dropIfThere(ctx, c, old, out); err != nil {
 		return err
 	}
 	for attempt := 1; ; attempt++ {
-		terminate(ctx, c.port, live)
-		_, err := asPostgres(ctx, time.Minute, c.port, "postgres", "ALTER DATABASE "+quoteIdent(live)+" RENAME TO "+quoteIdent(old))
+		terminate(ctx, c, live)
+		_, err := c.admin(ctx, time.Minute, "postgres", "ALTER DATABASE "+quoteIdent(live)+" RENAME TO "+quoteIdent(old))
 		if err == nil {
 			break
 		}
@@ -304,21 +373,21 @@ func swapRestored(ctx context.Context, c dbConn, out io.Writer) error {
 		}
 		time.Sleep(time.Second)
 	}
-	terminate(ctx, c.port, copy)
-	if _, err := asPostgres(ctx, time.Minute, c.port, "postgres", "ALTER DATABASE "+quoteIdent(copy)+" RENAME TO "+quoteIdent(live)); err != nil {
-		_, _ = asPostgres(context.Background(), time.Minute, c.port, "postgres", "ALTER DATABASE "+quoteIdent(old)+" RENAME TO "+quoteIdent(live))
+	terminate(ctx, c, copy)
+	if _, err := c.admin(ctx, time.Minute, "postgres", "ALTER DATABASE "+quoteIdent(copy)+" RENAME TO "+quoteIdent(live)); err != nil {
+		_, _ = c.admin(context.Background(), time.Minute, "postgres", "ALTER DATABASE "+quoteIdent(old)+" RENAME TO "+quoteIdent(live))
 		return fmt.Errorf("renaming %s into place (the real database was put back): %w", copy, err)
 	}
 	fmt.Fprintf(out, "%s is now %s; the previous database is %s until the app is back up\n", copy, live, old)
 	return nil
 }
 
-func terminate(ctx context.Context, port int, name string) {
-	_, _ = asPostgres(ctx, 30*time.Second, port, "postgres", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+name+"' AND pid <> pg_backend_pid()")
+func terminate(ctx context.Context, c dbConn, name string) {
+	_, _ = c.admin(ctx, 30*time.Second, "postgres", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"+name+"' AND pid <> pg_backend_pid()")
 }
 
 // dropIfThere drops <name>, which must be one of the copies kept next to a database, after closing its connections.
-func dropIfThere(ctx context.Context, port int, name string, out io.Writer) error {
+func dropIfThere(ctx context.Context, c dbConn, name string, out io.Writer) error {
 	ok := false
 	for _, suffix := range droppableSuffixes {
 		ok = ok || strings.HasSuffix(name, suffix)
@@ -326,7 +395,7 @@ func dropIfThere(ctx context.Context, port int, name string, out io.Writer) erro
 	if !ok || !reDBName.MatchString(name) {
 		return errors.New("refusing to drop a database that isn't a staging or restore copy")
 	}
-	exists, err := asPostgres(ctx, 30*time.Second, port, "postgres", "SELECT 1 FROM pg_database WHERE datname = '"+name+"'")
+	exists, err := c.admin(ctx, 30*time.Second, "postgres", "SELECT 1 FROM pg_database WHERE datname = '"+name+"'")
 	if err != nil {
 		return err
 	}
@@ -334,8 +403,8 @@ func dropIfThere(ctx context.Context, port int, name string, out io.Writer) erro
 		return nil
 	}
 	fmt.Fprintf(out, "Dropping the old %s\n", name)
-	terminate(ctx, port, name)
-	_, err = asPostgres(ctx, 2*time.Minute, port, "postgres", "DROP DATABASE "+quoteIdent(name))
+	terminate(ctx, c, name)
+	_, err = c.admin(ctx, 2*time.Minute, "postgres", "DROP DATABASE "+quoteIdent(name))
 	return err
 }
 

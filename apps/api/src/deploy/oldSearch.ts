@@ -5,6 +5,8 @@
 import {and, eq} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {type Job, JobError} from './jobs.ts'
+import {compareVersions} from '../agent/release.ts'
+import {LOCAL_WINDOWS_MOVE_SINCE} from './localbackups.ts'
 
 type Server = typeof schema.servers.$inferSelect
 
@@ -14,10 +16,11 @@ export const isSearchApp = (p: {name: string; port: number | null}) => /^meil/i.
 /**
  * The source server's pm2 Meilisearch apps, and the running pm2 apps that may still use them: every other online
  * app except pm2's own static file server (`pm2 serve`, for a front end) and backends that have already moved off.
- * Windows apps aren't counted: the agent only reads those.
+ * pm2 for Windows apps count from the agent that can stop and start them.
  */
 export async function oldSearchOn(source: Server) {
-  const pm2 = (source.inventory?.pm2 ?? []).filter((p) => !p.windows)
+  const windows = compareVersions(source.agentVersion ?? '0', LOCAL_WINDOWS_MOVE_SINCE) >= 0
+  const pm2 = (source.inventory?.pm2 ?? []).filter((p) => windows || !p.windows)
   const apps = pm2.filter(isSearchApp)
   if (!apps.length) return null
   const moved = new Set(

@@ -52,9 +52,13 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
     label: 'Meilisearch for containers',
     about: "Search engine for this machine's containers, on 127.0.0.1:7701. A Meilisearch already run by pm2 is left alone.",
   },
+  'wsl-mirrored': {
+    label: "WSL's mirrored networking",
+    about: "Lets containers here reach what Windows itself serves on localhost, such as its Postgres: needed to move an app pm2 for Windows runs into containers. Sets networkingMode=mirrored in .wslconfig (backed up first) and restarts WSL.",
+  },
 }
 /** On a local server these wait until a client moves to containers there, so "Set up everything" leaves them out. */
-const LOCAL_ON_REQUEST = new Set<SetupStep>(['docker', 'caddy-local', 'meilisearch-local'])
+const LOCAL_ON_REQUEST = new Set<SetupStep>(['docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
 
 const qc = useQueryClient()
 const tasks = useQuery({
@@ -75,6 +79,17 @@ function installStep(step: SetupStep) {
         'Install Docker on this local machine?',
         "Docker adds networks in 172.17.0.0/16 and up. If the client's office network or VPN uses 172.16-172.31 addresses, this machine can stop reaching them, possibly including your remote access. Check first on the machine with: ip -4 addr",
         "It's only needed once clients run here in containers.",
+      ].join('\n\n'),
+    )
+  )
+    return
+  if (
+    step === 'wsl-mirrored' &&
+    !confirm(
+      [
+        "Turn on WSL's mirrored networking and restart WSL?",
+        'The agent, the tunnel and any containers here stop for about a minute while WSL restarts, so the client sites published through this machine are briefly unreachable. Apps run by Windows itself (pm2 for Windows) keep running.',
+        "If another WSL distro is running, WSL isn't restarted and it applies when Windows next restarts.",
       ].join('\n\n'),
     )
   )

@@ -384,20 +384,22 @@ func copyLegacyFiles(ctx context.Context, s copyLegacyFilesSpec, out io.Writer) 
 	if !reCode.MatchString(s.Code) || !reCode.MatchString(s.Component) {
 		return errors.New("bad deployment or component")
 	}
-	p, err := findPm2(ctx, s.Pm2Name)
+	// Only reads the app's folder, so a pm2 for Windows app counts too (through /mnt/c).
+	p, err := findPm2Any(ctx, s.Pm2Name)
 	if err != nil {
 		return err
 	}
-	if p.Cwd == nil || *p.Cwd == "" {
+	dir := appDir(p)
+	if dir == "" {
 		return fmt.Errorf("pm2 doesn't report a folder for %s", s.Pm2Name)
 	}
-	fmt.Fprintf(out, "Copying from %s\n", *p.Cwd)
+	fmt.Fprintf(out, "Copying from %s\n", dir)
 	pr, pw := io.Pipe()
 	go func() {
 		tw := tar.NewWriter(pw)
 		var err error
 		for _, d := range clientFileDirs {
-			if _, _, err = tarFolder(tw, *p.Cwd, d, out); err != nil {
+			if _, _, err = tarFolder(tw, dir, d, out); err != nil {
 				break
 			}
 		}

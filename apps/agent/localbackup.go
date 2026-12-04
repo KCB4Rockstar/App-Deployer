@@ -93,6 +93,9 @@ func connFor(ctx context.Context, pm2Name, code, component string, windows bool)
 		return c, "", fmt.Errorf("the database settings (DB2_*) in %s aren't complete", from)
 	}
 	c.windows = w
+	if code != "" {
+		c.windows = windowsPostgres(c)
+	}
 	return c, from, nil
 }
 
@@ -343,7 +346,8 @@ func collectDatabases(ctx context.Context, pm2 []Pm2Process) []LocalDatabase {
 				continue
 			}
 			index[k] = len(out)
-			d := LocalDatabase{Pm2Names: []string{}, Deployments: []string{code}, Host: c.host, Port: c.port, Database: c.database, Username: c.user, OnMachine: isThisMachine(c.host)}
+			c.windows = windowsPostgres(c)
+			d := LocalDatabase{Pm2Names: []string{}, Deployments: []string{code}, Host: c.host, Port: c.port, Database: c.database, Username: c.user, OnMachine: isThisMachine(c.host), Windows: c.windows}
 			if d.OnMachine {
 				d.SizeBytes, d.SizeError = databaseSize(ctx, c)
 			}

@@ -80,7 +80,7 @@ export type NginxSite = z.infer<typeof NginxSite>
  *   meilisearch  one Meilisearch container (vec-meili) shared by the server's deployments. Each deployment gets its
  *          own key that only reaches its own index. The master key is generated on the server and never leaves it.
  */
-export const SetupStep = z.enum(['updates', 'swap', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local'])
+export const SetupStep = z.enum(['updates', 'swap', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local', 'wsl-mirrored'])
 export type SetupStep = z.infer<typeof SetupStep>
 
 export const SetupCheck = z.object({

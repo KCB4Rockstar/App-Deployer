@@ -36,7 +36,8 @@ func findPm2(ctx context.Context, name string) (Pm2Process, error) {
 	return findPm2In(ctx, name, false)
 }
 
-// findPm2Any also finds pm2 for Windows's apps, for reading their logs.
+// findPm2Any also finds pm2 for Windows's apps: for reading their logs, .env and files, and (from 0.16.0) stopping and
+// starting them when one moves into containers.
 func findPm2Any(ctx context.Context, name string) (Pm2Process, error) {
 	return findPm2In(ctx, name, true)
 }
@@ -63,17 +64,19 @@ func findPm2In(ctx context.Context, name string, windows bool) (Pm2Process, erro
 }
 
 func readLegacyEnv(ctx context.Context, s legacyEnvSpec) (map[string]string, error) {
-	p, err := findPm2(ctx, s.Pm2Name)
+	// Only reads, so a pm2 for Windows app counts too (its folder through /mnt/c).
+	p, err := findPm2Any(ctx, s.Pm2Name)
 	if err != nil {
 		return nil, err
 	}
-	if p.Cwd == nil || *p.Cwd == "" {
+	dir := appDir(p)
+	if dir == "" {
 		return nil, fmt.Errorf("pm2 doesn't report a folder for %s", s.Pm2Name)
 	}
-	path := filepath.Join(*p.Cwd, ".env")
+	path := filepath.Join(dir, ".env")
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, fmt.Errorf("no .env in %s", *p.Cwd)
+		return nil, fmt.Errorf("no .env in %s", dir)
 	}
 	if !info.Mode().IsRegular() || info.Size() > 64<<10 {
 		return nil, fmt.Errorf("%s isn't a plain file under 64 KB", path)
@@ -117,9 +120,20 @@ func pm2Action(ctx context.Context, s pm2ActionSpec, out io.Writer) error {
 	if s.Action != "stop" && s.Action != "start" {
 		return errors.New("bad pm2 action")
 	}
-	p, err := findPm2(ctx, s.Pm2Name)
+	p, err := findPm2Any(ctx, s.Pm2Name)
 	if err != nil {
 		return err
+	}
+	if p.Windows {
+		// Moving a pm2 for Windows client into containers stops its app at the switch (and starts it again on a
+		// switch back), with pm2 for Windows itself.
+		fmt.Fprintf(out, "pm2 %s %s (pm2 for Windows)\n", s.Action, s.Pm2Name)
+		res, err := winPm2(ctx, s.Action, s.Pm2Name)
+		fmt.Fprint(out, string(res))
+		if err != nil {
+			return fmt.Errorf("pm2 %s %s on Windows failed: %w", s.Action, s.Pm2Name, err)
+		}
+		return nil
 	}
 	user := "root"
 	if p.User != nil && *p.User != "" {

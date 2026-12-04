@@ -18,7 +18,7 @@ import {AGENT_CHANGES} from '../agent/changelog.ts'
  * Local servers are reached through the tunnel, so they get the local Caddy (127.0.0.1:8090, behind the tunnel) and
  * Meilisearch on the machine's own network instead of the cloud servers' Caddy on ports 80/443.
  */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local'])
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
 /** On local servers Docker waits until clients run there in containers, so it doesn't count as missing setup. */
 const LOCAL_AUTO_STEPS = new Set(['updates', 'swap'])
 

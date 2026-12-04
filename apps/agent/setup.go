@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -21,7 +22,7 @@ var setupScripts embed.FS
 
 // setupOrder is the order steps run in when several are asked for at once.
 // caddy-local and meilisearch-local are the local-machine versions (see hostmode.go).
-var setupOrder = []string{"updates", "swap", "docker", "caddy", "caddy-local", "meilisearch", "meilisearch-local"}
+var setupOrder = []string{"wsl-mirrored", "updates", "swap", "docker", "caddy", "caddy-local", "meilisearch", "meilisearch-local"}
 
 func isSetupStep(name string) bool {
 	for _, s := range setupOrder {
@@ -35,7 +36,39 @@ func isSetupStep(name string) bool {
 // ---- checks, reported with every inventory
 
 func collectSetup(ctx context.Context) []SetupCheck {
-	return []SetupCheck{checkUpdates(), checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "vec-caddy"), checkLocal(ctx, "meilisearch-local", "vec-meili")}
+	checks := []SetupCheck{checkUpdates(), checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "vec-caddy"), checkLocal(ctx, "meilisearch-local", "vec-meili")}
+	if isWSL() {
+		checks = append(checks, checkMirrored(ctx))
+	}
+	return checks
+}
+
+// checkMirrored: inside WSL, whether WSL runs with mirrored networking, so that containers on the host's network
+// reach what Windows itself serves on localhost (Postgres for a client moved from pm2 for Windows).
+func checkMirrored(ctx context.Context) SetupCheck {
+	if wslNetworkingMode(ctx) == "mirrored" {
+		return check("wsl-mirrored", "done", "")
+	}
+	if _, err := os.Stat("/mnt/c/Program Files/Docker/Docker/Docker Desktop.exe"); err == nil {
+		return check("wsl-mirrored", "blocked", "Docker Desktop is installed on Windows. It runs in WSL too and is set up for WSL's default networking, so this is left alone.")
+	}
+	if env, err := winEcho(ctx, "USERPROFILE"); err == nil && env["USERPROFILE"] != "" {
+		if b, err := os.ReadFile(linuxPath(env["USERPROFILE"]) + "/.wslconfig"); err == nil && reMirroredSet.Match(b) {
+			return check("wsl-mirrored", "missing", "Set in .wslconfig; it applies once WSL restarts.")
+		}
+	}
+	return check("wsl-mirrored", "missing", "WSL uses its default (NAT) networking: containers here can't reach Postgres or other apps that Windows serves on its own localhost.")
+}
+
+var reMirroredSet = regexp.MustCompile(`(?im)^[ \t]*networkingMode[ \t]*=[ \t]*mirrored\b`)
+
+// wslNetworkingMode is "mirrored" or "nat" as WSL itself reports it (wslinfo, WSL 2.0.9 and later), or "".
+func wslNetworkingMode(ctx context.Context) string {
+	out, err := run(ctx, 10*time.Second, "wslinfo", "--networking-mode")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // checkLocal: a local machine's Caddy or Meilisearch, running on the host's network (see hostmode.go).

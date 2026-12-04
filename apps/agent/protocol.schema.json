@@ -331,7 +331,8 @@
                     "caddy",
                     "caddy-local",
                     "meilisearch",
-                    "meilisearch-local"
+                    "meilisearch-local",
+                    "wsl-mirrored"
                   ]
                 },
                 "state": {
@@ -783,7 +784,8 @@
                     "caddy",
                     "caddy-local",
                     "meilisearch",
-                    "meilisearch-local"
+                    "meilisearch-local",
+                    "wsl-mirrored"
                   ]
                 }
               },

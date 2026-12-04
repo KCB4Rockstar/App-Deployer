@@ -13,6 +13,7 @@ import {startJob} from '../deploy/jobs.ts'
 import {serverNotReady, setDeploymentSetting} from '../deploy/deployments.ts'
 import {nameClash, tunnelSettings} from '../deploy/tunnels.ts'
 import {LOCAL_MIGRATE_AGENT_SINCE, stagingTunnelName} from '../deploy/localMigrations.ts'
+import {windowsNotReady} from '../deploy/localbackups.ts'
 import {registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   MIGRATE_AGENT_SINCE,
@@ -85,6 +86,8 @@ export const migrationsRouter = router({
           /** A local server's app: the tunnel publishing it (its API name goes to the app's port). */
           tunnel: s.kind === 'local' ? (tunnels.find((t) => t.serverId === s.id && a.port && t.backendPort === a.port)?.name ?? null) : null,
           migration: started.find((m) => m.sourceServerId === s.id && m.pm2Name === a.pm2Name) ?? null,
+          /** Why a pm2 for Windows app can't move yet (agent, WSL's networking), or null. */
+          windowsBlocked: a.windows ? windowsNotReady(s) : null,
         })),
       }))
       .filter((s) => s.apps.length)
@@ -328,6 +331,8 @@ async function prepareLocal(ctx: Ctx, source: Server, input: {sourceServerId: st
     ? (await db.select().from(schema.tunnels).where(eq(schema.tunnels.serverId, source.id))).find((t) => t.backendPort === app.port)
     : undefined
   if (!tunnel) fail('PRECONDITION_FAILED', `No tunnel on ${source.name} publishes ${input.pm2Name} (port ${app.port ?? 'unknown'}). Add or take over its tunnel on the server's page first.`)
+  const windows = app.windows ? windowsNotReady(source) : null
+  if (windows) fail('PRECONDITION_FAILED', windows)
   const stagingName = stagingTunnelName(tunnel!.name)
   const clash = await nameClash(stagingName)
   if (clash && clash !== stagingName) fail('CONFLICT', `The staging name ${stagingName} would clash with the tunnel ${clash}`)

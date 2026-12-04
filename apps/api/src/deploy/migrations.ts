@@ -114,6 +114,8 @@ export type LegacyApp = {
   adminHost: string | null
   /** The inventory assistant's site (via.<code>...), moved along with the rest. */
   viaHost: string | null
+  /** Run by pm2 for Windows (a local server in WSL). */
+  windows: boolean
 }
 
 /** The pm2 apps of a server's inventory that look like client backends, matched to their nginx hostnames. */
@@ -121,8 +123,9 @@ export function legacyApps(inventory: Pick<Inventory, 'pm2' | 'nginx'> | null): 
   if (!inventory) return []
   const sites = inventory.nginx ?? []
   return inventory.pm2
-    // Meilisearch runs under pm2 on some machines too, named meilisearch, meili, meiliesearch...
-    .filter((p) => !/^meil/i.test(p.name) && p.port !== 7700)
+    // Meilisearch runs under pm2 on some machines too, named meilisearch, meili, meiliesearch... And pm2's own static
+    // file server (`pm2 serve`) serves a front end, which moves along with its backend, so it isn't one to move.
+    .filter((p) => !/^meil/i.test(p.name) && p.port !== 7700 && !/[\\/]pm2[\\/]lib[\\/]API[\\/]Serve\.js$/.test(p.script ?? ''))
     .map((p) => {
       const proxied = p.port ? sites.filter((s) => s.proxyPass && new RegExp(`:${p.port}/?$`).test(s.proxyPass)) : []
       const api = proxied.find((s) => s.ssl) ?? proxied[0]
@@ -144,6 +147,7 @@ export function legacyApps(inventory: Pick<Inventory, 'pm2' | 'nginx'> | null): 
         apiHost,
         adminHost: sibling('admin'),
         viaHost: sibling('via', 'inventory-assistant'),
+        windows: p.windows ?? false,
       }
     })
 }

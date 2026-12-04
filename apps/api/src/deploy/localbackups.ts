@@ -16,6 +16,22 @@ const UPLOAD_HOURS = 12
 
 /** Agents that read a moved client's database settings from its deployment (see settingsFor). */
 export const LOCAL_CONTAINER_DB_SINCE = '0.15.0'
+/** Stopping and starting pm2 for Windows apps, and staging copies on Windows' Postgres: moving those apps to containers. */
+export const LOCAL_WINDOWS_MOVE_SINCE = '0.16.0'
+
+type ServerLike = {agentVersion: string | null; inventory: typeof schema.servers.$inferSelect.inventory}
+
+/** Whether pm2Name is an app pm2 for Windows runs on this server. */
+export const isWindowsApp = (server: ServerLike, pm2Name: string) => !!server.inventory?.pm2.find((p) => p.name === pm2Name)?.windows
+
+/** Why a pm2 for Windows app can't move into containers on its machine yet, or null. */
+export function windowsNotReady(server: ServerLike) {
+  if (compareVersions(server.agentVersion ?? '0', LOCAL_WINDOWS_MOVE_SINCE) < 0)
+    return `Moving an app pm2 for Windows runs needs agent ${LOCAL_WINDOWS_MOVE_SINCE} or later. Update it on the server's page.`
+  if (server.inventory?.setup?.find((c) => c.step === 'wsl-mirrored')?.state !== 'done')
+    return "WSL's mirrored networking is off, so containers couldn't reach Windows' Postgres. Turn it on in the server's setup (it restarts WSL; apps run by Windows keep running)."
+  return null
+}
 
 type LocalDb = typeof schema.localDatabases.$inferSelect
 

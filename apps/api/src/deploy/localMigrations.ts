@@ -16,7 +16,7 @@ import {startOldSearch} from './oldSearch.ts'
 import {type Job, JobError} from './jobs.ts'
 import {deployComponent, loadDeployment, setStatus} from './deployments.ts'
 import {applyTunnelsInJob, LOCAL_CADDY_PORT} from './tunnels.ts'
-import {backupLocalDatabase} from './localbackups.ts'
+import {backupLocalDatabase, isWindowsApp, windowsNotReady} from './localbackups.ts'
 import {nightlyConfig} from './nightly.ts'
 import {compareVersions} from '../agent/release.ts'
 import {loadMigration, setHostnames, setStage, useSettings} from './migrations.ts'
@@ -40,9 +40,11 @@ async function liveTunnel(m: Migration) {
   return t
 }
 
-async function checkAgent(d: Awaited<ReturnType<typeof loadDeployment>>) {
+async function checkAgent(d: Awaited<ReturnType<typeof loadDeployment>>, m: Migration) {
   if (compareVersions(d.server.agentVersion ?? '0', LOCAL_MIGRATE_AGENT_SINCE) < 0)
     throw new JobError(`Moving to containers on a local server needs agent ${LOCAL_MIGRATE_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
+  const windows = isWindowsApp(d.server, m.pm2Name) ? windowsNotReady(d.server) : null
+  if (windows) throw new JobError(windows)
 }
 
 async function copyFiles(job: Job, m: Migration, d: Awaited<ReturnType<typeof loadDeployment>>) {
@@ -84,7 +86,7 @@ export async function stageLocal(job: Job, migrationId: string, versions: Record
   const m = await loadMigration(migrationId)
   if (m.stage === 'live') throw new JobError('This client has already switched over')
   const d = await loadDeployment(m.deploymentId)
-  await checkAgent(d)
+  await checkAgent(d, m)
   const tunnel = await liveTunnel(m)
   await job.log(`## Staging ${d.client.codename} in containers on ${d.server.name}, beside pm2 app ${m.pm2Name}`)
   await setStatus(m.deploymentId, 'provisioning')
@@ -120,7 +122,7 @@ export async function switchOverLocal(job: Job, migrationId: string, by: string)
   const m = await loadMigration(migrationId)
   if (m.stage !== 'verified') throw new JobError('Staging has to be verified first')
   const d = await loadDeployment(m.deploymentId)
-  await checkAgent(d)
+  await checkAgent(d, m)
   const tunnel = await liveTunnel(m)
   await job.log(`## Switching ${d.client.codename} on ${d.server.name} from pm2 app ${m.pm2Name} to its containers`)
 

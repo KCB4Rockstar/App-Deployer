@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,11 +63,15 @@ func onWSL() bool {
 
 // winRun runs a Windows program through interop, from C:\ (cmd.exe refuses a WSL folder as its working folder).
 func winRun(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return winRunFor(ctx, winTimeout, name, args...)
+}
+
+func winRunFor(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
 	sock := interopSocket()
 	if sock == "" {
 		return nil, fmt.Errorf("WSL's interop socket isn't there (/run/WSL)")
 	}
-	ctx, cancel := context.WithTimeout(ctx, winTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = "/mnt/c/"
@@ -346,4 +351,82 @@ func anyPgDumpVersion(ctx context.Context, pm2 []Pm2Process) *string {
 		}
 	}
 	return pgDumpVersion(ctx)
+}
+
+// windowsPostgres: inside WSL, a database on this machine that no Linux Postgres serves (no socket for its port in
+// /var/run/postgresql) is Windows' own Postgres. That's how a client moved from pm2 for Windows into containers
+// keeps its database: its deployment's settings say localhost, which mirrored networking makes Windows' localhost.
+func windowsPostgres(c dbConn) bool {
+	if !onWSL() || !isThisMachine(c.host) {
+		return false
+	}
+	_, err := os.Stat(fmt.Sprintf("/var/run/postgresql/.s.PGSQL.%d", c.port))
+	return err != nil
+}
+
+// appDir is a pm2 app's folder as this Linux sees it: a pm2 for Windows app's C:\VEC\x is /mnt/c/VEC/x.
+func appDir(p Pm2Process) string {
+	if p.Cwd == nil {
+		return ""
+	}
+	if p.Windows {
+		return linuxPath(*p.Cwd)
+	}
+	return *p.Cwd
+}
+
+// Windows' Postgres programs read and write files in this folder (C:\ProgramData\vec\tmp): SQL too long or too
+// spaced for cmd.exe's command line, and the dump a staging copy is made from, which so never crosses into WSL.
+const (
+	winTmp      = "/mnt/c/ProgramData/vec/tmp"
+	winTmpOnWin = "C:/ProgramData/vec/tmp"
+)
+
+// winSQL runs SQL on Windows' Postgres with the app's own login, from a file (cmd.exe can't carry it safely).
+func (c dbConn) winSQL(ctx context.Context, timeout time.Duration, database, sql string) (string, error) {
+	if err := os.MkdirAll(winTmp, 0o755); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("sql-%d.sql", time.Now().UnixNano())
+	if err := os.WriteFile(filepath.Join(winTmp, name), []byte(sql+";\r\n"), 0o644); err != nil {
+		return "", err
+	}
+	defer os.Remove(filepath.Join(winTmp, name))
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	on := c
+	on.database = database
+	cmd, err := c.pgCommand(cctx, "psql", append([]string{"-X", "-At", "--set=ON_ERROR_STOP=1", "--file=" + winTmpOnWin + "/" + name}, on.args()...)...)
+	if err != nil {
+		return "", err
+	}
+	return runCaptured(cmd, nil)
+}
+
+// runCaptured runs cmd; its output comes back (or goes to out when given), and on failure the error carries the
+// last lines it wrote to stderr.
+func runCaptured(cmd *exec.Cmd, out io.Writer) (string, error) {
+	var stdout, stderr strings.Builder
+	if out != nil {
+		cmd.Stdout = out
+	} else {
+		cmd.Stdout = &stdout
+	}
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = 10 * time.Second
+	if err := cmd.Run(); err != nil {
+		if msg := lastLines(stderr.String(), 10); strings.TrimSpace(msg) != "" {
+			return "", fmt.Errorf("%v: %s", err, msg)
+		}
+		return "", err
+	}
+	return stdout.String(), nil
+}
+
+// winPm2 stops or starts a pm2 for Windows app and saves pm2's list, so it stays that way after Windows restarts.
+func winPm2(ctx context.Context, action, name string) ([]byte, error) {
+	if !rePm2Name.MatchString(name) {
+		return nil, errors.New("bad pm2 app name")
+	}
+	return winRunFor(ctx, 90*time.Second, winCmd, "/d", "/c", "pm2 "+action+" "+name+" && pm2 save")
 }

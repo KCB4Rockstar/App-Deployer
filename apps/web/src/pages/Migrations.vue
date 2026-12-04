@@ -38,6 +38,7 @@ const isLocal = (s: Source) => s.kind === 'local'
 /** Why an app can't be moved yet, or null. */
 function blocked(s: Source, a: App) {
   if (s.notReady) return s.notReady
+  if (a.windowsBlocked) return a.windowsBlocked
   if (isLocal(s)) return a.tunnel ? null : "No tunnel publishes this app's port. Add or take over its tunnel on the server's page first."
   if (!a.apiHost) return 'No nginx site sends traffic to this app, so its address is unknown'
   if (!targets.value.length) return 'No server is ready to receive clients yet'
@@ -116,7 +117,10 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
         </thead>
         <tbody>
           <tr v-for="a in s.apps" :key="a.pm2Name" class="border-b border-border last:border-0">
-            <td class="px-4 py-2 font-mono text-xs">{{ a.pm2Name }}<span v-if="a.port" class="text-fg-muted"> :{{ a.port }}</span></td>
+            <td class="px-4 py-2 font-mono text-xs">
+              {{ a.pm2Name }}<span v-if="a.port" class="text-fg-muted"> :{{ a.port }}</span>
+              <Badge v-if="a.windows" class="ml-1.5 font-sans">Windows</Badge>
+            </td>
             <td class="px-3 py-2"><Badge :tone="a.status === 'online' ? 'ok' : 'warn'">{{ a.status }}</Badge></td>
             <td class="px-3 py-2 font-mono text-xs">{{ isLocal(s) ? (a.tunnel ? `${a.tunnel}api (tunnel)` : '—') : (a.apiHost ?? '—') }}</td>
             <td class="px-3 py-2 font-mono text-xs">
