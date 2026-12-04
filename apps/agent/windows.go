@@ -196,7 +196,11 @@ func (c dbConn) pgCommand(ctx context.Context, tool string, args ...string) (*ex
 		return nil, fmt.Errorf("WSL's interop socket isn't there (/run/WSL)")
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir = "/mnt/c/"
+	// Postgres's programs find themselves (and each other) from the name they were started with; started as
+	// /mnt/c/..., Windows can't resolve that ("could not find a "psql.exe" to execute"). Started by their bare name
+	// from their own folder, they find themselves there.
+	cmd.Args[0] = filepath.Base(path)
+	cmd.Dir = filepath.Dir(path)
 	wslenv := "PGPASSWORD/u:PGSSLMODE/u:PGCONNECT_TIMEOUT/u"
 	if v := os.Getenv("WSLENV"); v != "" {
 		wslenv = v + ":" + wslenv
