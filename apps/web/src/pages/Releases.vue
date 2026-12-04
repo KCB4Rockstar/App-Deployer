@@ -1,0 +1,188 @@
+<script setup lang="ts">
+import {computed, ref, watch} from 'vue'
+import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
+import {ExternalLink, RefreshCw, Tag} from 'lucide-vue-next'
+import {trpc, errorMessage} from '@/lib/trpc'
+import {ago} from '@/lib/format'
+import PageHeader from '@/components/PageHeader.vue'
+import Button from '@/components/ui/Button.vue'
+import Card from '@/components/ui/Card.vue'
+import Badge from '@/components/ui/Badge.vue'
+import Empty from '@/components/ui/Empty.vue'
+import Modal from '@/components/ui/Modal.vue'
+import Field from '@/components/ui/Field.vue'
+import Input from '@/components/ui/Input.vue'
+
+type Bump = 'major' | 'minor' | 'patch'
+const qc = useQueryClient()
+const fresh = ref(false)
+const q = useQuery({queryKey: ['releases.list'], queryFn: () => trpc.releases.list.query({fresh: fresh.value}), staleTime: 60_000})
+async function reload() {
+  fresh.value = true
+  await q.refetch()
+  fresh.value = false
+}
+type Repo = NonNullable<typeof q.data.value>['repos'][number]
+
+const backendLatest = computed(() => {
+  const b = q.data.value?.repos.find((r) => r.key === 'backend')
+  return b && 'latest' in b ? b.latest : null
+})
+
+function next(v: string, bump: Bump) {
+  const [a, b, c] = v.split('.').map(Number) as [number, number, number]
+  return bump === 'major' ? `${a + 1}.0.0` : bump === 'minor' ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`
+}
+const bumps: {key: Bump; label: string; means: string}[] = [
+  {key: 'patch', label: 'Patch', means: 'Fixes only; nothing added to or changed in what callers use.'},
+  {key: 'minor', label: 'Minor', means: 'Adds something (routes, fields, migrations, screens); everything that worked still works.'},
+  {key: 'major', label: 'Major', means: 'Removes or changes something callers rely on; front ends or scripts may need updating with it.'},
+]
+
+// ---- the release form
+const releasing = ref<Repo | null>(null)
+const open = computed({get: () => !!releasing.value, set: (v) => !v && (releasing.value = null)})
+const form = ref({bump: 'patch' as Bump, title: '', notes: '', requires: '' as string, confirm: ''})
+watch(releasing, (r) => {
+  if (!r || !('latest' in r)) return
+  form.value = {bump: r.suggest?.bump ?? 'patch', title: r.commits[0]?.message ?? '', notes: '', requires: r.kind === 'spa' ? (backendLatest.value ?? '') : '', confirm: ''}
+  create.reset()
+})
+const version = computed(() => (releasing.value && 'base' in releasing.value && releasing.value.base ? next(releasing.value.base, form.value.bump) : ''))
+const create = useMutation({
+  mutationFn: () => {
+    const r = releasing.value!
+    if (!('commits' in r)) throw new Error('Nothing to release')
+    return trpc.releases.create.mutate({
+      component: r.key,
+      bump: form.value.bump,
+      version: version.value,
+      head: r.commits[0]!.sha,
+      title: form.value.title.trim(),
+      notes: form.value.notes,
+      requiresBackend: r.kind === 'spa' && /^\d+\.\d+\.\d+$/.test(form.value.requires.trim()) ? form.value.requires.trim() : null,
+    })
+  },
+  onSuccess: () => qc.invalidateQueries({queryKey: ['releases.list']}),
+})
+const done = computed(() => create.data.value)
+</script>
+
+<template>
+  <PageHeader
+    title="Releases"
+    description="What has landed in each repo since its last release, and making the next one: a commit that sets the version in package.json, then the tag vX.Y.Z, which the repo's image workflow builds, checks and publishes. Rollouts then take it to clients."
+  >
+    <Button variant="secondary" :loading="q.isFetching.value" @click="reload"><RefreshCw class="size-4" />Check again</Button>
+  </PageHeader>
+
+  <p v-if="q.error.value" class="text-sm text-bad">{{ errorMessage(q.error.value) }}</p>
+  <Card v-else-if="q.data.value && !q.data.value.token">
+    <Empty title="No GitHub token yet" body="Releases are read from and made on GitHub. Add a fine-grained token with Contents: read and write on the component repos in Settings → Deploy." />
+    <div class="mt-3 text-center"><RouterLink :to="{name: 'settings', params: {tab: 'deploy'}}" class="text-sm underline">Open Settings → Deploy</RouterLink></div>
+  </Card>
+
+  <div v-else class="space-y-4">
+    <Card v-for="r in q.data.value?.repos" :key="r.key" flush>
+      <header class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-3">
+        <span class="font-medium">{{ r.name }}</span>
+        <a v-if="'url' in r && r.url" :href="r.url" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-xs text-fg-muted hover:underline">{{ r.repo }}<ExternalLink class="size-3" /></a>
+        <span v-else class="font-mono text-xs text-fg-muted">{{ r.repo }}</span>
+        <Badge v-if="'latest' in r && r.latest" tone="neutral"><Tag class="size-3" />v{{ r.latest }}</Badge>
+        <Badge v-if="'branch' in r && r.branch" :tone="'defaultBranch' in r && r.branch === r.defaultBranch ? 'ok' : 'warn'" :title="'defaultBranch' in r && r.branch !== r.defaultBranch ? `Releases come from ${r.branch} until it's merged into ${r.defaultBranch}, which has no image workflow yet` : 'The release branch'">
+          from {{ r.branch }}
+        </Badge>
+        <div class="ml-auto flex items-center gap-2">
+          <span v-if="'ahead' in r && r.latest" class="text-xs text-fg-muted">{{ r.ahead ? `${r.ahead} commit${r.ahead > 1 ? 's' : ''} since v${r.latest}` : 'nothing new' }}</span>
+          <Button
+            v-if="'branch' in r && r.branch"
+            size="sm"
+            :disabled="!!r.error || ('ahead' in r && !!r.latest && !r.ahead) || ('canPush' in r && r.canPush === false)"
+            :title="'canPush' in r && r.canPush === false ? `The GitHub token can't write to ${r.repo}` : undefined"
+            @click="releasing = r"
+          >Release…</Button>
+        </div>
+      </header>
+      <div class="space-y-2 px-4 py-3 text-sm">
+        <p v-if="r.error" class="text-bad">{{ r.error }}</p>
+        <p v-if="'blocked' in r && r.blocked" class="text-warn">{{ r.blocked }}</p>
+        <p v-if="'canPush' in r && r.canPush === false" class="text-xs text-warn">The token can read {{ r.repo }} but not write to it, so releasing is off.</p>
+        <p v-if="'packageVersion' in r && r.packageVersion && r.latest && r.packageVersion !== r.latest" class="text-xs text-fg-muted">
+          package.json on {{ r.branch }} says {{ r.packageVersion }}; the last tag is v{{ r.latest }}.
+        </p>
+        <p v-if="r.running.length" class="text-xs text-fg-muted">
+          Running:
+          <span v-for="(x, i) in [...r.running].sort((a, b) => b.clients - a.clients)" :key="x.version">
+            {{ i ? ' · ' : '' }}<span class="font-mono">{{ x.version }}</span> on {{ x.clients }} client{{ x.clients > 1 ? 's' : '' }}
+          </span>
+        </p>
+        <template v-if="'commits' in r && r.commits.length">
+          <p v-if="r.suggest" class="text-xs"><span class="font-medium">Suggests {{ r.suggest.bump }}:</span> <span class="text-fg-muted">{{ r.suggest.why }}</span></p>
+          <ul class="max-h-56 overflow-y-auto rounded border border-border">
+            <li v-for="c in r.commits" :key="c.sha" class="flex items-baseline gap-3 border-b border-border px-3 py-1.5 last:border-0">
+              <a :href="c.url" target="_blank" rel="noopener" class="font-mono text-xs text-fg-muted hover:underline">{{ c.sha }}</a>
+              <span class="min-w-0 flex-1 truncate">{{ c.message }}</span>
+              <span class="shrink-0 text-xs text-fg-muted">{{ c.author }}<template v-if="c.date"> · {{ ago(c.date) }}</template></span>
+            </li>
+          </ul>
+          <a v-if="r.compareUrl" :href="r.compareUrl" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs underline">Full diff on GitHub<ExternalLink class="size-3" /></a>
+        </template>
+      </div>
+    </Card>
+    <p v-if="q.isLoading.value" class="text-sm text-fg-muted">Reading the repos on GitHub…</p>
+  </div>
+
+  <Modal v-model:open="open" :title="releasing ? `Release ${releasing.name}` : ''" wide>
+    <template v-if="releasing && 'commits' in releasing">
+      <div v-if="done" class="space-y-3 text-sm">
+        <p>
+          <Badge tone="ok">v{{ done.version }}</Badge> is tagged on {{ done.branch }} (commit <span class="font-mono">{{ done.sha }}</span>). The image workflow is building it now; once it
+          passes, the version shows up in deploys and Rollouts.
+        </p>
+        <a :href="done.url" target="_blank" rel="noopener" class="inline-flex items-center gap-1 underline">The release on GitHub<ExternalLink class="size-3" /></a>
+        <div class="flex justify-end"><Button variant="secondary" @click="releasing = null">Close</Button></div>
+      </div>
+      <form v-else class="space-y-4" @submit.prevent="create.mutate()">
+        <div>
+          <p class="mb-1.5 text-xs font-medium text-fg-muted">Kind of release</p>
+          <div class="grid gap-2 sm:grid-cols-3">
+            <label
+              v-for="b in bumps"
+              :key="b.key"
+              :class="['cursor-pointer rounded-md border p-2.5 text-xs', form.bump === b.key ? 'border-accent bg-accent/5' : 'border-border hover:bg-muted']"
+            >
+              <input v-model="form.bump" type="radio" :value="b.key" class="sr-only" />
+              <span class="flex items-center justify-between">
+                <span class="text-sm font-medium">{{ b.label }}</span>
+                <span class="font-mono">{{ releasing.base ? next(releasing.base, b.key) : '' }}</span>
+              </span>
+              <span class="mt-1 block text-fg-muted">{{ b.means }}</span>
+              <span v-if="releasing.suggest?.bump === b.key" class="mt-1 block font-medium">Suggested</span>
+            </label>
+          </div>
+        </div>
+        <Field label="Title" hint="One line: what this release is for. It names the commit and the release.">
+          <Input v-model="form.title" />
+        </Field>
+        <Field label="Notes" hint="Optional. Markdown. The commits since the last release are listed under it.">
+          <textarea v-model="form.notes" rows="4" class="w-full rounded-md border border-border bg-panel px-3 py-2 text-sm outline-none focus:border-fg-muted" />
+        </Field>
+        <Field v-if="releasing.kind === 'spa'" label="Needs vec-core-backend" hint="The oldest backend this front end works with. Leave empty if any will do.">
+          <Input v-model="form.requires" mono placeholder="0.9.2" />
+        </Field>
+        <p class="text-xs text-fg-muted">
+          This commits the version bump to <span class="font-mono">{{ releasing.branch }}</span> of {{ releasing.repo }} (only if nothing else landed meanwhile), tags it
+          <span class="font-mono">v{{ version }}</span> and publishes the release on GitHub. A tag can't be taken back once the image is published.
+        </p>
+        <Field :label="`Type ${version} to confirm`">
+          <Input v-model="form.confirm" mono autocomplete="off" />
+        </Field>
+        <p v-if="create.error.value" class="text-sm text-bad">{{ errorMessage(create.error.value) }}</p>
+        <div class="flex justify-end gap-2">
+          <Button variant="secondary" @click="releasing = null">Cancel</Button>
+          <Button type="submit" :loading="create.isPending.value" :disabled="form.confirm.trim() !== version || form.title.trim().length < 3">Release v{{ version }}</Button>
+        </div>
+      </form>
+    </template>
+  </Modal>
+</template>

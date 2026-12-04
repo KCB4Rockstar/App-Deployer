@@ -1,0 +1,202 @@
+// Releases of the components' repos, made the way they were made by hand: one commit that sets "version" in
+// package.json (and package-lock.json) to X.Y.Z, then a tag vX.Y.Z on it. The tag is what the repo's image workflow
+// (.github/workflows/image.yml) builds, checks and publishes, so a release is only offered from a branch that has
+// that workflow. Everything goes through the GitHub token in Settings → Deploy → Release notes, which then needs
+// write access to the repos' contents.
+import {eq, sql} from 'drizzle-orm'
+import {db, schema} from '../db/index.ts'
+import {github, githubToken} from './changes.ts'
+
+export type Bump = 'major' | 'minor' | 'patch'
+const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)$/
+
+export function nextVersion(v: string, bump: Bump) {
+  const [a, b, c] = v.split('.').map(Number) as [number, number, number]
+  return bump === 'major' ? `${a + 1}.0.0` : bump === 'minor' ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`
+}
+
+function cmp(a: string, b: string) {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! - y[i]!
+  return 0
+}
+
+async function gh<T>(path: string, token: string, init?: {method: string; body: unknown}): Promise<{status: number; body: T | null}> {
+  const res = init
+    ? await fetch(`https://api.github.com${path}`, {
+        method: init.method,
+        headers: {Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vec-deploy', 'Content-Type': 'application/json'},
+        body: JSON.stringify(init.body),
+        signal: AbortSignal.timeout(30_000),
+      })
+    : await github(path, token)
+  const text = await res.text()
+  let body: T | null = null
+  try {
+    body = text ? (JSON.parse(text) as T) : null
+  } catch {}
+  return {status: res.status, body}
+}
+
+function ghError(what: string, status: number, body: unknown) {
+  const msg = (body as {message?: string} | null)?.message
+  const hint =
+    status === 403 || status === 404
+      ? " The GitHub token needs write access to this repo's contents (a fine-grained token with Contents: read and write)."
+      : ''
+  return new Error(`${what}: GitHub answered ${status}${msg ? ` (${msg})` : ''}.${hint}`)
+}
+
+/** The files that make a change "adds to the API" or "changes the API", per kind of component. */
+function suggestBump(kind: 'api' | 'spa', files: {filename: string; status: string}[]): {bump: Bump; why: string} {
+  if (kind === 'api') {
+    const api = files.filter((f) => /^server\/(routes|controllers)\//.test(f.filename))
+    const gone = api.filter((f) => f.status === 'removed' || f.status === 'renamed')
+    if (gone.length) return {bump: 'major', why: `Removes or renames ${gone.map((f) => f.filename).slice(0, 3).join(', ')}: callers may break.`}
+    const migrations = files.filter((f) => f.filename.startsWith('server/migrations/') && f.status === 'added')
+    if (migrations.length) return {bump: 'minor', why: `Adds ${migrations.length} database migration${migrations.length > 1 ? 's' : ''}.`}
+    if (api.length) return {bump: 'minor', why: `Changes routes or controllers (${api.length} file${api.length > 1 ? 's' : ''}).`}
+    return {bump: 'patch', why: "Doesn't touch routes, controllers or migrations."}
+  }
+  const added = files.filter((f) => f.status === 'added' && /^src\//.test(f.filename))
+  if (added.length) return {bump: 'minor', why: `Adds ${added.length} file${added.length > 1 ? 's' : ''} under src/.`}
+  return {bump: 'patch', why: 'Only changes existing files.'}
+}
+
+export type RepoRelease = Awaited<ReturnType<typeof repoRelease>>
+
+/** Where a component's repo stands: its last release, what has landed since on the release branch, who runs what. */
+export async function repoRelease(c: typeof schema.components.$inferSelect, token: string) {
+  const r = c.repo
+  const runs = await db
+    .select({version: schema.deploymentComponents.version, n: sql<number>`count(*)::int`})
+    .from(schema.deploymentComponents)
+    .where(eq(schema.deploymentComponents.componentId, c.id))
+    .groupBy(schema.deploymentComponents.version)
+  const base = {key: c.key, name: c.name, repo: r, kind: c.kind, image: c.image, running: runs.filter((x) => x.version).map((x) => ({version: x.version!, clients: x.n}))}
+
+  const repo = await gh<{default_branch: string; html_url: string; permissions?: {push?: boolean}}>(`/repos/${r}`, token)
+  if (repo.status !== 200 || !repo.body) return {...base, error: ghError(`Reading ${r}`, repo.status, repo.body).message, branch: null}
+  const canPush = repo.body.permissions?.push ?? null
+
+  // The release branch: the default branch once it has the image workflow, else release-pipeline while it doesn't.
+  let branch: string | null = null
+  const tried: string[] = []
+  for (const b of [...new Set([repo.body.default_branch, 'release-pipeline'])]) {
+    tried.push(b)
+    const wf = await gh(`/repos/${r}/contents/.github/workflows/image.yml?ref=${encodeURIComponent(b)}`, token)
+    if (wf.status === 200) {
+      branch = b
+      break
+    }
+  }
+
+  const tags = await gh<{name: string}[]>(`/repos/${r}/tags?per_page=100`, token)
+  const versions = (tags.body ?? []).map((t) => t.name.match(SEMVER)).filter((m) => m).map((m) => `${m![1]}.${m![2]}.${m![3]}`)
+  const latest = versions.sort(cmp).at(-1) ?? null
+
+  const out = {
+    ...base,
+    error: null as string | null,
+    url: repo.body.html_url,
+    defaultBranch: repo.body.default_branch,
+    branch,
+    canPush,
+    latest,
+    packageVersion: null as string | null,
+    ahead: 0,
+    commits: [] as {sha: string; message: string; author: string | null; date: string | null; url: string}[],
+    compareUrl: null as string | null,
+    suggest: null as {bump: Bump; why: string} | null,
+    blocked: null as string | null,
+  }
+  if (!branch) {
+    out.blocked = `No branch of ${r} has .github/workflows/image.yml (looked at ${tried.join(' and ')}), so a tag wouldn't build an image.`
+    return out
+  }
+  const pkg = await gh<{content: string}>(`/repos/${r}/contents/package.json?ref=${encodeURIComponent(branch)}`, token)
+  if (pkg.body?.content) out.packageVersion = (JSON.parse(Buffer.from(pkg.body.content, 'base64').toString('utf8')) as {version?: string}).version ?? null
+
+  if (latest) {
+    const cmpRes = await gh<{
+      ahead_by: number
+      html_url: string
+      commits: {sha: string; html_url: string; commit: {message: string; author: {name: string; date: string} | null}; author: {login: string} | null}[]
+      files?: {filename: string; status: string}[]
+    }>(`/repos/${r}/compare/${encodeURIComponent(`v${latest}`)}...${encodeURIComponent(branch)}`, token)
+    if (cmpRes.status === 200 && cmpRes.body) {
+      out.ahead = cmpRes.body.ahead_by
+      out.compareUrl = cmpRes.body.html_url
+      out.commits = cmpRes.body.commits
+        .slice(-100)
+        .reverse()
+        .map((x) => ({
+          sha: x.sha.slice(0, 7),
+          message: x.commit.message.split('\n')[0]!.slice(0, 200),
+          author: x.author?.login ?? x.commit.author?.name ?? null,
+          date: x.commit.author?.date ?? null,
+          url: x.html_url,
+        }))
+      out.suggest = suggestBump(c.kind, cmpRes.body.files ?? [])
+    } else out.error = `Couldn't compare v${latest} with ${branch} (GitHub answered ${cmpRes.status}).`
+  }
+  return out
+}
+
+/** The version a release would get: after the newest of the last tag and the branch's package.json. */
+export function releaseBase(r: {latest: string | null; packageVersion: string | null}) {
+  const vs = [r.latest, r.packageVersion].filter((v): v is string => !!v && SEMVER.test(v))
+  return vs.sort(cmp).at(-1) ?? '0.0.0'
+}
+
+/** Sets the top-level "version" of a package.json or package-lock.json, keeping the rest of the file byte for byte. */
+export function setVersion(text: string, version: string, lock: boolean) {
+  const top = /^(  "version": ")[^"]*(")/m
+  if (!top.test(text)) throw new Error(`Couldn't find the top-level "version" in ${lock ? 'package-lock.json' : 'package.json'}`)
+  let out = text.replace(top, `$1${version}$2`)
+  // package-lock.json repeats it under packages[""].
+  if (lock) out = out.replace(/("packages": \{\s*"": \{[^{}]*?\n      "version": ")[^"]*(")/, `$1${version}$2`)
+  return out
+}
+
+/**
+ * Makes the release commit on the branch (only if nothing landed on it meanwhile: never a force push), tags it
+ * vX.Y.Z and publishes a GitHub release with the notes. Returns the release's address.
+ */
+export async function createRelease(r: string, branch: string, expectHead: string, version: string, title: string, notes: string, token: string) {
+  const ref = await gh<{object: {sha: string}}>(`/repos/${r}/git/ref/heads/${encodeURIComponent(branch)}`, token)
+  if (ref.status !== 200 || !ref.body) throw ghError(`Reading ${branch}`, ref.status, ref.body)
+  const head = ref.body.object.sha
+  if (!head.startsWith(expectHead)) throw new Error(`${branch} moved on while this release was being prepared; reload the page and check the commits again`)
+  const exists = await gh(`/repos/${r}/git/ref/tags/${encodeURIComponent(`v${version}`)}`, token)
+  if (exists.status === 200) throw new Error(`The tag v${version} already exists in ${r}`)
+
+  const commit = await gh<{tree: {sha: string}}>(`/repos/${r}/git/commits/${head}`, token)
+  if (!commit.body) throw ghError('Reading the branch head', commit.status, commit.body)
+  const tree = []
+  for (const [path, lock] of [['package.json', false], ['package-lock.json', true]] as const) {
+    const f = await gh<{content: string}>(`/repos/${r}/contents/${path}?ref=${head}`, token)
+    if (f.status === 404 && lock) continue
+    if (f.status !== 200 || !f.body) throw ghError(`Reading ${path}`, f.status, f.body)
+    const text = Buffer.from(f.body.content, 'base64').toString('utf8')
+    tree.push({path, mode: '100644', type: 'blob', content: setVersion(text, version, lock)})
+  }
+  const newTree = await gh<{sha: string}>(`/repos/${r}/git/trees`, token, {method: 'POST', body: {base_tree: commit.body.tree.sha, tree}})
+  if (newTree.status !== 201 || !newTree.body) throw ghError('Writing the version bump', newTree.status, newTree.body)
+  const message = `Release ${version}: ${title}`
+  const newCommit = await gh<{sha: string}>(`/repos/${r}/git/commits`, token, {method: 'POST', body: {message, tree: newTree.body.sha, parents: [head]}})
+  if (newCommit.status !== 201 || !newCommit.body) throw ghError('Making the release commit', newCommit.status, newCommit.body)
+  const moved = await gh(`/repos/${r}/git/refs/heads/${encodeURIComponent(branch)}`, token, {method: 'PATCH', body: {sha: newCommit.body.sha, force: false}})
+  if (moved.status !== 200) throw ghError(`Adding the release commit to ${branch}`, moved.status, moved.body)
+  const tag = await gh(`/repos/${r}/git/refs`, token, {method: 'POST', body: {ref: `refs/tags/v${version}`, sha: newCommit.body.sha}})
+  if (tag.status !== 201) throw ghError(`Tagging v${version} (the release commit is on ${branch}; tag it by hand)`, tag.status, tag.body)
+  const rel = await gh<{html_url: string}>(`/repos/${r}/releases`, token, {
+    method: 'POST',
+    body: {tag_name: `v${version}`, name: `${version}: ${title}`, body: notes},
+  })
+  if (rel.status !== 201 || !rel.body) throw ghError(`Publishing the release notes (v${version} is tagged and building)`, rel.status, rel.body)
+  return {url: rel.body.html_url, sha: newCommit.body.sha.slice(0, 7)}
+}
+
+export {githubToken}

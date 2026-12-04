@@ -108,8 +108,8 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
     </Card>
 
     <Card
-      title="Release notes"
-      description="Optional. A GitHub token that can read the component repos, used only to list the commits between two versions before a deploy or rollback. A fine-grained token with read-only Contents access to the Varion-Technologies repos is enough."
+      title="GitHub token"
+      description="Optional. A GitHub token for the component repos. With read-only Contents access it lists the commits between two versions before a deploy or rollback. The Releases page also needs Contents: read and write, to commit the version bump and tag the release."
     >
       <template v-if="q.data.value">
         <div v-if="q.data.value.releaseNotes.hasToken && !editingGh" class="flex flex-wrap items-center gap-3 text-sm">
@@ -119,7 +119,7 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
           <Button size="sm" variant="ghost" :loading="setGh.isPending.value" @click="setGh.mutate(null)">Remove</Button>
         </div>
         <form v-else class="grid max-w-xl gap-3" @submit.prevent="setGh.mutate(ghToken.trim())">
-          <Field label="GitHub token (read-only contents)" hint="Checked against the backend repo before it's saved, then stored encrypted.">
+          <Field label="GitHub token (fine-grained, Varion-Technologies repos)" hint="Checked against the backend repo before it's saved, then stored encrypted.">
             <Input v-model="ghToken" type="password" autocomplete="new-password" mono />
           </Field>
           <div class="flex gap-2">
