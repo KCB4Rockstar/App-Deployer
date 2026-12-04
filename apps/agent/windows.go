@@ -195,7 +195,9 @@ func (c dbConn) pgCommand(ctx context.Context, tool string, args ...string) (*ex
 	if sock == "" {
 		return nil, fmt.Errorf("WSL's interop socket isn't there (/run/WSL)")
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
+	// Never wait at a password prompt: on Windows it reads the console, which nothing answers, so the program would
+	// just hang until it's killed. Without a usable password it fails at once and says why.
+	cmd := exec.CommandContext(ctx, path, append([]string{"--no-password"}, args...)...)
 	// Postgres's programs find themselves (and each other) from the name they were started with; started as
 	// /mnt/c/..., Windows can't resolve that ("could not find a "psql.exe" to execute"). Started by their bare name
 	// from their own folder, they find themselves there.

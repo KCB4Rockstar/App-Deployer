@@ -27,4 +27,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.14.0', adds: "Restores a local database from one of its backups (the dump on the machine, or its off-site copy) into a separate copy, then swaps it in while pm2 stops its apps for a moment. On WSL, also lists the apps pm2 for Windows runs and reads their logs (only reading: they're never started or stopped from here)."},
   {version: '0.14.1', adds: "Finds the databases of pm2 for Windows apps (their .env through /mnt/c), with their size, and backs them up with Windows' own pg_dump and psql, since Windows' Postgres answers on Windows' localhost, which WSL can't reach."},
   {version: '0.14.2', adds: "Windows' Postgres programs start properly from WSL (they showed \"could not find a psql.exe to execute\", so a Windows app's database had no size and couldn't be backed up)."},
+  {version: '0.14.3', adds: "Windows' Postgres programs never wait at a password prompt (nothing answers it, so they hung until killed); they fail at once with Postgres's own message instead."},
 ]
