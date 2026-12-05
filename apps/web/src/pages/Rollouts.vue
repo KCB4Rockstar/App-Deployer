@@ -2,7 +2,7 @@
 // Update one component to one version on many clients, in waves: test clients first, the rest once those are healthy.
 import {computed, reactive, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {Pause, Play, Rocket, X} from 'lucide-vue-next'
+import {Pause, Play, RefreshCw, Rocket, X} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago} from '@/lib/format'
 import {useComponentVersions} from '@/lib/versions'
@@ -13,6 +13,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Modal from '@/components/ui/Modal.vue'
 import Empty from '@/components/ui/Empty.vue'
+import ImageBuild from '@/components/ImageBuild.vue'
 
 const qc = useQueryClient()
 const DEPLOYABLE = ['backend', 'admin', 'inventory-assistant']
@@ -53,6 +54,29 @@ const versionsOf = computed(() => versions.data.value?.[form.component]?.version
 watch(versionsOf, (v) => {
   if (!v.includes(form.version)) form.version = v[0] ?? ''
 }, {immediate: true})
+
+// ---- releases on their way: a tag's image build (GitHub Actions) that hasn't reached the version list yet
+const builds = useQuery({
+  queryKey: ['releases.builds'],
+  queryFn: () => trpc.releases.builds.query(),
+  refetchInterval: (q): number => (q.state.data?.repos.some((r) => r.builds.some((b) => b.status === 'running' || b.status === 'queued')) ? 5_000 : 60_000),
+})
+const DAY = 86_400_000
+/** Release builds of the chosen component from the last two days whose version isn't in the list yet. */
+const upcoming = computed(() =>
+  // Until the version list has loaded, every release would look new.
+  !versions.data.value?.[form.component] ? [] : (builds.data.value?.repos.find((r) => r.key === form.component)?.builds ?? []).filter(
+    (b) => b.publishes && !versionsOf.value.includes(b.ref.replace(/^v/, '')) && b.status !== 'cancelled' && b.status !== 'skipped' && Date.now() - new Date(b.updatedAt).getTime() < 2 * DAY,
+  ),
+)
+const refreshVersions = () => qc.invalidateQueries({queryKey: ['deploySettings.versions']})
+// A release build that just passed has published its image: look for the new version right away.
+const passed = computed(() =>
+  (builds.data.value?.repos ?? []).flatMap((r) => r.builds.filter((b) => b.publishes && b.status === 'passed').map((b) => `${r.key}@${b.ref}`)),
+)
+watch(passed, (now, before) => {
+  if (before && now.some((x) => !before.includes(x))) void refreshVersions()
+})
 const plan = useQuery({
   queryKey: computed(() => ['rollouts.plan', form.component, form.version]),
   queryFn: () => trpc.rollouts.plan.query({component: form.component, version: form.version}),
@@ -120,13 +144,29 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
         </label>
         <label class="text-sm">
           <span class="mb-1 block text-xs text-fg-muted">Version</span>
-          <select v-model="form.version" :class="selectClass">
-            <option v-for="v in versionsOf" :key="v" :value="v">{{ v }}</option>
-          </select>
+          <span class="flex gap-1">
+            <select v-model="form.version" :class="selectClass">
+              <option v-for="v in versionsOf" :key="v" :value="v">{{ v }}</option>
+            </select>
+            <Button variant="secondary" size="icon" class="h-9 w-9" title="Check for newly published versions" :loading="versions.isFetching.value" @click="refreshVersions">
+              <RefreshCw v-if="!versions.isFetching.value" class="size-4" />
+            </Button>
+          </span>
         </label>
         <Button class="ml-auto" :disabled="!!active || !chosen.length" @click="(confirmOpen = true), create.reset()">
           <Rocket class="size-4" />Start rollout ({{ chosen.length }})
         </Button>
+      </div>
+      <div v-if="upcoming.length" class="space-y-1 border-b border-border px-4 py-3">
+        <p class="text-xs text-fg-muted">
+          On its way: a release is built and checked on GitHub before it can be rolled out. It's added to the list as soon as it's published.
+        </p>
+        <div class="divide-y divide-border rounded border border-border">
+          <ImageBuild v-for="b in upcoming" :key="b.id" :build="b" />
+        </div>
+        <p v-if="upcoming.some((b) => b.status === 'passed')" class="text-xs text-fg-muted">
+          Published but not listed yet: GitHub's registry can take a minute. <button type="button" class="underline" @click="refreshVersions">Check again</button>
+        </p>
       </div>
       <p v-if="versions.data.value?.[form.component]?.error" class="px-4 py-3 text-sm text-bad">{{ versions.data.value[form.component]!.error }}</p>
       <Empty v-else-if="plan.data.value && !plan.data.value.length" title="No client runs this component yet" />
