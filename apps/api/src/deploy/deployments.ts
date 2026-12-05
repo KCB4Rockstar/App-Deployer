@@ -96,15 +96,25 @@ export async function loadDeployment(deploymentId: string) {
 export const LOCAL_CONTAINERS_SINCE = '0.13.0'
 
 /** Why a server can't take deployments yet, or null when it can. */
-export function serverNotReady(server: {agentVersion: string | null; kind?: 'droplet' | 'local'; inventory: typeof schema.servers.$inferSelect.inventory}) {
+type ReadinessServer = {agentVersion: string | null; kind?: 'droplet' | 'local'; inventory: typeof schema.servers.$inferSelect.inventory}
+
+/** Why a server can't take deploys yet, with a short form for lists ("needs setup"), or null when it can. */
+export function serverReadiness(server: ReadinessServer): {short: string; message: string} | null {
   const since = server.kind === 'local' ? LOCAL_CONTAINERS_SINCE : DEPLOY_AGENT_SINCE
   if (!server.agentVersion || compareVersions(server.agentVersion, since) < 0)
-    return `The server's agent is ${server.agentVersion ?? 'unknown'}; deploying needs ${since} or later. Update it on the server's page.`
+    return {
+      short: 'needs an agent update',
+      message: `The server's agent is ${server.agentVersion ?? 'unknown'}; deploying needs ${since} or later. Update it on the server's page.`,
+    }
   const setup = server.inventory?.setup ?? []
   const needs = server.kind === 'local' ? ['docker', 'caddy-local', 'meilisearch-local'] : ['docker', 'caddy', 'meilisearch']
   const missing = needs.filter((s) => setup.find((c) => c.step === s)?.state !== 'done')
-  if (missing.length) return `The server still needs setup: ${missing.join(', ')}. Run it on the server's page.`
+  if (missing.length) return {short: 'needs setup', message: `The server still needs setup: ${missing.join(', ')}. Run it on the server's page.`}
   return null
+}
+
+export function serverNotReady(server: ReadinessServer) {
+  return serverReadiness(server)?.message ?? null
 }
 
 export const setStatus = (id: string, status: typeof schema.deployments.$inferSelect.status) =>

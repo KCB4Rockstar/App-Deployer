@@ -26,7 +26,7 @@ import {
   removeComponent,
   removeDeployment,
   REMOVE_COMPONENT_SINCE,
-  serverNotReady,
+  serverNotReady, serverReadiness,
   setDeploymentSetting,
 } from '../deploy/deployments.ts'
 import {backupTarget} from '../deploy/spaces.ts'
@@ -96,6 +96,7 @@ export const deploymentsRouter = router({
         pm2Count: s.inventory?.pm2.length ?? 0,
         deployments: deployments.filter((d) => d.serverId === s.id).length,
         notReady: serverNotReady(s),
+        notReadyShort: serverReadiness(s)?.short ?? null,
       })),
       clusters,
       components: components.map((c) => ({

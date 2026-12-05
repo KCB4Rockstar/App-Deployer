@@ -51,6 +51,12 @@ watch(
 const codename = computed(() => form.codename.toLowerCase().trim())
 const codenameOk = computed(() => /^[a-z][a-z0-9-]{1,30}$/.test(codename.value))
 const server = computed(() => opts.data.value?.servers.find((s) => s.id === form.serverId))
+type ServerChoice = {online: boolean; notReady: string | null; notReadyShort: string | null}
+/** Why a server can't take a new client now (shown in the list, where it's greyed out), or null. */
+const blockedBy = (s: ServerChoice) => s.notReadyShort ?? (s.notReady ? 'not ready' : s.online ? null : 'offline')
+// Ready servers first, each group in name order.
+const serverChoices = computed(() => [...(opts.data.value?.servers ?? [])].sort((a, b) => Number(!!blockedBy(a)) - Number(!!blockedBy(b))))
+const blockedCount = computed(() => serverChoices.value.filter((s) => blockedBy(s)).length)
 const chosen = computed(() =>
   (opts.data.value?.components ?? []).filter((c) => c.deployable && picked[c.key]?.on).map((c) => ({key: c.key, version: picked[c.key]!.version})),
 )
@@ -132,10 +138,19 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
       <Field label="Server" :error="server?.notReady ?? (server && !server.online ? 'The agent is offline' : null)">
         <select v-model="form.serverId" :class="selectClass">
           <option value="" disabled>Choose a server</option>
-          <option v-for="s in opts.data.value.servers" :key="s.id" :value="s.id">
-            {{ s.name }} · {{ memLine(s) }} · {{ s.deployments }} deployed, {{ s.pm2Count }} pm2{{ s.notReady ? ' · not ready' : '' }}
+          <option
+            v-for="s in serverChoices"
+            :key="s.id"
+            :value="s.id"
+            :disabled="!!blockedBy(s)"
+            :title="s.notReady ?? (s.online ? undefined : 'The agent is offline')"
+          >
+            {{ s.name }} · {{ memLine(s) }} · {{ s.deployments }} deployed, {{ s.pm2Count }} pm2{{ blockedBy(s) ? ` · ${blockedBy(s)}` : '' }}
           </option>
         </select>
+        <p v-if="blockedCount" class="mt-1 text-xs text-fg-muted">
+          {{ blockedCount }} greyed out: not ready for a client yet (setup, an agent update, or offline). See each server's page.
+        </p>
       </Field>
 
       <Field label="Database cluster">
