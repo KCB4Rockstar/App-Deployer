@@ -1,23 +1,31 @@
 <script setup lang="ts">
-// Local network access for a client moving to containers on a machine at its site: after the switch-over, Caddy
-// serves the admin and the backend on the same ports of the machine's network that nginx and pm2 used, so people on
-// the site keep their addresses (http://192.168.2.100:1000, http://varion-vec.local:1000). On by default: settings never
-// saved mean the suggested ones; turned off is saved as no ports.
+// Local network access for a client on a machine at its site: Caddy serves its components on ports of the machine's
+// own network too (http://192.168.2.100:1000, http://varion-vec.local:1000), so people there reach it without the
+// internet. On a move from pm2 it takes the ports nginx and pm2 used, at the switch-over, and is on by default there:
+// settings never saved mean the suggested ones; turned off is saved as no ports. Shown for clients on local servers.
 import {computed, reactive, ref, watch} from 'vue'
-import {useMutation} from '@tanstack/vue-query'
+import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {trpc, errorMessage} from '@/lib/trpc'
 import Button from '@/components/ui/Button.vue'
+import Card from '@/components/ui/Card.vue'
 import Input from '@/components/ui/Input.vue'
 
 type Settings = {ports: Record<string, number>; addresses: string[]}
 const props = defineProps<{
-  migrationId: string
-  live: boolean
-  lan: {settings: Settings | null; suggested: Settings | null; addresses: string[]; agentSince: string; agentReady: boolean}
+  deploymentId: string
   components: {key: string; name: string; kind: string}[]
   busy: boolean
 }>()
-const emit = defineEmits<{saved: [r: {taskId: string | null}]}>()
+const emit = defineEmits<{started: [r: {taskId: string}]}>()
+
+const qc = useQueryClient()
+const q = useQuery({
+  queryKey: computed(() => ['lan.get', props.deploymentId]),
+  queryFn: () => trpc.lan.get.query({deploymentId: props.deploymentId}),
+})
+const empty = {settings: null, suggested: null, addresses: [], agentSince: '', agentReady: true, live: true, fromPm2: false}
+const lan = computed(() => q.data.value ?? empty)
+const live = computed(() => lan.value.live)
 
 const on = ref(false)
 const addresses = ref('')
@@ -27,16 +35,16 @@ const portable = computed(() => [...props.components].sort((a, b) => Number(b.ki
 
 const hasPorts = (s: Settings | null | undefined) => !!s && Object.keys(s.ports).length > 0
 // What's in effect: the saved settings, or (never saved) the suggested ones.
-const current = computed(() => (props.lan.settings ? props.lan.settings : hasPorts(props.lan.suggested) ? props.lan.suggested : null))
+const current = computed(() => (lan.value.settings ? lan.value.settings : hasPorts(lan.value.suggested) ? lan.value.suggested : null))
 const currentOn = computed(() => hasPorts(current.value))
 
 function load() {
-  const s = hasPorts(current.value) ? current.value : props.lan.suggested
+  const s = hasPorts(current.value) ? current.value : lan.value.suggested
   on.value = currentOn.value
-  addresses.value = (s?.addresses.length ? s.addresses : props.lan.addresses).join(', ')
+  addresses.value = (s?.addresses.length ? s.addresses : lan.value.addresses).join(', ')
   for (const c of portable.value) ports[c.key] = s?.ports[c.key] ? String(s.ports[c.key]) : ''
 }
-watch(() => props.lan, load, {immediate: true, deep: true})
+watch(lan, load, {immediate: true, deep: true})
 
 const dirty = computed(() => {
   if (on.value !== currentOn.value) return true
@@ -47,8 +55,8 @@ const dirty = computed(() => {
 
 const save = useMutation({
   mutationFn: () =>
-    trpc.migrations.setLan.mutate({
-      id: props.migrationId,
+    trpc.lan.set.mutate({
+      deploymentId: props.deploymentId,
       settings: on.value
         ? {
             addresses: addresses.value.split(/[\s,]+/).filter(Boolean),
@@ -56,28 +64,35 @@ const save = useMutation({
           }
         : null,
     }),
-  onSuccess: (r) => emit('saved', r),
+  onSuccess: (r) => {
+    qc.invalidateQueries({queryKey: ['lan.get']})
+    qc.invalidateQueries({queryKey: ['migrations.get']})
+    if (r.taskId) emit('started', {taskId: r.taskId})
+  },
 })
 const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boolean)[0] ?? "<machine's address>")
 </script>
 
 <template>
-  <div class="rounded-md border border-border p-3">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <p class="font-medium">Local network access</p>
+  <Card v-if="q.data.value" title="Local network access">
+    <template #actions>
       <label class="flex items-center gap-2 text-xs">
         <input v-model="on" type="checkbox" class="size-4" />
         Serve on the site's network too
       </label>
-    </div>
-    <p class="mt-1 text-xs text-fg-muted">
+    </template>
+    <p class="text-xs text-fg-muted">
       <template v-if="on">
-        {{ live ? 'Caddy serves' : 'At the switch-over, Caddy takes over' }} these ports of the machine's own network from nginx and pm2, so people on the
-        site keep opening <span class="font-mono">http://{{ firstAddress }}:{{ ports.admin || Object.values(ports).find((p) => p.trim()) || '…' }}</span>, and it works without the internet. nginx's
-        site on those ports is taken out of use (kept, not deleted) and put back if you switch back to pm2. Every deploy keeps them on the new version.
+        {{ live ? 'Caddy serves' : 'At the switch-over, Caddy serves' }} these ports of the machine's own network too, so people on the site open
+        <span class="font-mono">http://{{ firstAddress }}:{{ ports.admin || Object.values(ports).find((p) => p.trim()) || '…' }}</span>, and it works
+        without the internet. Every deploy keeps them on the new version.
+        <template v-if="lan.fromPm2">
+          On ports nginx or pm2 used, nginx's site is taken out of use (kept, not deleted) and put back if you switch back to pm2.
+        </template>
       </template>
       <template v-else>
-        Off: the client is only reachable through its tunnel addresses. {{ live ? '' : "After the switch-over, nginx's local site would still show the old admin, and its calls to pm2's backend port would fail." }}
+        Off: the client is only reachable through its tunnel addresses.
+        {{ live ? '' : "After the switch-over, nginx's local site would still show the old admin, and its calls to pm2's backend port would fail." }}
       </template>
     </p>
     <div v-if="on" class="mt-2 grid max-w-xl gap-2 sm:grid-cols-3">
@@ -110,5 +125,5 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
       </Button>
     </div>
     <p v-if="save.error.value" class="mt-1 text-xs text-bad">{{ errorMessage(save.error.value) }}</p>
-  </div>
+  </Card>
 </template>

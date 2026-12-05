@@ -14,10 +14,9 @@ import {serverNotReady, setDeploymentSetting} from '../deploy/deployments.ts'
 import {nameClash, tunnelSettings} from '../deploy/tunnels.ts'
 import {LOCAL_MIGRATE_AGENT_SINCE, stagingTunnelName} from '../deploy/localMigrations.ts'
 import {windowsNotReady} from '../deploy/localbackups.ts'
-import {LAN_ADDRESS, LAN_AGENT_SINCE, applyLan, lanAgentProblem, suggestedAddresses, suggestedLan} from '../deploy/lan.ts'
+import {LAN_AGENT_SINCE, lanAgentProblem, suggestedAddresses, suggestedLan} from '../deploy/lan.ts'
 import {connect} from './clusters.ts'
-import {deployComponent, loadDeployment} from '../deploy/deployments.ts'
-import type {LanAccessSettings} from '../db/schema.ts'
+import {loadDeployment} from '../deploy/deployments.ts'
 import {capacityProblem, migrationChecks} from '../deploy/usage.ts'
 import {registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
@@ -333,56 +332,6 @@ export const migrationsRouter = router({
   /** The biggest tables of the live database, for choosing what a light staging copy leaves out. */
   tables: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => tableSizes(await migrationOrThrow(input.id))),
 
-  /**
-   * Local network access for a client on a machine at its site (null turns it off). Saved for the switch-over; once
-   * the client runs in containers it's applied now: the backend is redeployed at its version (it must accept the
-   * local addresses), then Caddy takes the ports.
-   */
-  setLan: protectedProcedure
-    .input(
-      z.object({
-        id: z.string().uuid(),
-        settings: z
-          .object({
-            ports: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,30}$/), z.number().int().min(1).max(65535)),
-            addresses: z.array(z.string().regex(LAN_ADDRESS, 'an address such as 192.168.2.100 or a name such as varion-vec.local')).max(10),
-          })
-          .nullable(),
-      }),
-    )
-    .mutation(async ({ctx, input}) => {
-      const m = await migrationOrThrow(input.id)
-      if (!m.tunnelId) fail('BAD_REQUEST', 'Local network access is for clients on a machine at their site')
-      const s = input.settings
-      if (s) {
-        const ports = Object.values(s.ports)
-        if (!ports.length) fail('BAD_REQUEST', 'Give at least one port')
-        if (new Set(ports).size !== ports.length) fail('BAD_REQUEST', 'Each component needs its own port')
-        const bad = ports.find((p) => !lanPortAllowed(p))
-        if (bad) fail('BAD_REQUEST', `Port ${bad} can't be used (SSH, or what the containers use: 3100-3199, 7400, 7700, 7701, 8090)`)
-      }
-      const d = await loadDeployment(m.deploymentId)
-      if (s && m.stage === 'live') {
-        const problem = lanAgentProblem(d)
-        if (problem) fail('PRECONDITION_FAILED', problem)
-      }
-      // Off is kept as no ports, so it isn't mistaken for "never set" (on by default at the switch-over).
-      const stored: LanAccessSettings = s ? {ports: s.ports, addresses: s.addresses.map((a) => a.toLowerCase())} : {ports: {}, addresses: []}
-      await db.update(schema.deployments).set({lanAccess: stored}).where(eq(schema.deployments.id, m.deploymentId))
-      await audit(ctx.user, 'migration.lan', `deployment:${m.deploymentId}`, {settings: s}, ctx.ip)
-      if (m.stage !== 'live') return {taskId: null}
-      const api = d.components.find((c) => c.component.kind === 'api' && c.link.version)
-      const r = await startJob(
-        {serverId: d.server.id, deploymentId: m.deploymentId, kind: 'deploy', args: {}, requestedBy: ctx.user.label},
-        async (job) => {
-          await job.log(`## Local network access for ${d.client.codename}`)
-          if (api) await deployComponent(job, m.deploymentId, api.component.key, api.link.version!, ctx.user.label)
-          await applyLan(job, m.deploymentId)
-        },
-      )
-      return {taskId: r.taskId}
-    }),
-
   /** Step 3: a person has checked staging. */
   verify: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const m = await migrationOrThrow(input.id)
@@ -546,9 +495,6 @@ async function prepareLocal(ctx: Ctx, source: Server, input: {sourceServerId: st
 }
 
 /** Ports local network access may never take; the agent checks the same. */
-function lanPortAllowed(p: number) {
-  return p !== 22 && p !== 7400 && p !== 7700 && p !== 7701 && p !== 8090 && !(p >= 3100 && p <= 3199)
-}
 
 type TableSize = {name: string; bytes: number; rows: number; referenced: boolean}
 

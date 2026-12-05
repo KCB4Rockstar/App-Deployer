@@ -20,6 +20,7 @@ import Modal from '@/components/ui/Modal.vue'
 import BackupList from '@/components/BackupList.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
 import MigrationPanel from '@/components/MigrationPanel.vue'
+import LanAccessPanel from '@/components/LanAccessPanel.vue'
 import DomainList from '@/components/DomainList.vue'
 import DnsPropagation from '@/components/DnsPropagation.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
@@ -84,6 +85,7 @@ function reload() {
   qc.invalidateQueries({queryKey: ['deployments.settings']})
   qc.invalidateQueries({queryKey: ['backups.list']})
   qc.invalidateQueries({queryKey: ['migrations.get']})
+  qc.invalidateQueries({queryKey: ['lan.get']})
   qc.invalidateQueries({queryKey: ['domains.list']})
 }
 
@@ -425,6 +427,13 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <p v-if="actionError" class="px-4 pb-3 text-sm text-bad">{{ errorMessage(actionError) }}</p>
           <p v-else-if="d.data.value.server.notReady" class="px-4 pb-3 text-sm text-warn">{{ d.data.value.server.notReady }}</p>
         </Card>
+
+        <LanAccessPanel
+          :deployment-id="d.data.value.id"
+          :components="d.data.value.components"
+          :busy="!!running || !d.data.value.server.online"
+          @started="started"
+        />
 
         <DomainList
           :deployment-id="d.data.value.id"

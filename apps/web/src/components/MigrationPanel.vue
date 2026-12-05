@@ -13,7 +13,6 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
 import CapacityChecks from '@/components/CapacityChecks.vue'
-import LanAccessPanel from '@/components/LanAccessPanel.vue'
 import StagingModePicker from '@/components/StagingModePicker.vue'
 
 const props = defineProps<{
@@ -407,15 +406,9 @@ defineExpose({refresh})
         </div>
       </template>
 
-      <LanAccessPanel
-        v-if="m.lan"
-        :migration-id="m.id"
-        :live="m.stage === 'live'"
-        :lan="m.lan"
-        :components="components"
-        :busy="busy"
-        @saved="(r) => (r.taskId ? done({taskId: r.taskId}) : refresh())"
-      />
+      <p v-if="m.lan" class="text-xs text-fg-muted">
+        Local network access ({{ m.lan.settings && !Object.keys(m.lan.settings.ports).length ? 'off' : 'on' }}): set in its own card below the components.
+      </p>
 
       <p v-for="e in [stage.error.value, verify.error.value].filter(Boolean)" :key="String(e)" class="text-bad">{{ errorMessage(e) }}</p>
 
