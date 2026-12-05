@@ -14,7 +14,8 @@
     "db:migrate": "tsx --env-file=.env src/scripts/migrate.ts",
     "user:create": "tsx --env-file=.env src/scripts/create-user.ts",
     "auth:schema": "pnpm dlx @better-auth/cli@latest generate --config src/auth.ts --output src/db/auth-schema.ts -y",
-    "test": "tsx --test src/**/*.test.ts"
+    "test": "tsx --test src/**/*.test.ts",
+    "safe-stop": "node --env-file-if-exists=.env --import tsx src/scripts/safe-stop.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1183.0",
