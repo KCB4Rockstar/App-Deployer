@@ -32,6 +32,10 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
     about: "Ubuntu's automatic updates still install every day, but never restart pm2 or Docker (and every app with them). Restarting after an update is left to you.",
   },
   swap: {label: 'Swap file', about: "2 GB, so deploys aren't killed when memory runs short."},
+  print: {
+    label: 'Print service libraries',
+    about: "The libraries and fonts the print service's headless browser needs (libgbm1, libnss3, libcups2, fonts-liberation and others), for backends pm2 runs here. Only installs packages; restarts nothing.",
+  },
   docker: {
     label: 'Docker',
     about: "Docker Engine and compose from Docker's apt repository, with log rotation, the vec network and /opt/vec.",

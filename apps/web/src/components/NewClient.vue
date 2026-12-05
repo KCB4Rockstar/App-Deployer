@@ -13,6 +13,7 @@ import Field from '@/components/ui/Field.vue'
 import Input from '@/components/ui/Input.vue'
 import Button from '@/components/ui/Button.vue'
 import Badge from '@/components/ui/Badge.vue'
+import CapacityChecks from '@/components/CapacityChecks.vue'
 
 const open = defineModel<boolean>('open', {required: true})
 const router = useRouter()
@@ -67,6 +68,15 @@ const blockers = computed(() => {
   if (!o.baseDomain) out.push('No base DNS zone (Settings → Providers & DNS).')
   return out
 })
+// Room on the server and the cluster for one more client.
+const capacity = useQuery({
+  queryKey: computed(() => ['deployments.capacity', form.serverId, form.clusterId]),
+  queryFn: () => trpc.deployments.capacity.query({serverId: form.serverId, clusterId: form.clusterId}),
+  enabled: computed(() => open.value && !!form.serverId && !!form.clusterId),
+})
+const ignoreCapacity = ref(false)
+watch(() => [form.serverId, form.clusterId], () => (ignoreCapacity.value = false))
+const tooTight = computed(() => !!capacity.data.value?.some((c) => c.state === 'bad') && !ignoreCapacity.value)
 const canSubmit = computed(
   () =>
     codenameOk.value &&
@@ -78,6 +88,7 @@ const canSubmit = computed(
     chosen.value.length &&
     chosen.value.every((c) => c.version) &&
     !frontendWithoutApi.value &&
+    !tooTight.value &&
     !blockers.value.length,
 )
 
@@ -89,6 +100,7 @@ const create = useMutation({
       serverId: form.serverId,
       clusterId: form.clusterId,
       components: chosen.value,
+      ignoreCapacity: ignoreCapacity.value,
     }),
   onSuccess: (r) => {
     open.value = false
@@ -131,6 +143,14 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
           <option v-for="c in opts.data.value.clusters" :key="c.id" :value="c.id">{{ c.name }}</option>
         </select>
       </Field>
+
+      <CapacityChecks
+        v-if="form.serverId && form.clusterId"
+        v-model:override="ignoreCapacity"
+        :checks="capacity.data.value"
+        :loading="capacity.isLoading.value"
+        :error="capacity.error.value ? errorMessage(capacity.error.value) : null"
+      />
 
       <div>
         <p class="mb-1.5 text-xs font-medium text-fg-muted">Components</p>

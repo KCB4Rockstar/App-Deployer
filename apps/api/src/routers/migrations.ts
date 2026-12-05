@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
-import {eq} from 'drizzle-orm'
+import {and, eq} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {Codename} from '@vec/shared'
 import {oldSearchOn, stopOldSearch} from '../deploy/oldSearch.ts'
@@ -14,6 +14,7 @@ import {serverNotReady, setDeploymentSetting} from '../deploy/deployments.ts'
 import {nameClash, tunnelSettings} from '../deploy/tunnels.ts'
 import {LOCAL_MIGRATE_AGENT_SINCE, stagingTunnelName} from '../deploy/localMigrations.ts'
 import {windowsNotReady} from '../deploy/localbackups.ts'
+import {capacityProblem, migrationChecks} from '../deploy/usage.ts'
 import {registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   MIGRATE_AGENT_SINCE,
@@ -29,6 +30,33 @@ import {
 
 const fail = (code: 'PRECONDITION_FAILED' | 'NOT_FOUND' | 'CONFLICT' | 'BAD_REQUEST', message: string): never => {
   throw new TRPCError({code, message})
+}
+
+/**
+ * Leaves optional components out of a migration before anything of theirs is deployed: they're taken off the
+ * deployment and out of the migration's hostnames, so staging and the switch don't touch them. Their old site is left
+ * as it is on the old server. They can be added from the client's page later.
+ */
+async function skipComponents(m: Awaited<ReturnType<typeof loadMigration>>, keys: string[]) {
+  const links = await db
+    .select({id: schema.components.id, key: schema.components.key, name: schema.components.name, required: schema.components.required, kind: schema.components.kind, version: schema.deploymentComponents.version})
+    .from(schema.deploymentComponents)
+    .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
+    .where(eq(schema.deploymentComponents.deploymentId, m.deploymentId))
+  for (const key of keys) {
+    const c = links.find((l) => l.key === key)
+    if (!c) continue
+    if (c.required || c.kind === 'api') fail('BAD_REQUEST', `${c.name} is needed and can't be left out`)
+    if (c.version) fail('PRECONDITION_FAILED', `${c.name} is already deployed on staging; remove it from the Components list instead`)
+    await db
+      .delete(schema.deploymentComponents)
+      .where(and(eq(schema.deploymentComponents.deploymentId, m.deploymentId), eq(schema.deploymentComponents.componentId, c.id)))
+  }
+  const drop = <T,>(h: Record<string, T>) => Object.fromEntries(Object.entries(h).filter(([k]) => !keys.includes(k)))
+  await db
+    .update(schema.migrations)
+    .set({stagingHostnames: drop(m.stagingHostnames), liveHostnames: drop(m.liveHostnames)})
+    .where(eq(schema.migrations.id, m.id))
 }
 
 async function migrationOrThrow(id: string) {
@@ -195,6 +223,9 @@ export const migrationsRouter = router({
       return {deploymentId, migrationId, codename: input.codename}
     }),
 
+  /** Whether the new server and the database have room for staging (a second backend and a copy of the database). */
+  capacity: protectedProcedure.input(z.object({id: z.string().uuid()})).query(({input}) => migrationChecks(input.id)),
+
   /** The migration of one deployment, if any. */
   get: protectedProcedure.input(z.object({deploymentId: z.string().uuid()})).query(async ({input}) => {
     const [m] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, input.deploymentId))
@@ -227,7 +258,16 @@ export const migrationsRouter = router({
 
   /** Step 2 (and refresh): copy the live database and deploy on the staging hostnames. */
   stage: protectedProcedure
-    .input(z.object({id: z.string().uuid(), versions: z.record(z.string(), z.string().regex(/^[A-Za-z0-9._-]{1,64}$/))}))
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        versions: z.record(z.string(), z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)),
+        /** Optional components not to bring along (such as the inventory assistant); they can be added later. */
+        skip: z.array(z.string().regex(/^[a-z0-9-]{1,40}$/)).max(10).default([]),
+        /** Go ahead although the capacity checks say it doesn't fit (first staging only). */
+        ignoreCapacity: z.boolean().default(false),
+      }),
+    )
     .mutation(async ({ctx, input}) => {
       const m = await migrationOrThrow(input.id)
       if (m.stage === 'live') fail('PRECONDITION_FAILED', 'This client has already switched over')
@@ -235,11 +275,16 @@ export const migrationsRouter = router({
       const target = await serverOrThrow(dep!.serverId!)
       const notReady = serverNotReady(target)
       if (notReady) fail('PRECONDITION_FAILED', notReady)
+      if (m.stage === 'review' && !input.ignoreCapacity) {
+        const tight = capacityProblem(await migrationChecks(m.id))
+        if (tight) fail('PRECONDITION_FAILED', tight)
+      }
+      if (input.skip.length) await skipComponents(m, input.skip)
       const r = await startJob(
         {serverId: target.id, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.label},
         (job) => stageMigration(job, m.id, input.versions, ctx.user.label),
       )
-      await audit(ctx.user, 'migration.stage', `deployment:${m.deploymentId}`, {versions: input.versions, task: r.taskId}, ctx.ip)
+      await audit(ctx.user, 'migration.stage', `deployment:${m.deploymentId}`, {versions: input.versions, skip: input.skip, task: r.taskId}, ctx.ip)
       return r
     }),
 

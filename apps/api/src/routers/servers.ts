@@ -3,6 +3,7 @@ import {and, desc, eq, inArray} from 'drizzle-orm'
 import {SetupStep, type CommandArgs, type CommandName, type Inventory} from '@vec/shared'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
+import {serverClients} from '../deploy/usage.ts'
 import {db, schema} from '../db/index.ts'
 import {hashToken, newAgentToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
@@ -18,9 +19,9 @@ import {AGENT_CHANGES} from '../agent/changelog.ts'
  * Local servers are reached through the tunnel, so they get the local Caddy (127.0.0.1:8090, behind the tunnel) and
  * Meilisearch on the machine's own network instead of the cloud servers' Caddy on ports 80/443.
  */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
+const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
 /** On local servers Docker waits until clients run there in containers, so it doesn't count as missing setup. */
-const LOCAL_AUTO_STEPS = new Set(['updates', 'swap'])
+const LOCAL_AUTO_STEPS = new Set(['updates', 'swap', 'print'])
 
 function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet' | 'local' = 'droplet') {
   if (!inventory?.setup) return null
@@ -156,6 +157,17 @@ export const serversRouter = router({
       setupPending: pendingSetup(inventory, r.kind)?.length ?? null,
       agentUpdateAvailable: updateAvailable(r.agentVersion, latest),
     }))
+  }),
+
+  /** Every client on the server (the dashboard's and pm2's) with the memory, disk and database each takes. */
+  clients: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
+    const [server] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.id))
+    if (!server) throw new TRPCError({code: 'NOT_FOUND', message: 'Server not found'})
+    return {
+      rows: await serverClients(server),
+      measuredAt: server.inventory?.usage?.measuredAt ?? null,
+      reported: !!server.inventory?.usage,
+    }
   }),
 
   get: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {

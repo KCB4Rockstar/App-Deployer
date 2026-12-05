@@ -10,6 +10,8 @@ export const queryCache = new QueryCache({
   onError: (e, q) => {
     // Signed out: the router sends the person to the login page.
     if ((e as {data?: {code?: string}}).data?.code === 'UNAUTHORIZED') return
+    // No page is showing it any more (it was left, e.g. a client that was just deleted): nobody to tell.
+    if (!q.getObserversCount()) return
     queryErrors.set(q.queryHash, errorMessage(e))
   },
   onSuccess: (_d, q) => {

@@ -92,6 +92,7 @@ type Inventory struct {
 	Tunnel      *TunnelStatus       `json:"tunnel,omitempty"` // local servers only (tunnel.go)
 	Databases   []LocalDatabase     `json:"databases"`        // from the pm2 apps' .env files (localbackup.go)
 	PgDump      *string             `json:"pgDump"`           // the pg_dump local backups would use
+	Usage       *UsageReport        `json:"usage,omitempty"`  // each client's folder sizes (usage.go)
 }
 
 type DeployedContainer struct {
@@ -104,6 +105,8 @@ type DeployedContainer struct {
 	Health    *string `json:"health"`
 	StartedAt *string `json:"startedAt"`
 	Live      bool    `json:"live"`
+	// The running container's memory use (from 0.17.0).
+	MemoryBytes *uint64 `json:"memoryBytes,omitempty"`
 }
 
 type SetupCheck struct {

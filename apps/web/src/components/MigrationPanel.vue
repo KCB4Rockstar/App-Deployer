@@ -12,11 +12,12 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
+import CapacityChecks from '@/components/CapacityChecks.vue'
 
 const props = defineProps<{
   deploymentId: string
   codename: string
-  components: {key: string; name: string; deployable: boolean; version: string | null}[]
+  components: {key: string; name: string; deployable: boolean; version: string | null; required: boolean; kind: string}[]
   /** Something else is running on the client's server. */
   busy: boolean
 }>()
@@ -52,8 +53,6 @@ watch(
   {immediate: true},
 )
 
-const stagingLinks = computed(() => Object.values(m.value?.stagingHostnames ?? {}).flat())
-const liveLinks = computed(() => Object.values(m.value?.liveHostnames ?? {}).flat())
 
 // ---- versions for staging
 const deployable = computed(() => props.components.filter((c) => c.deployable))
@@ -69,6 +68,17 @@ watch(
   },
   {immediate: true},
 )
+/** Picked instead of a version: an optional component that isn't brought along. */
+const SKIP = 'skip'
+const skippable = (c: {required: boolean; kind: string; version: string | null}) => !c.required && c.kind !== 'api' && !c.version
+const skipped = computed(() => deployable.value.filter((c) => picked[c.key] === SKIP))
+// Without the components picked to be left out.
+const hostsOf = (h: Record<string, string[]> | undefined) =>
+  Object.entries(h ?? {})
+    .filter(([k]) => picked[k] !== SKIP)
+    .flatMap(([, v]) => v)
+const stagingLinks = computed(() => hostsOf(m.value?.stagingHostnames))
+const liveLinks = computed(() => hostsOf(m.value?.liveHostnames))
 const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 text-sm outline-none focus:border-fg-muted'
 
 const refresh = () => {
@@ -80,8 +90,23 @@ const done = (r: {taskId: string}) => {
   emit('started', r)
 }
 
+// Room on the new server and the database for staging, checked before the first staging.
+const capacity = useQuery({
+  queryKey: computed(() => ['migrations.capacity', m.value?.id]),
+  queryFn: () => trpc.migrations.capacity.query({id: m.value!.id}),
+  enabled: computed(() => m.value?.stage === 'review'),
+})
+const ignoreCapacity = ref(false)
+const tooTight = computed(() => m.value?.stage === 'review' && !!capacity.data.value?.some((c) => c.state === 'bad') && !ignoreCapacity.value)
+
 const stage = useMutation({
-  mutationFn: () => trpc.migrations.stage.mutate({id: m.value!.id, versions: {...picked}}),
+  mutationFn: () =>
+    trpc.migrations.stage.mutate({
+      id: m.value!.id,
+      versions: Object.fromEntries(Object.entries(picked).filter(([, v]) => v && v !== SKIP)),
+      skip: skipped.value.map((c) => c.key),
+      ignoreCapacity: ignoreCapacity.value,
+    }),
   onSuccess: done,
 })
 const verify = useMutation({mutationFn: () => trpc.migrations.verify.mutate({id: m.value!.id}), onSuccess: refresh})
@@ -193,11 +218,24 @@ defineExpose({refresh})
             {{ c.name }}
             <select v-model="picked[c.key]" :class="selectClass" class="mt-1 text-fg">
               <option v-for="v in versions.data.value?.[c.key]?.versions ?? []" :key="v" :value="v">{{ v }}</option>
+              <option v-if="skippable(c)" :value="SKIP">Don't install</option>
             </select>
           </label>
         </div>
+        <p v-if="skipped.length" class="rounded-md border border-border bg-muted/40 p-2 text-xs text-fg-muted">
+          {{ skipped.map((c) => c.name).join(' and ') }} {{ skipped.length === 1 ? "isn't" : "aren't" }} brought along: {{ skipped.length === 1 ? 'its' : 'their' }}
+          address{{ skipped.length === 1 ? '' : 'es' }} stay{{ skipped.length === 1 ? 's' : '' }} on {{ m.source?.name ?? 'the old server' }} as {{ skipped.length === 1 ? 'it is' : 'they are' }}, and
+          {{ skipped.length === 1 ? "it's" : "they're" }} taken off this client. {{ skipped.length === 1 ? 'It' : 'They' }} can be added from Components later.
+        </p>
+        <CapacityChecks
+          v-model:override="ignoreCapacity"
+          class="max-w-2xl"
+          :checks="capacity.data.value"
+          :loading="capacity.isLoading.value"
+          :error="capacity.error.value ? errorMessage(capacity.error.value) : null"
+        />
         <div class="flex flex-wrap gap-2">
-          <Button :disabled="busy || deployable.some((c) => !picked[c.key])" :loading="stage.isPending.value" @click="stage.mutate()">Back up, copy and deploy staging</Button>
+          <Button :disabled="busy || tooTight || deployable.some((c) => !picked[c.key])" :loading="stage.isPending.value" @click="stage.mutate()">Back up, copy and deploy staging</Button>
           <Button variant="ghost" :disabled="busy" @click="ask('cancel')">Cancel the migration…</Button>
         </div>
       </template>

@@ -80,7 +80,7 @@ export type NginxSite = z.infer<typeof NginxSite>
  *   meilisearch  one Meilisearch container (vec-meili) shared by the server's deployments. Each deployment gets its
  *          own key that only reaches its own index. The master key is generated on the server and never leaves it.
  */
-export const SetupStep = z.enum(['updates', 'swap', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local', 'wsl-mirrored'])
+export const SetupStep = z.enum(['updates', 'swap', 'print', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local', 'wsl-mirrored'])
 export type SetupStep = z.infer<typeof SetupStep>
 
 export const SetupCheck = z.object({
@@ -107,6 +107,8 @@ export const DeployedContainer = z.object({
   startedAt: z.string().nullable(),
   /** The container Caddy sends this component's traffic to. Older ones are kept stopped for a rollback. */
   live: z.boolean(),
+  /** A running container's memory use (agents from 0.17.0). */
+  memoryBytes: z.number().optional(),
 })
 export type DeployedContainer = z.infer<typeof DeployedContainer>
 
@@ -130,6 +132,11 @@ export const Inventory = z.object({
   databases: z.array(z.lazy(() => LocalDatabase)).nullable().optional(),
   /** The pg_dump local backups would use ("pg_dump (PostgreSQL) 16.4"), or null when none is installed. From 0.11.0. */
   pgDump: z.string().nullable().optional(),
+  /**
+   * Disk each client's own files take, measured at most hourly (agents from 0.17.0): `clients` by deployment codename
+   * (/opt/vec/deployments and /opt/vec/frontends), `pm2` by pm2 app name (its public, views, sketches, expenses, logs).
+   */
+  usage: z.object({measuredAt: z.string(), clients: z.record(z.string(), z.number()), pm2: z.record(z.string(), z.number())}).optional(),
 })
 export type Inventory = z.infer<typeof Inventory>
 

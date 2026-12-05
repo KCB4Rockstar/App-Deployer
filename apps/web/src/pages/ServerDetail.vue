@@ -26,6 +26,7 @@ import RequestBreakdown from '@/components/RequestBreakdown.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
 import TunnelPanel from '@/components/TunnelPanel.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
+import ServerClients from '@/components/ServerClients.vue'
 
 const props = defineProps<{id: string}>()
 const usageHours = ref<6 | 24 | 168 | 720>(24)
@@ -90,11 +91,16 @@ const remove = useMutation({
 })
 
 /** Local servers don't get Caddy or the shared Meilisearch yet: they're reached through the tunnel, not ports 80/443. */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
+const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
 const setupChecks = computed((): SetupCheck[] | undefined => {
   const all = inv.value?.setup
-  if (s.value?.kind !== 'local' || !all) return all
-  const checks = all.filter((c) => LOCAL_STEPS.has(c.step))
+  if (!all) return all
+  // Agents before 0.17.0 don't know the print service's libraries; show the step waiting for the update.
+  const withPrint = all.some((c) => c.step === 'print')
+    ? all
+    : [...all, {step: 'print' as const, state: 'blocked' as const, detail: 'Needs agent 0.17.0 or later. Update the agent first.'}]
+  if (s.value?.kind !== 'local') return withPrint
+  const checks = withPrint.filter((c) => LOCAL_STEPS.has(c.step))
   // Agents before 0.13.0 don't know the steps containers on a local machine need; show them waiting for the update.
   for (const step of ['caddy-local', 'meilisearch-local'] as const) {
     if (!checks.some((c) => c.step === step)) checks.push({step, state: 'blocked', detail: 'Needs agent 0.13.0 or later. Update the agent first.'})
@@ -175,6 +181,8 @@ const sortedSites = computed(() =>
         <p v-if="!s.heartbeat" class="mt-1 text-lg font-semibold">—</p>
       </div>
     </div>
+
+    <ServerClients v-if="s.agentStatus !== 'never_connected'" class="mb-6" :server-id="s.id" :pm2-clients="pm2Clients" />
 
     <ServerSetup
       v-if="s.agentStatus !== 'never_connected'"

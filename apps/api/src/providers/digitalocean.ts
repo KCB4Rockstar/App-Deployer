@@ -56,6 +56,9 @@ export const digitalocean = {
   account: (token: string) => call<{account: DoAccount}>(token, '/account').then((r) => r.account),
   droplets: (token: string) => all<DoDroplet>(token, '/droplets', 'droplets'),
   databases: (token: string) => all<DoDatabase>(token, '/databases', 'databases'),
+  /** One cluster, with its disk size (storage_size_mib; the plan's own unless extra storage was added). */
+  database: (token: string, id: string) =>
+    call<{database: DoDatabase & {storage_size_mib?: number}}>(token, `/databases/${encodeURIComponent(id)}`).then((r) => r.database),
   domains: (token: string) => all<{name: string}>(token, '/domains', 'domains'),
   records: (token: string, domain: string) =>
     all<DoRecord>(token, `/domains/${encodeURIComponent(domain)}/records`, 'domain_records'),

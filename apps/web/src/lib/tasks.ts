@@ -1,6 +1,6 @@
 import type {CommandArgs} from '@vec/shared'
 
-const SETUP_LABELS: Record<string, string> = {updates: "Updates don't restart apps", swap: 'Swap file', docker: 'Docker', caddy: 'Caddy', meilisearch: 'Meilisearch'}
+const SETUP_LABELS: Record<string, string> = {updates: "Updates don't restart apps", swap: 'Swap file', print: 'Print service libraries', docker: 'Docker', caddy: 'Caddy', meilisearch: 'Meilisearch'}
 
 /** A one-line name for a server task, from its kind and (secret-free) args. */
 export function taskLabel(t: {kind: string; args: CommandArgs | null}) {

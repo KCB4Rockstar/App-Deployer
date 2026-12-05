@@ -2,14 +2,16 @@
 // "On this page": a list of the page's sections, built from its headings, to jump between them on long pages. A right
 // rail on wide screens, a button with a list on narrower ones. Top-level headings (a Card's title, a section's h2)
 // are the main entries; headings inside them, and anything marked data-subsection="Name", are indented under them.
+// An entry that also has data-subsection-href="/path" opens that page instead of scrolling (the server page's clients).
 // It follows what's on screen (data loads in after the page opens) and highlights the section being read.
 import {nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import {useRoute} from 'vue-router'
+import {useRoute, useRouter} from 'vue-router'
 import {ListTree, X} from 'lucide-vue-next'
 
-type Entry = {el: HTMLElement; label: string; level: 1 | 2}
+type Entry = {el: HTMLElement; label: string; level: 1 | 2; href?: string}
 const props = defineProps<{root: HTMLElement | null}>()
 const route = useRoute()
+const router = useRouter()
 const entries = ref<Entry[]>([])
 const active = ref(-1)
 const open = ref(false)
@@ -33,7 +35,7 @@ function scan() {
     if (!label) continue
     const section = sub ? el : (el.closest('section') as HTMLElement | null) ?? el
     const nested = !!section.parentElement?.closest('section')
-    found.push({el: section, label, level: sub || nested ? 2 : 1})
+    found.push({el: section, label, level: sub || nested ? 2 : 1, href: el.getAttribute('data-subsection-href') ?? undefined})
   }
   // The same element twice (a section whose h2 and Card title coincide) shows once.
   entries.value = found.filter((e, i) => found.findIndex((f) => f.el === e.el) === i)
@@ -54,6 +56,7 @@ function onScroll() {
 
 function go(e: Entry) {
   open.value = false
+  if (e.href) return void router.push(e.href)
   const top = e.el.getBoundingClientRect().top + window.scrollY - (window.innerWidth < 768 ? 72 : 20)
   window.scrollTo({top, behavior: 'smooth'})
 }

@@ -424,5 +424,6 @@ func collectInventory(ctx context.Context) Inventory {
 		Tunnel:      collectTunnel(ctx),
 		Databases:   collectDatabases(ctx, pm2),
 		PgDump:      anyPgDumpVersion(ctx, pm2),
+		Usage:       collectUsage(ctx, pm2),
 	}
 }

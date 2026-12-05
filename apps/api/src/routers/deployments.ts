@@ -4,6 +4,8 @@ import {and, desc, eq, inArray} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {Codename, type DeployedContainer} from '@vec/shared'
 import {router, protectedProcedure} from '../trpc.ts'
+import {capacityProblem, deploymentUsage, newClientChecks} from '../deploy/usage.ts'
+import {RESOLVERS, propagation} from '../deploy/propagation.ts'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
@@ -106,6 +108,43 @@ export const deploymentsRouter = router({
       })),
     }
   }),
+
+  /** Whether a server and a database cluster have room for one more client. */
+  capacity: protectedProcedure.input(z.object({serverId: z.string().uuid(), clusterId: z.string().uuid()})).query(async ({input}) => {
+    const [server] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId))
+    if (!server) throw new TRPCError({code: 'NOT_FOUND', message: 'Server not found'})
+    return newClientChecks(server, input.clusterId)
+  }),
+
+  /**
+   * What public DNS resolvers answer for this client's addresses, next to the zone's own answer, to see whether a
+   * changed address (after a move or a migration) has reached everyone yet.
+   */
+  dns: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
+    const links = await db
+      .select({hostnames: schema.deploymentComponents.hostnames})
+      .from(schema.deploymentComponents)
+      .where(eq(schema.deploymentComponents.deploymentId, input.id))
+    const aliases = await db
+      .select({hostname: schema.domainAliases.hostname})
+      .from(schema.domainAliases)
+      .where(eq(schema.domainAliases.deploymentId, input.id))
+    const hosts = [...new Set([...links.flatMap((l) => l.hostnames), ...aliases.map((a) => a.hostname)])].slice(0, 12)
+    const [dep] = await db
+      .select({ip: schema.servers.publicIp, name: schema.servers.name, kind: schema.servers.kind})
+      .from(schema.deployments)
+      .innerJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
+      .where(eq(schema.deployments.id, input.id))
+    return {
+      server: dep ? {name: dep.name, ip: dep.kind === 'local' ? null : dep.ip} : null,
+      resolvers: RESOLVERS.map((r) => ({key: r.key, name: r.name})),
+      hosts: await propagation(hosts),
+      checkedAt: new Date(),
+    }
+  }),
+
+  /** What this client takes on its server: memory, its own files, its database. */
+  usage: protectedProcedure.input(z.object({id: z.string().uuid()})).query(({input}) => deploymentUsage(input.id)),
 
   list: protectedProcedure.query(async () => {
     const rows = await db
@@ -309,6 +348,8 @@ export const deploymentsRouter = router({
         serverId: z.string().uuid(),
         clusterId: z.string().uuid(),
         components: z.array(z.object({key: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)})).min(1),
+        /** Go ahead although the capacity checks say it doesn't fit. */
+        ignoreCapacity: z.boolean().default(false),
       }),
     )
     .mutation(async ({ctx, input}) => {
@@ -332,6 +373,8 @@ export const deploymentsRouter = router({
       if (!zone) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set a base DNS zone in Settings first'})
       const [exists] = await db.select().from(schema.clients).where(eq(schema.clients.codename, input.codename))
       if (exists) throw new TRPCError({code: 'CONFLICT', message: `${input.codename} already exists`})
+      const tight = capacityProblem(await newClientChecks(server, cluster.id))
+      if (tight && !input.ignoreCapacity) throw new TRPCError({code: 'PRECONDITION_FAILED', message: tight})
 
       const allComponents = await db.select().from(schema.components)
       const hostFor = (key: string) => {

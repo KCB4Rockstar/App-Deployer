@@ -22,7 +22,7 @@ var setupScripts embed.FS
 
 // setupOrder is the order steps run in when several are asked for at once.
 // caddy-local and meilisearch-local are the local-machine versions (see hostmode.go).
-var setupOrder = []string{"wsl-mirrored", "updates", "swap", "docker", "caddy", "caddy-local", "meilisearch", "meilisearch-local"}
+var setupOrder = []string{"wsl-mirrored", "updates", "swap", "print", "docker", "caddy", "caddy-local", "meilisearch", "meilisearch-local"}
 
 func isSetupStep(name string) bool {
 	for _, s := range setupOrder {
@@ -36,7 +36,7 @@ func isSetupStep(name string) bool {
 // ---- checks, reported with every inventory
 
 func collectSetup(ctx context.Context) []SetupCheck {
-	checks := []SetupCheck{checkUpdates(), checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "vec-caddy"), checkLocal(ctx, "meilisearch-local", "vec-meili")}
+	checks := []SetupCheck{checkUpdates(), checkSwap(), checkPrint(ctx), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "vec-caddy"), checkLocal(ctx, "meilisearch-local", "vec-meili")}
 	if isWSL() {
 		checks = append(checks, checkMirrored(ctx))
 	}
@@ -110,6 +110,27 @@ func checkUpdates() SetupCheck {
 		return check("updates", "missing", "Automatic updates can restart pm2 or Docker, and every app with them, at a random time of day.")
 	}
 	return check("updates", "done", "")
+}
+
+// printPackages: what the print service's headless browser needs (setup/print.sh installs them). Each may carry
+// Ubuntu 24.04's t64 suffix instead.
+var printPackages = []string{"libgbm1", "libnss3", "libatk1.0-0", "libatk-bridge2.0-0", "libcups2", "libxkbcommon0", "libxcomposite1", "libxdamage1", "libxfixes3", "libxrandr2", "libpango-1.0-0", "libcairo2", "libasound2", "libxshmfence1", "fonts-liberation", "fonts-dejavu-core"}
+
+func checkPrint(ctx context.Context) SetupCheck {
+	installed := func(p string) bool {
+		b, err := run(ctx, 10*time.Second, "dpkg-query", "-W", "-f=${db:Status-Abbrev}", p)
+		return err == nil && strings.HasPrefix(string(b), "ii")
+	}
+	var missing []string
+	for _, p := range printPackages {
+		if !installed(p) && !installed(p+"t64") {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) == 0 {
+		return check("print", "done", "")
+	}
+	return check("print", "missing", fmt.Sprintf("%d of the print service's libraries and fonts aren't installed: %s.", len(missing), strings.Join(missing, ", ")))
 }
 
 func check(step, state string, detail string) SetupCheck {

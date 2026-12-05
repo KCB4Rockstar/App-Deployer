@@ -573,6 +573,12 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 		_ = docker(context.Background(), io.Discard, "rm", "-f", name)
 		return fmt.Errorf("%w; the new container was removed and the old one (if any) keeps serving", err)
 	}
+	if err := checkCustomRoutes(ctx, name, s.Version, out); err != nil {
+		fmt.Fprintf(out, "\n--- last lines of %s ---\n", name)
+		_ = docker(context.Background(), out, "logs", "--tail", "60", name)
+		_ = docker(context.Background(), io.Discard, "rm", "-f", name)
+		return fmt.Errorf("%w; the new container was removed and the old one (if any) keeps serving", err)
+	}
 
 	fmt.Fprintf(out, "\n==> Routing %s to %s\n", strings.Join(s.Hostnames, ", "), name)
 	upstream := fmt.Sprintf("%s:%d", name, apiPort)
@@ -609,6 +615,47 @@ login.WaitDelay = 10 * time.Second // a child that keeps the output open (a daem
 		return fmt.Errorf("registry login: %w", err)
 	}
 	return docker(pctx, out, "--config", dir, "pull", ref)
+}
+
+// Backends up to 0.9.2 load their custom controllers and reports (prints among them) from files they only generate
+// from the database a moment later, so a new container starts without them until it's restarted once (the restart
+// finds the files the first start made). Read what the backend said at startup, and restart it once, before it gets
+// any traffic, if they didn't load.
+const customRoutesFailed = "Error loading custom controllers/reports"
+
+func checkCustomRoutes(ctx context.Context, name, version string, out io.Writer) error {
+	logs := func(since string) string {
+		args := []string{"logs"}
+		if since != "" {
+			args = append(args, "--since", since)
+		}
+		// The message goes to the container's stderr, which `docker logs` writes to its own stderr.
+		lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(lctx, "docker", append(args, name)...)
+		cmd.WaitDelay = 5 * time.Second
+		b, _ := cmd.CombinedOutput()
+		return string(b)
+	}
+	if !strings.Contains(logs(""), customRoutesFailed) {
+		return nil
+	}
+	fmt.Fprintf(out, "\n==> Custom controllers and reports (prints) didn't load at the first start; restarting %s once so they do\n", name)
+	since := time.Now().UTC().Format(time.RFC3339)
+	if err := docker(ctx, out, "restart", "-t", "20", name); err != nil {
+		return fmt.Errorf("restarting it to load the custom controllers: %w", err)
+	}
+	if err := waitHealthy(ctx, name, version, 3*time.Minute, out); err != nil {
+		return fmt.Errorf("after restarting it to load the custom controllers: %w", err)
+	}
+	if strings.Contains(logs(since), customRoutesFailed) {
+		// Then it's one of the client's own controllers that fails to load, not the first start. The rest of the
+		// backend works, as it did under pm2, so the deploy goes on; the backend's log has the error.
+		fmt.Fprintln(out, "! The custom controllers and reports still didn't load after a restart: one of them is probably broken. The backend's log (and server/custom/tempLog.txt in the container) has the error. Carrying on: the rest of the backend works.")
+		return nil
+	}
+	fmt.Fprintln(out, "Custom controllers and reports loaded.")
+	return nil
 }
 
 // waitHealthy polls the container's /healthz until it answers 200 with the expected version.
@@ -791,10 +838,19 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 func collectDeployments(ctx context.Context) []DeployedContainer {
 	cs, _ := managedContainers(ctx, "", "") // none when Docker isn't there; frontends are still listed
 	live := liveUpstreams(ctx)
+	var mem map[string]uint64
+	if len(cs) > 0 {
+		mem = containerMemory(ctx)
+	}
 	out := make([]DeployedContainer, 0, len(cs))
 	for _, c := range cs {
 		code, comp := c.Labels["vec.code"], c.Labels["vec.component"]
+		var m *uint64
+		if n, ok := mem[c.Name]; ok && c.State == "running" {
+			m = &n
+		}
 		out = append(out, DeployedContainer{
+			MemoryBytes: m,
 			Code:      code,
 			Component: comp,
 			Container: c.Name,

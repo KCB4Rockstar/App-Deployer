@@ -6,7 +6,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {ExternalLink, Eye, EyeOff, Pencil, Play, RotateCw, Square, Trash2, Rocket, Undo2, Truck, ScrollText} from 'lucide-vue-next'
 import {openLog} from '@/lib/logs'
 import {trpc, errorMessage} from '@/lib/trpc'
-import {ago, duration} from '@/lib/format'
+import {ago, bytes, duration} from '@/lib/format'
 import {taskLabel, taskTone} from '@/lib/tasks'
 import {useComponentVersions} from '@/lib/versions'
 import VersionChanges from '@/components/VersionChanges.vue'
@@ -21,6 +21,7 @@ import BackupList from '@/components/BackupList.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
 import MigrationPanel from '@/components/MigrationPanel.vue'
 import DomainList from '@/components/DomainList.vue'
+import DnsPropagation from '@/components/DnsPropagation.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
 
@@ -47,10 +48,13 @@ function openRename(current: string) {
 }
 
 const busy = ref(false) // a task is running; set from `tasks` below
+// Where to go once a task that removes this client finishes (a delete, or cancelling its migration).
+const removing = ref<string | null>(null)
 const d = useQuery({
   queryKey: computed(() => ['deployments.get', props.codename]),
   queryFn: () => trpc.deployments.get.query({codename: props.codename}),
-  refetchInterval: (): number => (busy.value ? 3000 : 30_000),
+  // Not while it's being removed: it disappears at the end of that task, and the page leaves once it's done.
+  refetchInterval: (): number | false => (removing.value ? false : busy.value ? 3000 : 30_000),
   retry: false,
 })
 const tasks = useQuery({
@@ -92,15 +96,18 @@ function started(r: {taskId: string}) {
   openTaskId.value = r.taskId
   reload()
 }
-// Where to go once a task that removes this client finishes (a delete, or cancelling its migration).
-const removing = ref<string | null>(null)
 function taskFinished() {
-  reload()
   if (removing.value) {
+    // The client is gone: leave without reloading it, so its page doesn't fail to load on the way out.
     const to = removing.value
     removing.value = null
-    router.push(to)
+    void router.push(to).then(() => {
+      qc.removeQueries({queryKey: ['deployments.get', props.codename]})
+      void qc.invalidateQueries({queryKey: ['deployments.list']})
+    })
+    return
   }
+  reload()
 }
 
 // ---- component actions
@@ -265,6 +272,14 @@ const remove = useMutation({
   },
 })
 
+// What it takes on its server: memory, its own files, its database.
+const usage = useQuery({
+  queryKey: computed(() => ['deployments.usage', d.data.value?.id]),
+  queryFn: () => trpc.deployments.usage.query({id: d.data.value!.id}),
+  enabled: computed(() => !!d.data.value),
+  refetchInterval: 60_000,
+})
+
 const h = computed(() => (health.data.value?.body ?? null) as null | {
   status?: string
   version?: string
@@ -409,6 +424,8 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           @started="started"
         />
 
+        <DnsPropagation :deployment-id="d.data.value.id" />
+
         <Card title="Environment" description="This deployment's own values and the shared ones it inherits. Changes apply at the next deploy." flush scroll>
           <template #actions>
             <Button size="sm" variant="secondary" @click="editing = {key: '', value: '', secret: true}">Add or override</Button>
@@ -524,6 +541,16 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
             <dd class="col-span-2 font-mono text-xs">
               {{ d.data.value.databaseName }}
               <span class="font-sans text-fg-muted">on {{ d.data.value.clusterName ?? (d.data.value.localDatabase ? `${d.data.value.server.name}'s own Postgres` : '—') }}</span>
+            </dd>
+            <dt class="text-fg-muted">Uses</dt>
+            <dd class="col-span-2 text-sm" :title="usage.data.value?.note ?? ''">
+              <template v-if="usage.data.value">
+                <span class="tabular">{{ bytes(usage.data.value.memoryBytes) }}</span> <span class="text-xs text-fg-muted">memory</span> ·
+                <span class="tabular">{{ bytes(usage.data.value.diskBytes) }}</span> <span class="text-xs text-fg-muted">disk</span> ·
+                <span class="tabular">{{ bytes(usage.data.value.databaseBytes) }}</span> <span class="text-xs text-fg-muted">database</span>
+                <span v-if="usage.data.value.note" class="block text-xs text-fg-muted">{{ usage.data.value.note }}</span>
+              </template>
+              <span v-else class="text-xs text-fg-muted">…</span>
             </dd>
             <dt class="text-fg-muted">Running</dt>
             <dd class="col-span-2 space-y-0.5">

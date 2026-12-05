@@ -327,6 +327,7 @@
                   "enum": [
                     "updates",
                     "swap",
+                    "print",
                     "docker",
                     "caddy",
                     "caddy-local",
@@ -395,6 +396,9 @@
                 },
                 "live": {
                   "type": "boolean"
+                },
+                "memoryBytes": {
+                  "type": "number"
                 }
               },
               "required": [
@@ -621,6 +625,38 @@
               "string",
               "null"
             ]
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "measuredAt": {
+                "type": "string"
+              },
+              "clients": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "number"
+                }
+              },
+              "pm2": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "measuredAt",
+              "clients",
+              "pm2"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -784,6 +820,7 @@
                   "enum": [
                     "updates",
                     "swap",
+                    "print",
                     "docker",
                     "caddy",
                     "caddy-local",
