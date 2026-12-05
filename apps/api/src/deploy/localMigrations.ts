@@ -20,7 +20,7 @@ import {backupLocalDatabase, isWindowsApp, windowsNotReady} from './localbackups
 import {nightlyConfig} from './nightly.ts'
 import {compareVersions} from '../agent/release.ts'
 import {loadMigration, recordSkippedStaging, setHostnames, setStage, type StagingOptions, useSettings} from './migrations.ts'
-import {applyLan, disableLan, lanAgentProblem, lanPorts} from './lan.ts'
+import {applyLan, disableLan, lanAgentProblem, lanPorts, suggestedLan} from './lan.ts'
 
 export const LOCAL_MIGRATE_AGENT_SINCE = '0.13.0'
 
@@ -149,6 +149,14 @@ export async function switchOverLocal(job: Job, migrationId: string, by: string)
   const d = await loadDeployment(m.deploymentId)
   await checkAgent(d, m)
   const tunnel = await liveTunnel(m)
+  // Never set (a move prepared before this existed): on by default, on the ports the tunnel shows nginx and pm2 use.
+  if (!d.deployment.lanAccess) {
+    const suggested = await suggestedLan(m)
+    if (suggested && Object.keys(suggested.ports).length) {
+      await db.update(schema.deployments).set({lanAccess: suggested}).where(eq(schema.deployments.id, m.deploymentId))
+      d.deployment.lanAccess = suggested
+    }
+  }
   const lan = d.deployment.lanAccess && Object.keys(lanPorts(d, d.deployment.lanAccess)).length ? d.deployment.lanAccess : null
   if (lan) {
     const problem = lanAgentProblem(d)

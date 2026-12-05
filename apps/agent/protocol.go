@@ -95,6 +95,8 @@ type Inventory struct {
 	Usage       *UsageReport        `json:"usage,omitempty"`  // each client's folder sizes (usage.go)
 	// The machine's private IPv4 addresses, for local network access (lan.go, from 0.18.0).
 	LanAddresses []string `json:"lanAddresses,omitempty"`
+	// Its hostname and whether <hostname>.local is answered (from 0.19.0).
+	LocalName *LocalName `json:"localName,omitempty"`
 }
 
 type DeployedContainer struct {
@@ -169,6 +171,7 @@ type commandArgs struct {
 	CleanupTunnel    *cleanupTunnelSpec     `json:"cleanupLegacyTunnel"`
 	LanAccess        *lanAccessSpec         `json:"lanAccess"`
 	ReadTableSizes   *tableSizesSpec        `json:"readTableSizes"`
+	SetLocalName     *localNameSpec         `json:"setLocalName"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

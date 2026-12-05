@@ -183,6 +183,8 @@ const sortedSites = computed(() =>
       :agent-update-available="s.agentUpdateAvailable"
       :agent-can-self-update="s.agentCanSelfUpdate"
       :local="s.kind === 'local'"
+      :local-name="inv?.localName ?? null"
+      :wsl="!!s.facts?.wsl"
       :manual-update-command="s.manualUpdateCommand"
     />
 

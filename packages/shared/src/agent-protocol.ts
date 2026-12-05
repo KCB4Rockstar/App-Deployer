@@ -139,6 +139,8 @@ export const Inventory = z.object({
   usage: z.object({measuredAt: z.string(), clients: z.record(z.string(), z.number()), pm2: z.record(z.string(), z.number())}).optional(),
   /** The machine's private IPv4 addresses on its network cards, for local network access. From 0.18.0. */
   lanAddresses: z.array(z.string()).optional(),
+  /** The machine's hostname, and whether <hostname>.local is answered on its network (avahi runs). From 0.19.0. */
+  localName: z.object({hostname: z.string(), mdns: z.boolean()}).optional(),
 })
 export type Inventory = z.infer<typeof Inventory>
 
@@ -247,6 +249,7 @@ export const CommandName = z.enum([
   'cleanupLegacyTunnel',
   'lanAccess',
   'readTableSizes',
+  'setLocalName',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -602,6 +605,11 @@ export const CommandArgs = z.object({
   localDatabase: LocalDatabaseCmd.optional(),
   lanAccess: LanAccess.optional(),
   readTableSizes: ReadTableSizes.optional(),
+  /**
+   * setLocalName (agents from 0.19.0): renames the machine if the name differs and makes sure avahi answers
+   * <name>.local on its network (installs it if needed, lets mDNS through ufw). Not on WSL: Windows' name counts there.
+   */
+  setLocalName: z.object({name: z.string().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/)}).optional(),
   /**
    * setControlUrls (agents from 0.8.0): the control plane's addresses, tried in order at each reconnect. Used before
    * the dashboard moves to a new address: the new one first, the current one after it.

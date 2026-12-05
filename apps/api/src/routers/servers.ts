@@ -32,6 +32,8 @@ function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet'
 const SELF_UPDATE_SINCE = '0.2.0'
 /** Agents from 0.8.0 can be given the dashboard's new address before it moves. */
 const CONTROL_URLS_SINCE = '0.8.0'
+/** Agents from 0.19.0 report the machine's name and can give it a .local name. */
+export const LOCAL_NAME_SINCE = '0.19.0'
 const canSelfUpdate = (v: string | null) => !!v && compareVersions(v, SELF_UPDATE_SINCE) >= 0
 
 function updateAvailable(current: string | null, latest: string | null) {
@@ -209,6 +211,26 @@ export const serversRouter = router({
         if (c?.state === 'blocked') throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${step}: ${c.detail}`})
       }
       return startTask(ctx, input.id, 'setup', 'runSetup', {steps})
+    }),
+
+  /**
+   * A local server's name on its site's network: renames the machine (when the name differs) and installs avahi so
+   * people there reach it at <name>.local, for sites without a fixed address. Not on WSL, where it's Windows' name.
+   */
+  setLocalName: protectedProcedure
+    .input(z.object({id: z.string().uuid(), name: z.string().trim().toLowerCase().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, 'letters, digits and dashes, such as varion-vec')}))
+    .mutation(async ({ctx, input}) => {
+      const [row] = await db
+        .select({kind: schema.servers.kind, facts: schema.servers.facts, agentVersion: schema.servers.agentVersion})
+        .from(schema.servers)
+        .where(eq(schema.servers.id, input.id))
+      if (!row) throw new TRPCError({code: 'NOT_FOUND'})
+      if (row.kind !== 'local') throw new TRPCError({code: 'BAD_REQUEST', message: 'Only local servers get a .local name'})
+      if (row.facts?.wsl)
+        throw new TRPCError({code: 'BAD_REQUEST', message: "On WSL the machine's name is Windows' computer name; rename it in Windows instead"})
+      if (compareVersions(row.agentVersion ?? '0', LOCAL_NAME_SINCE) < 0)
+        throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Needs agent ${LOCAL_NAME_SINCE} or later. Update the agent first.`})
+      return startTask(ctx, input.id, 'setup', 'setLocalName', {setLocalName: {name: input.name}})
     }),
 
   /**

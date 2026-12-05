@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Local network access for a client moving to containers on a machine at its site: after the switch-over, Caddy
 // serves the admin and the backend on the same ports of the machine's network that nginx and pm2 used, so people on
-// the site keep their addresses (http://192.168.2.100:1000).
+// the site keep their addresses (http://192.168.2.100:1000, http://varion-vec.local:1000). On by default: settings never
+// saved mean the suggested ones; turned off is saved as no ports.
 import {computed, reactive, ref, watch} from 'vue'
 import {useMutation} from '@tanstack/vue-query'
 import {trpc, errorMessage} from '@/lib/trpc'
@@ -24,18 +25,23 @@ const ports = reactive<Record<string, string>>({})
 // The components that can have a local port: the backend and the admin (a static site).
 const portable = computed(() => props.components.filter((c) => c.kind === 'api' || c.key === 'admin'))
 
+const hasPorts = (s: Settings | null | undefined) => !!s && Object.keys(s.ports).length > 0
+// What's in effect: the saved settings, or (never saved) the suggested ones.
+const current = computed(() => (props.lan.settings ? props.lan.settings : hasPorts(props.lan.suggested) ? props.lan.suggested : null))
+const currentOn = computed(() => hasPorts(current.value))
+
 function load() {
-  const s = props.lan.settings ?? props.lan.suggested
-  on.value = !!props.lan.settings
+  const s = hasPorts(current.value) ? current.value : props.lan.suggested
+  on.value = currentOn.value
   addresses.value = (s?.addresses.length ? s.addresses : props.lan.addresses).join(', ')
   for (const c of portable.value) ports[c.key] = s?.ports[c.key] ? String(s.ports[c.key]) : ''
 }
 watch(() => props.lan, load, {immediate: true, deep: true})
 
 const dirty = computed(() => {
-  const s = props.lan.settings
-  if (!on.value) return !!s
-  if (!s) return true
+  if (on.value !== currentOn.value) return true
+  const s = current.value
+  if (!on.value || !s) return false
   return addresses.value !== s.addresses.join(', ') || portable.value.some((c) => ports[c.key] !== (s.ports[c.key] ? String(s.ports[c.key]) : ''))
 })
 
@@ -52,7 +58,7 @@ const save = useMutation({
     }),
   onSuccess: (r) => emit('saved', r),
 })
-const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boolean)[0] ?? '<address>')
+const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boolean)[0] ?? "<machine's address>")
 </script>
 
 <template>
@@ -76,8 +82,12 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
     </p>
     <div v-if="on" class="mt-2 grid max-w-xl gap-2 sm:grid-cols-3">
       <label class="text-xs text-fg-muted sm:col-span-3">
-        The machine's address{{ lan.addresses.length ? ` (it reports ${lan.addresses.join(', ')})` : '' }}
-        <Input v-model="addresses" mono class="mt-1" placeholder="192.168.2.100" />
+        Addresses people use (optional){{ lan.addresses.length ? `: it reports ${lan.addresses.join(', ')}` : '' }}
+        <Input v-model="addresses" mono class="mt-1" placeholder="192.168.2.100, varion-vec.local" />
+        <span class="mt-1 block">
+          Newer backend and admin releases work at any of the machine's addresses or names (an IP that changes, a .local name), so this
+          is only needed for older ones. A .local name is set on the server's page.
+        </span>
       </label>
       <label v-for="c in portable" :key="c.key" class="text-xs text-fg-muted">
         {{ c.name }} port
@@ -93,7 +103,7 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
       </Button>
       <span v-if="live && on" class="text-xs text-fg-muted">The backend is redeployed at its version so it accepts the local addresses.</span>
     </div>
-    <div v-else-if="live && lan.settings" class="mt-2">
+    <div v-else-if="live && currentOn" class="mt-2">
       <Button size="sm" variant="secondary" :disabled="busy" :loading="save.isPending.value" title="Redeploys the backend at its version and takes the ports again" @click="save.mutate()">
         Apply again
       </Button>

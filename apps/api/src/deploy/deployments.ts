@@ -1,6 +1,6 @@
 // Creating, deploying and removing a client's deployment. Each runs as a job (see jobs.ts) on the deployment's
 // server, so its whole log is in one task.
-import {lanOrigins} from './lan.ts'
+import {lanOn, lanOrigins} from './lan.ts'
 import {randomBytes} from 'node:crypto'
 import {and, eq} from 'drizzle-orm'
 import type {CommandArgs, DeploySpec} from '@vec/shared'
@@ -358,6 +358,8 @@ function frontendOrigins(d: Awaited<ReturnType<typeof loadDeployment>>, env: Rec
   // Its frontends' addresses, and on a machine at the client's site the local network ones (http://<address>:<port>).
   const all = [...d.components.filter((c) => c.component.kind !== 'api').flatMap((c) => c.link.hostnames.map((h) => `https://${h}`)), ...lanOrigins(d)]
   if (all.length) out.CORS_ORIGINS = all.join(',')
+  // Served on the site's network: the backend also accepts a page on its own host at any port (any IP or .local name).
+  if (lanOn(d)) out.CORS_SAME_HOST = 'true'
   for (const c of d.components) {
     const key = ORIGIN_KEYS[c.component.key]
     const first = c.link.hostnames[0]

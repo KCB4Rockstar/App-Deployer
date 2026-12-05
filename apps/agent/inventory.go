@@ -426,5 +426,6 @@ func collectInventory(ctx context.Context) Inventory {
 		PgDump:       anyPgDumpVersion(ctx, pm2),
 		Usage:        collectUsage(ctx, pm2),
 		LanAddresses: lanAddresses(),
+		LocalName:    collectLocalName(ctx),
 	}
 }

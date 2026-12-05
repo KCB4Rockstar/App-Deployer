@@ -330,7 +330,7 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
-	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles", "copyLegacyFiles", "localDatabase", "lanAccess":
+	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles", "copyLegacyFiles", "localDatabase", "lanAccess", "setLocalName":
 		fn, err := deployCommand(ctx, m)
 		if err != nil {
 			sendLive(result(m.ID, err))
@@ -477,6 +477,9 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 	case m.Name == "localDatabase" && m.Args.LocalDatabase != nil:
 		l := *m.Args.LocalDatabase
 		return func(out io.Writer) error { return localDatabase(ctx, l, out) }, nil
+	case m.Name == "setLocalName" && m.Args.SetLocalName != nil:
+		l := *m.Args.SetLocalName
+		return func(out io.Writer) error { return setLocalName(ctx, l, out) }, nil
 	case m.Name == "lanAccess" && m.Args.LanAccess != nil:
 		l := *m.Args.LanAccess
 		return func(out io.Writer) error { return lanAccess(ctx, l, out) }, nil

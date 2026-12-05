@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -560,4 +562,51 @@ func lanAddresses() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ---- the machine's name on the site's network (from 0.19.0)
+
+// LocalName is the machine's hostname and whether <hostname>.local is answered on its network (avahi runs).
+type LocalName struct {
+	Hostname string `json:"hostname"`
+	MDNS     bool   `json:"mdns"`
+}
+
+func collectLocalName(ctx context.Context) *LocalName {
+	h, err := os.Hostname()
+	if err != nil {
+		return nil
+	}
+	active, _ := run(ctx, 5*time.Second, "systemctl", "is-active", "avahi-daemon")
+	return &LocalName{Hostname: h, MDNS: strings.TrimSpace(string(active)) == "active"}
+}
+
+type localNameSpec struct {
+	Name string `json:"name"`
+}
+
+var reMachineName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// setLocalName renames the machine (if the name differs) and makes sure avahi answers <name>.local.
+func setLocalName(ctx context.Context, s localNameSpec, out io.Writer) error {
+	if !reMachineName.MatchString(s.Name) {
+		return errors.New("a name is lowercase letters, digits and hyphens (not first or last), at most 63")
+	}
+	if isWSL() {
+		return errors.New("this machine runs in WSL: its name is Windows' computer name, which Windows answers as <name>.local itself. Rename the computer in Windows' settings instead")
+	}
+	script, err := setupScripts.ReadFile("setup/localname.sh")
+	if err != nil {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "bash", "-s")
+	cmd.WaitDelay = 10 * time.Second
+	cmd.Stdin = strings.NewReader(string(script))
+	cmd.Stdout = out
+	cmd.Stderr = out
+	cmd.Dir = "/"
+	cmd.Env = append(os.Environ(), "VEC_NAME="+s.Name, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	return cmd.Run()
 }

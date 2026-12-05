@@ -12,6 +12,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Modal from '@/components/ui/Modal.vue'
 import CopyBlock from '@/components/ui/CopyBlock.vue'
+import Input from '@/components/ui/Input.vue'
 
 const props = defineProps<{
   serverId: string
@@ -24,6 +25,10 @@ const props = defineProps<{
   manualUpdateCommand: string
   /** A local server: Docker is left out of "Set up everything" and asks first (see installStep). */
   local?: boolean
+  /** A local server's name on its network and whether avahi answers <name>.local (agents from 0.19.0). */
+  localName?: {hostname: string; mdns: boolean} | null
+  /** Windows, running the agent in WSL: the name is Windows' computer name. */
+  wsl?: boolean
 }>()
 
 const STEPS: Record<SetupStep, {label: string; about: string}> = {
@@ -121,6 +126,29 @@ const updateAgent = useMutation({
 })
 const actionError = computed(() => runSetup.error.value ?? updateAgent.error.value)
 
+// ---- the machine's .local name (sites without a fixed address)
+const MACHINE_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
+const nameInput = ref('')
+watch(
+  () => props.localName?.hostname,
+  (h) => (nameInput.value = (h ?? '').toLowerCase()),
+  {immediate: true},
+)
+const wantedName = computed(() => nameInput.value.trim().toLowerCase())
+const renames = computed(() => !!props.localName && wantedName.value !== props.localName.hostname.toLowerCase())
+const nameDone = computed(() => !!props.localName?.mdns && !renames.value)
+function askLocalName() {
+  const n = wantedName.value
+  const msg = renames.value
+    ? `Rename this machine from ${props.localName!.hostname} to ${n}, and answer ${n}.local on its network?\n\nThis changes the machine's hostname (hostnamectl and /etc/hosts) and installs avahi-daemon. Anything on the network that reaches it by its old name stops doing so. No app is restarted.`
+    : `Answer ${n}.local on this machine's network?\n\nThis installs avahi-daemon (and opens UDP 5353 if ufw is on). The machine's name stays ${n}. No app is restarted.`
+  if (confirm(msg)) setLocalName.mutate(n)
+}
+const setLocalName = useMutation({
+  mutationFn: (name: string) => trpc.servers.setLocalName.mutate({id: props.serverId, name}),
+  onSuccess: started,
+})
+
 // ---- task output
 const task = useQuery({
   queryKey: computed(() => ['servers.task', openTaskId.value]),
@@ -211,6 +239,37 @@ const tone = taskTone
       </ul>
       <p v-if="actionError" class="mt-3 text-sm text-bad">{{ errorMessage(actionError) }}</p>
       <p v-else-if="!online && setup" class="mt-3 text-xs text-fg-muted">The agent is offline, so nothing can be installed right now.</p>
+    </Card>
+
+    <Card v-if="local" title="Name on the site's network" description="For sites without a fixed address: people there reach the machine at <name>.local (such as varion-vec.local:1000) through mDNS.">
+      <p v-if="!localName" class="text-sm text-fg-muted">Needs agent 0.19.0 or later, which reports the machine's name. Update the agent first.</p>
+      <template v-else>
+        <p class="text-sm">
+          The machine is named <span class="font-mono">{{ localName.hostname }}</span>.
+          <template v-if="localName.mdns">
+            <CheckCircle2 class="inline size-4 align-text-bottom text-ok" /> It answers
+            <span class="font-mono">{{ localName.hostname.toLowerCase() }}.local</span> on its network.
+          </template>
+          <template v-else-if="wsl"> Windows answers <span class="font-mono">{{ localName.hostname.toLowerCase() }}.local</span> itself on most networks.</template>
+          <template v-else> It doesn't answer a .local name yet (avahi isn't running).</template>
+        </p>
+        <p v-if="wsl" class="mt-2 text-xs text-fg-muted">On Windows the name is the computer's name: rename it in Windows' settings, not here.</p>
+        <div v-else class="mt-3 flex flex-wrap items-center gap-2">
+          <Input v-model="nameInput" mono class="w-56" placeholder="varion-vec" />
+          <span class="font-mono text-sm text-fg-muted">.local</span>
+          <Button
+            size="sm"
+            :variant="nameDone ? 'secondary' : 'primary'"
+            :disabled="!online || !!running || !MACHINE_NAME.test(wantedName) || nameDone"
+            :loading="setLocalName.isPending.value"
+            @click="askLocalName"
+          >
+            {{ nameDone ? 'In use' : renames ? 'Rename and turn on .local' : `Turn on ${wantedName}.local` }}
+          </Button>
+          <span v-if="wantedName && !MACHINE_NAME.test(wantedName)" class="text-xs text-bad">Letters, digits and dashes only.</span>
+        </div>
+        <p v-if="setLocalName.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(setLocalName.error.value) }}</p>
+      </template>
     </Card>
 
     <Card v-if="tasks.data.value?.length" title="Tasks" flush>

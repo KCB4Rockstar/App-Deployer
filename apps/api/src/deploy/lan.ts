@@ -30,10 +30,19 @@ function apiPort(d: Pick<Deployment, 'components'>, s: LanAccessSettings) {
   return api ? lanPorts(d, s)[api.component.key] : undefined
 }
 
-/** Origins the backend must accept (CORS) for frontends opened on the local network: http://<address>:<port>. */
+/** Whether the client is served on its site's network (settings with at least one port it has). */
+export function lanOn(d: Pick<Deployment, 'components' | 'deployment'>) {
+  const s = d.deployment.lanAccess
+  return !!s && Object.keys(lanPorts(d, s)).length > 0
+}
+
+/**
+ * Origins the backend must accept (CORS) for frontends opened on the local network: http://<address>:<port>, for
+ * backends older than CORS_SAME_HOST (which accepts any page on the API's own host, whatever its address or name).
+ */
 export function lanOrigins(d: Pick<Deployment, 'components' | 'deployment'>): string[] {
   const s = d.deployment.lanAccess
-  if (!s) return []
+  if (!s || !lanOn(d)) return []
   const ports = lanPorts(d, s)
   const fronts = d.components.filter((c) => c.component.kind !== 'api' && ports[c.component.key])
   return fronts.flatMap((c) => pageHosts(s).map((h) => `http://${h}:${ports[c.component.key]}`))
@@ -41,7 +50,8 @@ export function lanOrigins(d: Pick<Deployment, 'components' | 'deployment'>): st
 
 /**
  * config.json for the admin opened on the local network: it calls the backend on the same machine's local port.
- * apiUrls maps each address the page may be opened at (window.location.hostname) to the backend there.
+ * lanApiPort (newer admins) makes it use whatever host the page was opened at, so any IP or
+ * .local name works; apiUrls lists the known addresses for older admins.
  */
 function lanSiteConfig(d: Deployment, env: Record<string, string>, s: LanAccessSettings) {
   const port = apiPort(d, s)
@@ -50,6 +60,7 @@ function lanSiteConfig(d: Deployment, env: Record<string, string>, s: LanAccessS
   return {
     apiUrl: `http://${s.addresses[0] ?? '127.0.0.1'}:${port}`,
     apiUrls: JSON.stringify(urls),
+    lanApiPort: String(port),
     adminTitle: env.ADMIN_TITLE || d.client.displayName,
     loginTitle: env.ADMIN_LOGIN_PAGE_TITLE || d.client.displayName,
   }
@@ -66,7 +77,7 @@ export async function applyLan(job: Job, deploymentId: string) {
   const d = await loadDeployment(deploymentId)
   const s = d.deployment.lanAccess
   await job.log('\n### Local network access')
-  if (!s || !Object.keys(lanPorts(d, s)).length) return disableLan(job, deploymentId)
+  if (!s || !lanOn(d)) return disableLan(job, deploymentId)
   const problem = lanAgentProblem(d)
   if (problem) throw new JobError(problem)
   const ports = lanPorts(d, s)
@@ -74,7 +85,7 @@ export async function applyLan(job: Job, deploymentId: string) {
   await job.agent('lanAccess', {lanAccess: {code: d.client.codename, action: 'enable', ports, siteConfig: lanSiteConfig(d, env, s)}}, 3 * 60_000)
   for (const [key, port] of Object.entries(ports)) {
     const name = d.components.find((c) => c.component.key === key)?.component.name ?? key
-    await job.log(`${name}: ${s.addresses.map((a) => `http://${a}:${port}`).join(', ') || `port ${port}`}`)
+    await job.log(`${name}: ${s.addresses.map((a) => `http://${a}:${port}`).join(', ') || `port ${port} on any of the machine's addresses`}`)
   }
 }
 
@@ -96,5 +107,15 @@ export async function suggestedLan(m: {tunnelId: string | null; deploymentId: st
     if (c.component.kind === 'api' && t.backendPort) ports[c.component.key] = t.backendPort
     else if (c.component.key === 'admin' && t.frontendPort && t.frontendPort !== t.backendPort) ports[c.component.key] = t.frontendPort
   }
-  return {ports, addresses: d.server.inventory?.lanAddresses ?? []}
+  return {ports, addresses: suggestedAddresses(d.server.inventory)}
 }
+
+/** The machine's <hostname>.local when avahi answers it, then its private IPs. */
+export function suggestedAddresses(inv: {lanAddresses?: string[]; localName?: {hostname: string; mdns: boolean}} | null | undefined) {
+  const out: string[] = []
+  if (inv?.localName?.mdns && /^[a-z0-9-]+$/i.test(inv.localName.hostname)) out.push(`${inv.localName.hostname.toLowerCase()}.local`)
+  return [...out, ...(inv?.lanAddresses ?? [])]
+}
+
+/** An address people may use: an IPv4 address or a hostname such as varion-vec.local. */
+export const LAN_ADDRESS = /^((\d{1,3}\.){3}\d{1,3}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)$/i

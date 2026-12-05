@@ -9,6 +9,7 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
     case 'agentUpdate':
       return `Update agent to ${a.version ?? '?'}`
     case 'setup':
+      if (a.setLocalName) return `Name the machine ${a.setLocalName.name}.local`
       return `Set up ${(a.steps ?? []).map((s) => SETUP_LABELS[s] ?? s).join(', ')}`
     case 'provision':
       return 'Create database, DNS and first deploy'

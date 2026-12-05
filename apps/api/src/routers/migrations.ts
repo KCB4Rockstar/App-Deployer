@@ -14,7 +14,7 @@ import {serverNotReady, setDeploymentSetting} from '../deploy/deployments.ts'
 import {nameClash, tunnelSettings} from '../deploy/tunnels.ts'
 import {LOCAL_MIGRATE_AGENT_SINCE, stagingTunnelName} from '../deploy/localMigrations.ts'
 import {windowsNotReady} from '../deploy/localbackups.ts'
-import {LAN_AGENT_SINCE, applyLan, lanAgentProblem, suggestedLan} from '../deploy/lan.ts'
+import {LAN_ADDRESS, LAN_AGENT_SINCE, applyLan, lanAgentProblem, suggestedAddresses, suggestedLan} from '../deploy/lan.ts'
 import {connect} from './clusters.ts'
 import {deployComponent, loadDeployment} from '../deploy/deployments.ts'
 import type {LanAccessSettings} from '../db/schema.ts'
@@ -245,7 +245,7 @@ export const migrationsRouter = router({
         ? {
             settings: dep?.lanAccess ?? null,
             suggested: await suggestedLan(m),
-            addresses: target?.inventory?.lanAddresses ?? [],
+            addresses: suggestedAddresses(target?.inventory),
             agentSince: LAN_AGENT_SINCE,
             agentReady: target ? !lanAgentProblem({server: target}) : false,
           }
@@ -345,7 +345,7 @@ export const migrationsRouter = router({
         settings: z
           .object({
             ports: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,30}$/), z.number().int().min(1).max(65535)),
-            addresses: z.array(z.string().regex(/^(\d{1,3}\.){3}\d{1,3}$/, 'an IPv4 address such as 192.168.2.100')).max(10),
+            addresses: z.array(z.string().regex(LAN_ADDRESS, 'an address such as 192.168.2.100 or a name such as varion-vec.local')).max(10),
           })
           .nullable(),
       }),
@@ -360,14 +360,15 @@ export const migrationsRouter = router({
         if (new Set(ports).size !== ports.length) fail('BAD_REQUEST', 'Each component needs its own port')
         const bad = ports.find((p) => !lanPortAllowed(p))
         if (bad) fail('BAD_REQUEST', `Port ${bad} can't be used (SSH, or what the containers use: 3100-3199, 7400, 7700, 7701, 8090)`)
-        if (!s.addresses.length) fail('BAD_REQUEST', "Give the machine's address on the local network")
       }
       const d = await loadDeployment(m.deploymentId)
       if (s && m.stage === 'live') {
         const problem = lanAgentProblem(d)
         if (problem) fail('PRECONDITION_FAILED', problem)
       }
-      await db.update(schema.deployments).set({lanAccess: s satisfies LanAccessSettings | null}).where(eq(schema.deployments.id, m.deploymentId))
+      // Off is kept as no ports, so it isn't mistaken for "never set" (on by default at the switch-over).
+      const stored: LanAccessSettings = s ? {ports: s.ports, addresses: s.addresses.map((a) => a.toLowerCase())} : {ports: {}, addresses: []}
+      await db.update(schema.deployments).set({lanAccess: stored}).where(eq(schema.deployments.id, m.deploymentId))
       await audit(ctx.user, 'migration.lan', `deployment:${m.deploymentId}`, {settings: s}, ctx.ip)
       if (m.stage !== 'live') return {taskId: null}
       const api = d.components.find((c) => c.component.kind === 'api' && c.link.version)
@@ -531,6 +532,9 @@ async function prepareLocal(ctx: Ctx, source: Server, input: {sourceServerId: st
     return {deploymentId: dep!.id, migrationId: m!.id}
   })
   for (const [k, v] of Object.entries(store)) await setDeploymentSetting(deploymentId, k, v.value, v.secret, ctx.user.label)
+  // Served on the site's network by default, on the ports nginx and pm2 use now; it can be turned off before the switch.
+  const lan = await suggestedLan({tunnelId: tunnel!.id, deploymentId})
+  if (lan && Object.keys(lan.ports).length) await db.update(schema.deployments).set({lanAccess: lan}).where(eq(schema.deployments.id, deploymentId))
   await audit(
     ctx.user,
     'migration.prepare',
