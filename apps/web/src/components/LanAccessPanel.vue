@@ -22,8 +22,8 @@ const emit = defineEmits<{saved: [r: {taskId: string | null}]}>()
 const on = ref(false)
 const addresses = ref('')
 const ports = reactive<Record<string, string>>({})
-// The components that can have a local port: the backend and the admin (a static site).
-const portable = computed(() => props.components.filter((c) => c.kind === 'api' || c.key === 'admin'))
+// Every component can have a local port; one left empty stays off the site's network. The backend first.
+const portable = computed(() => [...props.components].sort((a, b) => Number(b.kind === 'api') - Number(a.kind === 'api')))
 
 const hasPorts = (s: Settings | null | undefined) => !!s && Object.keys(s.ports).length > 0
 // What's in effect: the saved settings, or (never saved) the suggested ones.
@@ -73,7 +73,7 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
     <p class="mt-1 text-xs text-fg-muted">
       <template v-if="on">
         {{ live ? 'Caddy serves' : 'At the switch-over, Caddy takes over' }} these ports of the machine's own network from nginx and pm2, so people on the
-        site keep opening <span class="font-mono">http://{{ firstAddress }}:{{ ports.admin || '…' }}</span>, and it works without the internet. nginx's
+        site keep opening <span class="font-mono">http://{{ firstAddress }}:{{ ports.admin || Object.values(ports).find((p) => p.trim()) || '…' }}</span>, and it works without the internet. nginx's
         site on those ports is taken out of use (kept, not deleted) and put back if you switch back to pm2. Every deploy keeps them on the new version.
       </template>
       <template v-else>
@@ -85,13 +85,14 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
         Addresses people use (optional){{ lan.addresses.length ? `: it reports ${lan.addresses.join(', ')}` : '' }}
         <Input v-model="addresses" mono class="mt-1" placeholder="192.168.2.100, varion-vec.local" />
         <span class="mt-1 block">
-          Newer backend and admin releases work at any of the machine's addresses or names (an IP that changes, a .local name), so this
-          is only needed for older ones. A .local name is set on the server's page.
+          Newer backend, admin and inventory assistant releases work at any of the machine's addresses or names (an IP that changes, a
+          .local name), so this is only needed for older ones. A .local name is set on the server's page.
         </span>
       </label>
+      <p class="text-xs text-fg-muted sm:col-span-3">Any component can have its own port; one left empty stays off the site's network.</p>
       <label v-for="c in portable" :key="c.key" class="text-xs text-fg-muted">
         {{ c.name }} port
-        <Input v-model="ports[c.key]" mono inputmode="numeric" class="mt-1" :placeholder="c.kind === 'api' ? '3015' : '1000'" />
+        <Input v-model="ports[c.key]" mono inputmode="numeric" class="mt-1" :placeholder="c.kind === 'api' ? '3015' : c.key === 'admin' ? '1000' : 'off'" />
       </label>
     </div>
     <p v-if="on && !lan.agentReady" class="mt-2 text-xs text-warn">
