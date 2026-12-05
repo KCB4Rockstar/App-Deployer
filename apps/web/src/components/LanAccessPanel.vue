@@ -93,6 +93,11 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
       </Button>
       <span v-if="live && on" class="text-xs text-fg-muted">The backend is redeployed at its version so it accepts the local addresses.</span>
     </div>
+    <div v-else-if="live && lan.settings" class="mt-2">
+      <Button size="sm" variant="secondary" :disabled="busy" :loading="save.isPending.value" title="Redeploys the backend at its version and takes the ports again" @click="save.mutate()">
+        Apply again
+      </Button>
+    </div>
     <p v-if="save.error.value" class="mt-1 text-xs text-bad">{{ errorMessage(save.error.value) }}</p>
   </div>
 </template>
