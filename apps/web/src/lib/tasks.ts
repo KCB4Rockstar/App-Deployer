@@ -39,6 +39,12 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       const r = (a as {localDatabase?: {database: string}}).localDatabase
       return r ? `Restore ${r.database} from a backup` : 'Restore the database from a backup'
     }
+    case 'cleanup': {
+      const c = (a as {serverCleanup?: {dryRun: boolean; apps: unknown[]; sites: unknown[]}}).serverCleanup
+      if (!c) return 'Server cleanup'
+      const what = `${c.apps.length} pm2 app${c.apps.length === 1 ? '' : 's'}, ${c.sites.length} nginx site${c.sites.length === 1 ? '' : 's'}`
+      return c.dryRun ? `Cleanup dry run (${what})` : `Clean up ${what}`
+    }
     case 'domain': {
       const d = (a as {domain?: {hostname: string; action: string}}).domain
       return d ? `${d.action === 'remove' ? 'Remove' : 'Connect'} ${d.hostname}` : 'Custom domain'
@@ -48,7 +54,7 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
   }
 }
 
-const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory', 'tunnel'])
+const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory', 'tunnel', 'cleanup'])
 
 /**
  * Who a task was for: a client's codename, or null for the server's own tasks. Falls back to the codename kept in

@@ -1,0 +1,1 @@
+ALTER TABLE "migrations" ADD COLUMN "source_cleaned_at" timestamp with time zone;

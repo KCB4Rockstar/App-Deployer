@@ -28,6 +28,7 @@ import ErrorHistory from '@/components/ErrorHistory.vue'
 import TunnelPanel from '@/components/TunnelPanel.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
 import ServerClients from '@/components/ServerClients.vue'
+import ServerCleanup from '@/components/ServerCleanup.vue'
 
 const props = defineProps<{id: string}>()
 const usageHours = ref<6 | 24 | 168 | 720>(24)
@@ -114,6 +115,8 @@ const setupChecks = computed((): SetupCheck[] | undefined => {
 /** Which found clients each pm2 app here serves (from DNS + nginx, the same list as the Clients page), by app name. */
 const discovery = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discovery.query({fresh: false})})
 const pm2Clients = computed(() => pm2ClientsOn(discovery.data.value?.result?.clients, props.id, (inv.value?.pm2 ?? []).map((p) => p.name)))
+/** pm2 apps or nginx sites (besides the default) left on the server: what the cleanup card is for. */
+const hasLegacy = computed(() => !!inv.value?.pm2.length || !!inv.value?.nginx.some((x) => !x.file.endsWith('/default')))
 const sortedPm2 = computed(() => [...(inv.value?.pm2 ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
 const sortedSites = computed(() =>
   [...(inv.value?.nginx ?? [])].sort((a, b) => (a.serverNames[0] ?? '').localeCompare(b.serverNames[0] ?? '')),
@@ -195,6 +198,10 @@ const sortedSites = computed(() =>
 
     <div v-if="s.kind === 'local' && s.agentStatus !== 'never_connected'" class="mb-6">
       <LocalDatabases :server-id="s.id" :online="s.connected" />
+    </div>
+
+    <div v-if="hasLegacy" class="mb-6">
+      <ServerCleanup :server-id="s.id" :online="s.connected" />
     </div>
 
     <Card v-if="s.agentStatus !== 'never_connected'" class="mb-6" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">

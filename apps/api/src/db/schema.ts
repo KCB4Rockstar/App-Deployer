@@ -396,6 +396,8 @@ export const migrations = pgTable('migrations', {
   stoppedSearch: text('stopped_search').array(),
   /** How staging was made: a full copy, a light one (lightTables' rows left out), or skipped. Null before staging. */
   stagingMode: text('staging_mode').$type<'full' | 'light' | 'skip'>(),
+  /** When the server cleanup removed the old pm2 app (archived its folder): switching back is no longer possible. */
+  sourceCleanedAt: timestamp('source_cleaned_at', {withTimezone: true}),
   /** Tables whose rows the light staging copy left out ("schema.table"). */
   lightTables: text('light_tables').array(),
   /** Staging skipped: the versions chosen for the switch-over, since nothing was deployed yet. */

@@ -172,6 +172,7 @@ type commandArgs struct {
 	LanAccess        *lanAccessSpec         `json:"lanAccess"`
 	ReadTableSizes   *tableSizesSpec        `json:"readTableSizes"`
 	SetLocalName     *localNameSpec         `json:"setLocalName"`
+	ServerCleanup    *serverCleanupSpec     `json:"serverCleanup"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

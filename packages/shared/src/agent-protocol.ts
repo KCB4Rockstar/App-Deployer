@@ -250,6 +250,7 @@ export const CommandName = z.enum([
   'lanAccess',
   'readTableSizes',
   'setLocalName',
+  'serverCleanup',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -597,6 +598,18 @@ export const CommandArgs = z.object({
    * Windows scheduled task, and what the old installer made in its folder), once the agent's tunnel serves its names.
    */
   cleanupLegacyTunnel: z.object({unit: z.string().regex(/^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$/)}).optional(),
+  /**
+   * serverCleanup (agents from 0.20.0): once a server's clients run in containers, removes the stopped old pm2 apps
+   * (each folder packed into /opt/vec/archive, checked, then deleted; keepFiles leaves it), takes the named nginx sites
+   * out of use, and stops pm2 and nginx at boot once nothing is left for them. dryRun reports it all and changes nothing.
+   */
+  serverCleanup: z
+    .object({
+      dryRun: z.boolean(),
+      apps: z.array(z.object({name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/), windows: z.boolean(), keepFiles: z.boolean()})),
+      sites: z.array(z.string().regex(/^\/etc\/nginx\/(sites-enabled|conf\.d)\/[^/]+$/)),
+    })
+    .optional(),
   localBackup: LocalBackup.optional(),
   uploadLocalBackup: UploadLocalBackup.optional(),
   readLiveLog: ReadLiveLog.optional(),
