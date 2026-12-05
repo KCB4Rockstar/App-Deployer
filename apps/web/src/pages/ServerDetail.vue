@@ -185,6 +185,7 @@ const sortedSites = computed(() =>
       :local="s.kind === 'local'"
       :local-name="inv?.localName ?? null"
       :wsl="!!s.facts?.wsl"
+      :print-needed="s.printNeeded"
       :manual-update-command="s.manualUpdateCommand"
     />
 

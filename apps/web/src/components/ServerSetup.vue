@@ -29,6 +29,8 @@ const props = defineProps<{
   localName?: {hostname: string; mdns: boolean} | null
   /** Windows, running the agent in WSL: the name is Windows' computer name. */
   wsl?: boolean
+  /** A backend runs on pm2 here. Without one the print libraries aren't needed: containers have them in their image. */
+  printNeeded?: boolean
 }>()
 
 const STEPS: Record<SetupStep, {label: string; about: string}> = {
@@ -76,7 +78,11 @@ const tasks = useQuery({
   refetchInterval: (q) => (q.state.data?.some((t) => t.status === 'running') ? 2000 : 15_000),
 })
 const running = computed(() => tasks.data.value?.find((t) => t.status === 'running') ?? null)
-const pending = computed(() => props.setup?.filter((c) => c.state === 'missing' && !(props.local && LOCAL_ON_REQUEST.has(c.step))) ?? [])
+/** A missing step that isn't needed here: the print libraries with no backend on pm2. */
+const notNeeded = (c: SetupCheck) => c.step === 'print' && c.state === 'missing' && !props.printNeeded
+const pending = computed(
+  () => props.setup?.filter((c) => c.state === 'missing' && !notNeeded(c) && !(props.local && LOCAL_ON_REQUEST.has(c.step))) ?? [],
+)
 // On a machine at a client's site, Docker adds its own networks (172.17.0.0/16 and up). If the site's network or VPN
 // uses those addresses, the machine can stop reaching them, which can include how it's reached remotely.
 function installStep(step: SetupStep) {
@@ -222,10 +228,17 @@ const tone = taskTone
           <CircleDashed v-else class="mt-0.5 size-4 shrink-0 text-warn" />
           <div class="min-w-0 flex-1">
             <p class="text-sm font-medium">{{ STEPS[c.step].label }}</p>
-            <p class="text-xs text-fg-muted">{{ c.state === 'done' ? STEPS[c.step].about : c.detail || STEPS[c.step].about }}</p>
+            <p v-if="notNeeded(c)" class="text-xs text-fg-muted">
+              Not needed here: no backend runs on pm2 on this server, and backends in containers have these in their image.
+              Install it only if a backend will run on pm2 here.
+            </p>
+            <p v-else class="text-xs text-fg-muted">{{ c.state === 'done' ? STEPS[c.step].about : c.detail || STEPS[c.step].about }}</p>
           </div>
           <Badge v-if="c.state === 'done'" tone="ok" title="This machine already has it, whether set up here or before. Nothing to do.">in place</Badge>
           <Badge v-else-if="c.state === 'blocked'">not possible yet</Badge>
+          <Button v-else-if="notNeeded(c)" size="sm" variant="ghost" :disabled="!online || !!running" @click="installStep(c.step)">
+            Install anyway
+          </Button>
           <Button
             v-else
             size="sm"
