@@ -176,11 +176,16 @@ export async function createRelease(r: string, branch: string, expectHead: strin
   if (!commit.body) throw ghError('Reading the branch head', commit.status, commit.body)
   const tree = []
   for (const [path, lock] of [['package.json', false], ['package-lock.json', true]] as const) {
-    const f = await gh<{content: string}>(`/repos/${r}/contents/${path}?ref=${head}`, token)
+    // Through the blob API: the contents API leaves out the contents of files over 1 MB (admin's package-lock.json).
+    const f = await gh<{sha: string}>(`/repos/${r}/contents/${path}?ref=${head}`, token)
     if (f.status === 404 && lock) continue
     if (f.status !== 200 || !f.body) throw ghError(`Reading ${path}`, f.status, f.body)
-    const text = Buffer.from(f.body.content, 'base64').toString('utf8')
-    tree.push({path, mode: '100644', type: 'blob', content: setVersion(text, version, lock)})
+    const blob = await gh<{content: string; encoding: string}>(`/repos/${r}/git/blobs/${f.body.sha}`, token)
+    if (blob.status !== 200 || !blob.body) throw ghError(`Reading ${path}`, blob.status, blob.body)
+    const text = Buffer.from(blob.body.content, blob.body.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8')
+    const made = await gh<{sha: string}>(`/repos/${r}/git/blobs`, token, {method: 'POST', body: {content: setVersion(text, version, lock), encoding: 'utf-8'}})
+    if (made.status !== 201 || !made.body) throw ghError(`Writing ${path}`, made.status, made.body)
+    tree.push({path, mode: '100644', type: 'blob', sha: made.body.sha})
   }
   const newTree = await gh<{sha: string}>(`/repos/${r}/git/trees`, token, {method: 'POST', body: {base_tree: commit.body.tree.sha, tree}})
   if (newTree.status !== 201 || !newTree.body) throw ghError('Writing the version bump', newTree.status, newTree.body)
