@@ -389,6 +389,8 @@ export const migrations = pgTable('migrations', {
   verifiedBy: text('verified_by'),
   verifiedAt: timestamp('verified_at', {withTimezone: true}),
   switchedAt: timestamp('switched_at', {withTimezone: true}),
+  /** Set once someone dismissed the finished migration: its card moves to the bottom of the client's page. */
+  dismissedAt: timestamp('dismissed_at', {withTimezone: true}),
   createdBy: text('created_by'),
   createdAt: createdAt(),
 })

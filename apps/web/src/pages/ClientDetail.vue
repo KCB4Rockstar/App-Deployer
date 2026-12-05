@@ -272,6 +272,14 @@ const remove = useMutation({
   },
 })
 
+// Its migration from pm2, if any (the panel loads the same query): dismissed once finished, it moves to the bottom.
+const migration = useQuery({
+  queryKey: computed(() => ['migrations.get', d.data.value?.id]),
+  queryFn: () => trpc.migrations.get.query({deploymentId: d.data.value!.id}),
+  enabled: computed(() => !!d.data.value),
+})
+const migrationDismissed = computed(() => migration.data.value?.stage === 'live' && !!migration.data.value.dismissedAt)
+
 // What it takes on its server: memory, its own files, its database.
 const usage = useQuery({
   queryKey: computed(() => ['deployments.usage', d.data.value?.id]),
@@ -313,6 +321,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
     <div class="grid gap-6 lg:grid-cols-3">
       <div class="space-y-6 lg:col-span-2">
         <MigrationPanel
+          v-if="!migrationDismissed"
           :deployment-id="d.data.value.id"
           :codename="d.data.value.client.codename"
           :components="d.data.value.components"
@@ -505,6 +514,17 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         <Card title="Requests" description="Last 24 hours, from the server's access log.">
           <RequestUsage :hours="24" :client="d.data.value.client.codename" compact />
         </Card>
+
+        <!-- A finished migration that was dismissed: kept here at the bottom (switching back is still in it). -->
+        <MigrationPanel
+          v-if="migrationDismissed"
+          :deployment-id="d.data.value.id"
+          :codename="d.data.value.client.codename"
+          :components="d.data.value.components"
+          :busy="!!running || !d.data.value.server.online"
+          @started="started"
+          @cancelled="(r) => ((removing = '/migrations'), started(r))"
+        />
       </div>
 
       <div class="space-y-6">

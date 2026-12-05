@@ -239,6 +239,14 @@ export const migrationsRouter = router({
     }
   }),
 
+  /** Moves a switched-over migration's card to the bottom of the client's page (or back to the top). */
+  dismiss: protectedProcedure.input(z.object({id: z.string().uuid(), dismissed: z.boolean()})).mutation(async ({ctx, input}) => {
+    const m = await migrationOrThrow(input.id)
+    if (input.dismissed && m.stage !== 'live') fail('PRECONDITION_FAILED', 'Only a migration that has switched over can be dismissed')
+    await db.update(schema.migrations).set({dismissedAt: input.dismissed ? new Date() : null}).where(eq(schema.migrations.id, m.id))
+    await audit(ctx.user, input.dismissed ? 'migration.dismiss' : 'migration.undismiss', `deployment:${m.deploymentId}`, null, ctx.ip)
+  }),
+
   /** Stops the old pm2 Meilisearch on the source server once nothing running there uses it; switching back starts it. */
   stopOldSearch: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const m = await migrationOrThrow(input.id)

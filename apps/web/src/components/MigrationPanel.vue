@@ -109,6 +109,13 @@ const stage = useMutation({
     }),
   onSuccess: done,
 })
+// A finished migration can be put away: its card goes to the bottom of the client's page, for good (or until brought back).
+const dismissed = computed(() => m.value?.stage === 'live' && !!m.value.dismissedAt)
+const dismiss = useMutation({
+  mutationFn: (v: boolean) => trpc.migrations.dismiss.mutate({id: m.value!.id, dismissed: v}),
+  onSuccess: refresh,
+})
+
 const verify = useMutation({mutationFn: () => trpc.migrations.verify.mutate({id: m.value!.id}), onSuccess: refresh})
 const cancel = useMutation({
   mutationFn: () => trpc.migrations.cancel.mutate({id: m.value!.id, confirm: confirmText.value}),
@@ -168,6 +175,16 @@ defineExpose({refresh})
   <Card v-if="m" :title="m.stage === 'live' ? 'Migrated from pm2' : 'Migration from pm2'" flush>
     <template #actions>
       <span class="text-xs text-fg-muted">pm2 app <span class="font-mono">{{ m.pm2Name }}</span> on {{ m.source?.name ?? 'a deleted server' }}</span>
+      <Button
+        v-if="m.stage === 'live'"
+        size="sm"
+        variant="ghost"
+        :loading="dismiss.isPending.value"
+        :title="dismissed ? 'Show this card at the top of the page again' : 'Move this card to the bottom of the page, for good'"
+        @click="dismiss.mutate(!dismissed)"
+      >
+        {{ dismissed ? 'Move to top' : 'Dismiss' }}
+      </Button>
     </template>
 
     <ol class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-sm">
