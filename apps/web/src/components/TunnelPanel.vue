@@ -76,10 +76,10 @@ const adopt = useMutation({
   mutationFn: (unit: string) => trpc.tunnels.adopt.mutate({serverId: props.serverId, unit}),
   onSuccess: (r) => done({taskId: r.taskId}),
 })
-function confirmAdopt(l: {unit: string; name: string; frontendPort: number | null; backendPort: number | null}) {
+function confirmAdopt(l: {unit: string; name: string; frontendPort: number | null; backendPort: number | null; windows?: boolean}) {
   if (
     confirm(
-      `Take over ${l.name}? The agent stops ${l.unit} and publishes the same names itself (front end :${l.frontendPort ?? 1000}, API :${l.backendPort ?? 3015}). The site is unreachable for a few seconds while it switches.`,
+      `Take over ${l.name}? The agent stops ${l.windows ? `the Windows scheduled task ${l.unit} (disabled, not deleted)` : l.unit} and publishes the same names itself (front end :${l.frontendPort ?? 1000}, API :${l.backendPort ?? 3015}). The site is unreachable for a few seconds while it switches.`,
     )
   )
     adopt.mutate(l.unit)
@@ -165,6 +165,7 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
           <li v-for="l in notTakenOver" :key="l.unit" class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
             <span class="font-medium">{{ l.name }}</span>
             <span class="font-mono text-xs text-fg-muted">{{ l.unit }}</span>
+            <Badge v-if="l.windows">Windows task</Badge>
             <span class="tabular text-xs text-fg-muted">:{{ l.frontendPort ?? '?' }} / :{{ l.backendPort ?? '?' }}</span>
             <Badge :tone="l.active ? 'ok' : 'neutral'">{{ l.active ? 'running' : 'stopped' }}</Badge>
             <Button size="sm" variant="secondary" class="ml-auto" :disabled="!online || !d.agentReady || !d.tokenSet || busy" :loading="adopt.isPending.value && adopt.variables.value === l.unit" @click="confirmAdopt(l)">

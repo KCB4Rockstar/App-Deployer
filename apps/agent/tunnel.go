@@ -73,6 +73,8 @@ type LegacyTunnel struct {
 	FrontendPort *int   `json:"frontendPort"`
 	BackendPort  *int   `json:"backendPort"`
 	Active       bool   `json:"active"`
+	// Windows: a VarionTunnel-<name> scheduled task on Windows (see wintunnel.go); Unit is the task's name.
+	Windows bool `json:"windows,omitempty"`
 }
 
 type TunnelStatus struct {
@@ -100,7 +102,7 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 		}
 	}
 	for _, u := range s.Adopt {
-		if !reLegacyUnit.MatchString(u) {
+		if !reLegacyUnit.MatchString(u) && !reWinTunnelTask.MatchString(u) {
 			return fmt.Errorf("invalid unit %q", u)
 		}
 	}
@@ -129,7 +131,13 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 	}
 
 	for _, u := range s.Adopt {
-		extra, err := legacyExtraProxies(u)
+		var extra []string
+		var err error
+		if reWinTunnelTask.MatchString(u) {
+			extra, err = windowsLegacyExtra(ctx, u)
+		} else {
+			extra, err = legacyExtraProxies(u)
+		}
 		if err != nil {
 			return fmt.Errorf("couldn't check what %s publishes, so it wasn't taken over: %w", u, err)
 		}
@@ -138,6 +146,14 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 		}
 	}
 	for _, u := range s.Adopt {
+		if reWinTunnelTask.MatchString(u) {
+			fmt.Fprintf(out, "Taking over Windows' scheduled task %s: stopping and disabling it, not deleting it (its names move to vec-tunnel).\n", u)
+			if err := stopWindowsTunnel(ctx, u); err != nil {
+				return fmt.Errorf("couldn't stop %s: %w", u, err)
+			}
+			fmt.Fprintf(out, "To go back to it later: remove the name here, then on Windows run Enable-ScheduledTask %s and Start-ScheduledTask %s.\n", u, u)
+			continue
+		}
 		fmt.Fprintf(out, "Taking over %s: stopping and disabling it (its names move to vec-tunnel).\n", u)
 		if _, err := run(ctx, 60*time.Second, "systemctl", "disable", "--now", u); err != nil {
 			return fmt.Errorf("couldn't stop %s: %w", u, err)
@@ -445,7 +461,7 @@ func legacyTunnels(ctx context.Context) []LegacyTunnel {
 		}
 		out = append(out, t)
 	}
-	return out
+	return append(out, windowsLegacyTunnels(ctx)...)
 }
 
 // legacyPorts reads the local ports of <name> (front end) and <name>api (backend) from an frpc.toml.
@@ -603,6 +619,11 @@ func legacyExtraProxies(unit string) ([]string, error) {
 	if conf == "" {
 		return nil, fmt.Errorf("couldn't find the config %s runs", unit)
 	}
+	return configExtraProxies(conf, name)
+}
+
+// configExtraProxies lists what an frpc config publishes besides <name>-web and <name>-api.
+func configExtraProxies(conf, name string) ([]string, error) {
 	c, err := os.ReadFile(conf)
 	if err != nil {
 		return nil, err

@@ -497,6 +497,9 @@
                     },
                     "active": {
                       "type": "boolean"
+                    },
+                    "windows": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -1301,7 +1304,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "pattern": "^varion-tunnel-[a-z0-9-]{1,60}$"
+                      "pattern": "^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$"
                     }
                   }
                 },

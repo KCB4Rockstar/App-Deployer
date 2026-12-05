@@ -153,11 +153,11 @@ export const tunnelsRouter = router({
   }),
 
   /**
-   * Takes over a tunnel installed by hand (varion-tunnel-<name>): records its name and ports, then the agent stops the
+   * Takes over a tunnel installed by hand (varion-tunnel-<name>, or the Windows task VarionTunnel-<name>): records its name and ports, then the agent stops the
    * old unit and publishes the same names from vec-tunnel. The site is unreachable for the few seconds in between.
    */
   adopt: protectedProcedure
-    .input(z.object({serverId: z.string().uuid(), unit: z.string().regex(/^varion-tunnel-[a-z0-9-]{1,60}$/), client: Codename.optional()}))
+    .input(z.object({serverId: z.string().uuid(), unit: z.string().regex(/^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$/), client: Codename.optional()}))
     .mutation(async ({ctx, input}) => {
       const [server] = await db.select({inventory: schema.servers.inventory}).from(schema.servers).where(eq(schema.servers.id, input.serverId))
       const legacy = server?.inventory?.tunnel?.legacy.find((l) => l.unit === input.unit)

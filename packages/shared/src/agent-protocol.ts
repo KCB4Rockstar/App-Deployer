@@ -174,6 +174,8 @@ export const TunnelStatus = z.object({
       frontendPort: z.number().int().nullable(),
       backendPort: z.number().int().nullable(),
       active: z.boolean(),
+      /** A Windows scheduled task VarionTunnel-<name> (install.ps1 -Install), seen from WSL (agents from 0.16.1). */
+      windows: z.boolean().optional(),
     }),
   ),
 })
@@ -437,7 +439,7 @@ export type RequestStats = z.infer<typeof RequestStats>
  * applyTunnel (agents from 0.10.0): makes vec-tunnel publish exactly these proxies. Installs frpc first if it isn't
  * there or is another version: frp's release archive from GitHub, which must match `sha256` (frp's published checksum
  * for this server's architecture). `adopt` names older
- * varion-tunnel-<name> units to stop and disable first, so their names can move to vec-tunnel. No proxies: vec-tunnel
+ * varion-tunnel-<name> units (or, inside WSL, Windows scheduled tasks VarionTunnel-<name>) to stop and disable first, so their names can move to vec-tunnel. No proxies: vec-tunnel
  * is stopped and removed.
  */
 export const TunnelName = z.string().regex(/^[a-z0-9]([a-z0-9-]{0,58}[a-z0-9])?$/)
@@ -454,7 +456,7 @@ export const ApplyTunnel = z.object({
       localPort: z.number().int().min(1).max(65535),
     }),
   ),
-  adopt: z.array(z.string().regex(/^varion-tunnel-[a-z0-9-]{1,60}$/)),
+  adopt: z.array(z.string().regex(/^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$/)),
 })
 export type ApplyTunnel = z.infer<typeof ApplyTunnel>
 
