@@ -6,6 +6,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {RefreshCw, KeyRound, Pencil, Trash2, ScrollText} from 'lucide-vue-next'
 import {openLog} from '@/lib/logs'
 import {trpc, errorMessage} from '@/lib/trpc'
+import {pm2ClientsOn} from '@/lib/pm2Clients'
 import {ago, bytes, duration, pct} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
 import OsIcon from '@/components/OsIcon.vue'
@@ -112,20 +113,7 @@ const setupChecks = computed((): SetupCheck[] | undefined => {
 
 /** Which found clients each pm2 app here serves (from DNS + nginx, the same list as the Clients page), by app name. */
 const discovery = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discovery.query({fresh: false})})
-const pm2Clients = computed(() => {
-  const m = new Map<string, string[]>()
-  for (const c of discovery.data.value?.result?.clients ?? [])
-    for (const h of c.hostnames) {
-      if (h.serverId !== props.id || !h.pm2) continue
-      const list = m.get(h.pm2.name) ?? []
-      if (!list.includes(c.codename)) m.set(h.pm2.name, [...list, c.codename])
-    }
-  // An app nginx doesn't reach (stopped, or an old copy) still belongs to the client of the same name with an address here.
-  for (const p of inv.value?.pm2 ?? [])
-    if (!m.has(p.name) && discovery.data.value?.result?.clients.some((c) => c.codename === p.name && c.hostnames.some((h) => h.serverId === props.id)))
-      m.set(p.name, [p.name])
-  return m
-})
+const pm2Clients = computed(() => pm2ClientsOn(discovery.data.value?.result?.clients, props.id, (inv.value?.pm2 ?? []).map((p) => p.name)))
 const sortedPm2 = computed(() => [...(inv.value?.pm2 ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
 const sortedSites = computed(() =>
   [...(inv.value?.nginx ?? [])].sort((a, b) => (a.serverNames[0] ?? '').localeCompare(b.serverNames[0] ?? '')),

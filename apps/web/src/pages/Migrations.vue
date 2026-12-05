@@ -5,6 +5,7 @@ import {useRoute, useRouter} from 'vue-router'
 import {useMutation, useQuery} from '@tanstack/vue-query'
 import {ArrowRightLeft} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
+import {pm2ClientsOn} from '@/lib/pm2Clients'
 import PageHeader from '@/components/PageHeader.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -66,6 +67,13 @@ const prepare = useMutation({
     }),
   onSuccess: (r) => router.push({name: 'client', params: {codename: r.codename}}),
 })
+// Each pm2 app's found client (its page on the Clients list), per source server.
+const discovery = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discovery.query({fresh: false})})
+function clientPageOf(serverId: string, pm2Names: string[], name: string) {
+  const found = pm2ClientsOn(discovery.data.value?.result?.clients, serverId, pm2Names).get(name)
+  return found?.length === 1 ? `/clients/found/${found[0]}` : null
+}
+
 // Opened from a pm2 client's page (?server=<id>&app=<pm2 name>): start that app's migration straight away.
 const route = useRoute()
 watch(
@@ -118,7 +126,13 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
         <tbody>
           <tr v-for="a in s.apps" :key="a.pm2Name" class="border-b border-border last:border-0">
             <td class="px-4 py-2 font-mono text-xs">
-              {{ a.pm2Name }}<span v-if="a.port" class="text-fg-muted"> :{{ a.port }}</span>
+              <RouterLink
+                v-if="clientPageOf(s.id, s.apps.map((x) => x.pm2Name), a.pm2Name)"
+                :to="clientPageOf(s.id, s.apps.map((x) => x.pm2Name), a.pm2Name)!"
+                class="hover:underline"
+                :title="`Open ${a.pm2Name}'s client page`"
+                >{{ a.pm2Name }}</RouterLink
+              ><template v-else>{{ a.pm2Name }}</template><span v-if="a.port" class="text-fg-muted"> :{{ a.port }}</span>
               <Badge v-if="a.windows" class="ml-1.5 font-sans">Windows</Badge>
             </td>
             <td class="px-3 py-2"><Badge :tone="a.status === 'online' ? 'ok' : 'warn'">{{ a.status }}</Badge></td>
