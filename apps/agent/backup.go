@@ -36,7 +36,7 @@ type backupSpec struct {
 var (
 	reDBHost    = regexp.MustCompile(`^[A-Za-z0-9.-]+$`)
 	reDBName    = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
-	reDBUser    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
+	reDBUser    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,62}$`) // hyphens too (DigitalOcean allows them); never first, so never an option
 	reSpacesURL = regexp.MustCompile(`^https://[a-z0-9.-]+\.digitaloceanspaces\.com/`)
 )
 

@@ -12,6 +12,22 @@ export type BackupReason = (typeof schema.backups.$inferInsert)['reason']
 
 export const BACKUP_AGENT_SINCE = '0.5.1'
 export const RESTORE_AGENT_SINCE = '0.6.1'
+/** Agents before this refuse database user names with a hyphen in them. */
+export const HYPHEN_USER_AGENT_SINCE = '0.17.1'
+
+/** Says plainly that the agent needs updating, instead of letting it fail with "bad database or user name". */
+async function checkUserNameAgent(job: Job, username: string) {
+  if (!username.includes('-')) return
+  const [server] = await db
+    .select({name: schema.servers.name, agentVersion: schema.servers.agentVersion})
+    .from(schema.servers)
+    .where(eq(schema.servers.id, job.serverId))
+  if (server && compareVersions(server.agentVersion ?? '0', HYPHEN_USER_AGENT_SINCE) < 0)
+    throw new JobError(
+      `The database user name has a hyphen in it, which agents before ${HYPHEN_USER_AGENT_SINCE} refuse. Update the agent on ${server.name} (its page has the button), then try again.`,
+    )
+}
+
 const PART_SIZE = 16 * 1024 * 1024
 const MAX_PARTS = 1000 // 16 GB
 const UPLOAD_HOURS = 6
@@ -49,6 +65,7 @@ export async function backupDeployment(
   for (const k of ['DB2_HOST', 'DB2_PORT', 'DB2_DATABASE', 'DB2_USERNAME', 'DB2_PASSWORD'])
     if (!env[k]) throw new JobError(`${k} is missing from the deployment's settings`)
 
+  await checkUserNameAgent(job, env.DB2_USERNAME!)
   await job.log(`\n### Backup of ${d.deployment.databaseName} (${reason})`)
   const key = `${target.prefix}/${code}/${code}-${stamp()}-${reason}.dump`
   const [row] = await db
@@ -204,6 +221,7 @@ export async function restoreInto(
   const target = await backupTarget()
   if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
   const owner = env.DB2_USERNAME!
+  await checkUserNameAgent(job, owner)
   await createRestoreCopy(clusterId, owner, database, job.log)
   try {
     await job.agent(
