@@ -439,7 +439,8 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <template #actions>
             <Button size="sm" variant="secondary" @click="editing = {key: '', value: '', secret: true}">Add or override</Button>
           </template>
-          <table class="w-full text-sm">
+          <!-- Wide enough that names and values stay readable; on a phone the card scrolls sideways. -->
+          <table class="w-full min-w-[40rem] text-sm">
             <tbody>
               <tr v-if="editing" class="border-b border-border bg-muted/40">
                 <td class="px-4 py-2"><Input v-model="editing.key" placeholder="KEY_NAME" mono /></td>
@@ -456,7 +457,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                   <Badge v-if="s.source === 'shared'" class="ml-1">shared</Badge>
                   <Badge v-else-if="s.managed" class="ml-1">managed</Badge>
                 </td>
-                <td class="px-4 py-2 font-mono text-xs break-all">
+                <td class="min-w-48 px-4 py-2 font-mono text-xs break-all">
                   <template v-if="!s.secret">{{ s.value }}</template>
                   <template v-else-if="revealed[s.key] !== undefined">{{ revealed[s.key] }}</template>
                   <span v-else class="text-fg-muted">••••••••</span>

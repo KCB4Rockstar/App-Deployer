@@ -163,7 +163,7 @@ const restore = useMutation({
           </td>
           <td class="px-3 py-2 whitespace-nowrap">{{ trigger(b.reason) }}</td>
           <td class="min-w-48 px-3 py-2 break-words">{{ describe(b) ?? '—' }}</td>
-          <td class="px-3 py-2 text-xs break-all text-fg-muted">{{ b.requestedBy ?? '—' }}</td>
+          <td class="px-3 py-2 text-xs whitespace-nowrap text-fg-muted">{{ b.requestedBy ?? '—' }}</td>
           <td class="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
             <Badge v-if="b.status === 'running'" tone="warn">in progress</Badge>
             <template v-else>{{ bytes(b.sizeBytes) }}</template>

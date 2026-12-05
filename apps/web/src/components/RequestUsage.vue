@@ -97,7 +97,7 @@ const busier = (r: {perMinute: number; lastHourPerMinute: number}) => r.perMinut
     </div>
 
     <div v-if="d.top.length && table" class="-mx-4 overflow-x-auto">
-      <table class="w-full text-sm">
+      <table class="w-full text-sm [&_td:not(:first-child)]:whitespace-nowrap [&_th]:whitespace-nowrap">
         <thead class="border-y border-border text-left text-xs text-fg-muted">
           <tr>
             <th class="px-4 py-2 font-medium">{{ client ? 'Hostname' : 'Client' }}</th>
