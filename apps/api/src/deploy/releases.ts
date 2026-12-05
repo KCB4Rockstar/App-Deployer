@@ -189,6 +189,8 @@ export async function createRelease(r: string, branch: string, expectHead: strin
   if (newCommit.status !== 201 || !newCommit.body) throw ghError('Making the release commit', newCommit.status, newCommit.body)
   const moved = await gh(`/repos/${r}/git/refs/heads/${encodeURIComponent(branch)}`, token, {method: 'PATCH', body: {sha: newCommit.body.sha, force: false}})
   if (moved.status !== 200) throw ghError(`Adding the release commit to ${branch}`, moved.status, moved.body)
+  releasedAt.set(r, Date.now())
+  buildCache.delete(r)
   const tag = await gh(`/repos/${r}/git/refs`, token, {method: 'POST', body: {ref: `refs/tags/v${version}`, sha: newCommit.body.sha}})
   if (tag.status !== 201) throw ghError(`Tagging v${version} (the release commit is on ${branch}; tag it by hand)`, tag.status, tag.body)
   const rel = await gh<{html_url: string}>(`/repos/${r}/releases`, token, {
@@ -197,6 +199,102 @@ export async function createRelease(r: string, branch: string, expectHead: strin
   })
   if (rel.status !== 201 || !rel.body) throw ghError(`Publishing the release notes (v${version} is tagged and building)`, rel.status, rel.body)
   return {url: rel.body.html_url, sha: newCommit.body.sha.slice(0, 7)}
+}
+
+export type Build = {
+  id: number
+  /** The tag (v1.2.3) or branch it built. */
+  ref: string
+  /** A tag build publishes the image when it passes; a branch build only checks. */
+  publishes: boolean
+  sha: string
+  title: string
+  status: 'queued' | 'running' | 'passed' | 'failed' | 'cancelled' | 'skipped'
+  startedAt: string | null
+  updatedAt: string
+  url: string
+  /** While running: the step it's on, and how far through the steps it is. */
+  step: {name: string; done: number; total: number} | null
+  /** When failed: the step that failed. */
+  failedStep: string | null
+}
+
+type GhRun = {
+  id: number
+  head_branch: string | null
+  head_sha: string
+  event: string
+  display_title: string
+  status: string
+  conclusion: string | null
+  run_started_at: string | null
+  updated_at: string
+  html_url: string
+}
+type GhJobs = {jobs: {status: string; conclusion: string | null; steps?: {name: string; status: string; conclusion: string | null; number: number}[]}[]}
+
+function buildStatus(r: GhRun): Build['status'] {
+  if (r.status !== 'completed') return r.status === 'in_progress' ? 'running' : 'queued'
+  return r.conclusion === 'success' ? 'passed' : r.conclusion === 'cancelled' ? 'cancelled' : r.conclusion === 'skipped' ? 'skipped' : 'failed'
+}
+
+const buildCache = new Map<string, {at: number; value: {builds: Build[]; error: string | null}}>()
+const releasedAt = new Map<string, number>()
+
+/**
+ * The latest runs of a repo's image workflow (.github/workflows/image.yml): what's building, what passed, what failed
+ * and at which step. Needs the token to have Actions: read. Cached briefly; less briefly when nothing is running.
+ */
+export async function imageBuilds(r: string, token: string, limit = 5): Promise<{builds: Build[]; error: string | null}> {
+  const hit = buildCache.get(r)
+  // Short while something builds, or just after a release (its run takes a few seconds to appear).
+  const busy = hit?.value.builds.some((b) => b.status === 'running' || b.status === 'queued') || Date.now() - (releasedAt.get(r) ?? 0) < 120_000
+  if (hit && Date.now() - hit.at < (busy ? 5_000 : 30_000)) return hit.value
+  const res = await gh<{workflow_runs: GhRun[]}>(`/repos/${r}/actions/workflows/image.yml/runs?per_page=${limit}&exclude_pull_requests=true`, token)
+  if (res.status !== 200 || !res.body) {
+    const msg = (res.body as {message?: string} | null)?.message
+    const value = {
+      builds: [],
+      error:
+        res.status === 403 || res.status === 404
+          ? `Can't read the image builds of ${r} (GitHub answered ${res.status}). The token needs Actions: read on this repo.`
+          : `Reading the image builds of ${r}: GitHub answered ${res.status}${msg ? ` (${msg})` : ''}.`,
+    }
+    buildCache.set(r, {at: Date.now(), value})
+    return value
+  }
+  const builds = await Promise.all(
+    res.body.workflow_runs.map(async (run): Promise<Build> => {
+      const status = buildStatus(run)
+      const b: Build = {
+        id: run.id,
+        ref: run.head_branch ?? '',
+        publishes: /^v\d+\.\d+\.\d+$/.test(run.head_branch ?? ''),
+        sha: run.head_sha.slice(0, 7),
+        title: run.display_title.split('\n')[0]!.slice(0, 200),
+        status,
+        startedAt: run.run_started_at,
+        updatedAt: run.updated_at,
+        url: run.html_url,
+        step: null,
+        failedStep: null,
+      }
+      // The step it's on (running) or the one that broke (failed): one more call, only for those.
+      if (status === 'running' || status === 'failed') {
+        const jobs = await gh<GhJobs>(`/repos/${r}/actions/runs/${run.id}/jobs?per_page=10`, token)
+        const steps = (jobs.body?.jobs ?? []).flatMap((j) => j.steps ?? [])
+        if (status === 'running' && steps.length) {
+          const now = steps.find((s) => s.status === 'in_progress') ?? steps.find((s) => s.status !== 'completed')
+          b.step = {name: now?.name ?? 'Starting', done: steps.filter((s) => s.status === 'completed').length, total: steps.length}
+        }
+        if (status === 'failed') b.failedStep = steps.find((s) => s.conclusion === 'failure')?.name ?? null
+      }
+      return b
+    }),
+  )
+  const value = {builds, error: null}
+  buildCache.set(r, {at: Date.now(), value})
+  return value
 }
 
 export {githubToken}

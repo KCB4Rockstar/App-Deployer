@@ -344,13 +344,13 @@ export async function refreshBackend(job: Job, deploymentId: string, why: string
 }
 
 /** The backend setting that names each frontend's address; the backend allows browser calls (CORS) from these. */
-const ORIGIN_KEYS: Record<string, string> = {admin: 'ADMIN_URI', 'inventory-assistant': 'VIA_URI', csr: 'CSR_URI'}
+const ORIGIN_KEYS: Record<string, string> = {admin: 'ADMIN_URI', 'inventory-assistant': 'VIA_URI'}
 
 /**
  * The frontend addresses a backend is deployed with, taken from where each frontend is actually served. A stored
  * value is kept when it's one of the frontend's hostnames (a custom domain, say); otherwise the first hostname is
  * used, which covers a frontend added later and a migration's staging names. CORS_ORIGINS lists every frontend
- * hostname, custom domains included; backends from 0.9.2 read it, older ones only know the three single values.
+ * hostname, custom domains included; backends from 0.9.2 read it, older ones only know the single values (ADMIN_URI, VIA_URI).
  */
 function frontendOrigins(d: Awaited<ReturnType<typeof loadDeployment>>, env: Record<string, string>) {
   const out: Record<string, string> = {}

@@ -4,7 +4,7 @@ import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
-import {createRelease, githubToken, nextVersion, releaseBase, repoRelease, type RepoRelease} from '../deploy/releases.ts'
+import {createRelease, githubToken, imageBuilds, nextVersion, releaseBase, repoRelease, type RepoRelease} from '../deploy/releases.ts'
 
 const Version = z.string().regex(/^\d+\.\d+\.\d+$/, 'A version like 1.2.3')
 let cache: {at: number; value: RepoRelease[]} | null = null
@@ -32,6 +32,21 @@ export const releasesRouter = router({
       token: o.token,
       repos: o.repos.map((r) => ({...r, base: 'latest' in r ? releaseBase(r) : null})),
     }
+  }),
+
+  /** Each repo's latest image builds (GitHub Actions runs of image.yml): running, passed or failed, with links. */
+  builds: protectedProcedure.query(async () => {
+    const token = await githubToken()
+    if (!token) return {token: false as const, repos: []}
+    const comps = await db.select().from(schema.components).orderBy(asc(schema.components.sort))
+    const repos = await Promise.all(
+      comps.map(async (c) => ({
+        key: c.key,
+        actionsUrl: `https://github.com/${c.repo}/actions/workflows/image.yml`,
+        ...(await imageBuilds(c.repo, token).catch((e: Error) => ({builds: [], error: e.message}))),
+      })),
+    )
+    return {token: true as const, repos}
   }),
 
   create: protectedProcedure

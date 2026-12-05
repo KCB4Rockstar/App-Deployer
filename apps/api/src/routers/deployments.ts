@@ -32,7 +32,7 @@ import {
 import {backupTarget} from '../deploy/spaces.ts'
 import {compareVersions} from '../agent/release.ts'
 
-/** Components the dashboard can deploy (each also needs an image). csr joins once its repo has a release pipeline. */
+/** Components the dashboard can deploy (each also needs an image). */
 const DEPLOYABLE = new Set(['backend', 'admin', 'inventory-assistant'])
 
 type Ctx = {user: {id: string; email: string; label: string}; ip: string}

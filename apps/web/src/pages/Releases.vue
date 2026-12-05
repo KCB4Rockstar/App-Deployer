@@ -12,6 +12,7 @@ import Empty from '@/components/ui/Empty.vue'
 import Modal from '@/components/ui/Modal.vue'
 import Field from '@/components/ui/Field.vue'
 import Input from '@/components/ui/Input.vue'
+import ImageBuild from '@/components/ImageBuild.vue'
 
 type Bump = 'major' | 'minor' | 'patch'
 const qc = useQueryClient()
@@ -23,6 +24,18 @@ async function reload() {
   fresh.value = false
 }
 type Repo = NonNullable<typeof q.data.value>['repos'][number]
+
+// ---- image builds (GitHub Actions): checked often while one runs or a release was just made, else once a minute
+const justReleased = ref(0)
+const builds = useQuery({
+  queryKey: ['releases.builds'],
+  queryFn: () => trpc.releases.builds.query(),
+  refetchInterval: (query): number => {
+    const running = query.state.data?.repos.some((r) => r.builds.some((b) => b.status === 'running' || b.status === 'queued'))
+    return running || Date.now() - justReleased.value < 120_000 ? 5_000 : 60_000
+  },
+})
+const buildsOf = (key: string) => builds.data.value?.repos.find((r) => r.key === key)
 
 const backendLatest = computed(() => {
   const b = q.data.value?.repos.find((r) => r.key === 'backend')
@@ -63,9 +76,15 @@ const create = useMutation({
       requiresBackend: r.kind === 'spa' && /^\d+\.\d+\.\d+$/.test(form.value.requires.trim()) ? form.value.requires.trim() : null,
     })
   },
-  onSuccess: () => qc.invalidateQueries({queryKey: ['releases.list']}),
+  onSuccess: () => {
+    justReleased.value = Date.now()
+    void qc.invalidateQueries({queryKey: ['releases.list']})
+    void qc.invalidateQueries({queryKey: ['releases.builds']})
+  },
 })
 const done = computed(() => create.data.value)
+/** The build of the release just made, once GitHub has started it. */
+const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(releasing.value.key)?.builds.find((b) => b.ref === `v${done.value!.version}`) : undefined))
 </script>
 
 <template>
@@ -78,7 +97,7 @@ const done = computed(() => create.data.value)
 
   <p v-if="q.error.value" class="text-sm text-bad">{{ errorMessage(q.error.value) }}</p>
   <Card v-else-if="q.data.value && !q.data.value.token">
-    <Empty title="No GitHub token yet" body="Releases are read from and made on GitHub. Add a fine-grained token with Contents: read and write on the component repos in Settings → Deploy." />
+    <Empty title="No GitHub token yet" body="Releases are read from and made on GitHub. Add a fine-grained token with Contents: read and write and Actions: read on the component repos in Settings → Deploy." />
     <div class="mt-3 text-center"><RouterLink :to="{name: 'settings', params: {tab: 'deploy'}}" class="text-sm underline">Open Settings → Deploy</RouterLink></div>
   </Card>
 
@@ -127,6 +146,17 @@ const done = computed(() => create.data.value)
           </ul>
           <a v-if="r.compareUrl" :href="r.compareUrl" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs underline">Full diff on GitHub<ExternalLink class="size-3" /></a>
         </template>
+        <div v-if="buildsOf(r.key)" class="pt-1">
+          <div class="mb-1 flex items-center gap-2">
+            <span class="text-xs font-medium text-fg-muted">Image builds</span>
+            <a :href="buildsOf(r.key)!.actionsUrl" target="_blank" rel="noopener" class="ml-auto inline-flex items-center gap-1 text-xs underline">All builds on GitHub<ExternalLink class="size-3" /></a>
+          </div>
+          <p v-if="buildsOf(r.key)!.error" class="text-xs text-warn">{{ buildsOf(r.key)!.error }}</p>
+          <p v-else-if="!buildsOf(r.key)!.builds.length" class="text-xs text-fg-muted">No builds yet.</p>
+          <div v-else class="divide-y divide-border rounded border border-border">
+            <ImageBuild v-for="b in buildsOf(r.key)!.builds.slice(0, 3)" :key="b.id" :build="b" />
+          </div>
+        </div>
       </div>
     </Card>
     <p v-if="q.isLoading.value" class="text-sm text-fg-muted">Reading the repos on GitHub…</p>
@@ -136,9 +166,13 @@ const done = computed(() => create.data.value)
     <template v-if="releasing && 'commits' in releasing">
       <div v-if="done" class="space-y-3 text-sm">
         <p>
-          <Badge tone="ok">v{{ done.version }}</Badge> is tagged on {{ done.branch }} (commit <span class="font-mono">{{ done.sha }}</span>). The image workflow is building it now; once it
+          <Badge tone="ok">v{{ done.version }}</Badge> is tagged on {{ done.branch }} (commit <span class="font-mono">{{ done.sha }}</span>). The image workflow builds it now; once it
           passes, the version shows up in deploys and Rollouts.
         </p>
+        <div class="rounded border border-border">
+          <ImageBuild v-if="doneBuild" :build="doneBuild" />
+          <p v-else class="px-3 py-2 text-xs text-fg-muted">Waiting for GitHub to start the build…</p>
+        </div>
         <a :href="done.url" target="_blank" rel="noopener" class="inline-flex items-center gap-1 underline">The release on GitHub<ExternalLink class="size-3" /></a>
         <div class="flex justify-end"><Button variant="secondary" @click="releasing = null">Close</Button></div>
       </div>
