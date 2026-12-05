@@ -336,7 +336,7 @@ func putLanServer(ctx context.Context, code, component string, port int, state *
 		return fmt.Errorf("caddy admin API: %w", err)
 	}
 	if status >= 300 {
-		return fmt.Errorf("caddy couldn't listen on port %d (%d): %s", port, status, strings.TrimSpace(string(b)))
+		return fmt.Errorf("caddy couldn't listen on port %d (%d): %s%s", port, status, strings.TrimSpace(string(b)), portHolders(port))
 	}
 	return nil
 }
@@ -379,17 +379,36 @@ func removeLanServer(ctx context.Context, port int, out io.Writer) {
 	fmt.Fprintf(out, "Caddy no longer listens on port %d\n", port)
 }
 
-// waitPortFree waits for whatever listened on the port to let go (nginx's old workers after a reload).
+// waitPortFree waits for whatever listened on the port to let go (nginx's old workers after a reload). It tries to
+// bind the port the way Caddy will (every address, IPv4 and IPv6): connecting to 127.0.0.1 misses a listener on the
+// IPv6 side only (nginx's `listen [::]:1000` is IPv6-only) or on one address of the machine.
 func waitPortFree(port int, wait time.Duration) error {
 	deadline := time.Now().Add(wait)
-	for canConnect("127.0.0.1", port) {
+	for !canBind(port) {
 		if time.Now().After(deadline) {
-			who, _ := run(context.Background(), 5*time.Second, "ss", "-ltnpH", "sport = :"+strconv.Itoa(port))
-			return fmt.Errorf("port %d is still in use, so Caddy can't take it over:\n%s", port, strings.TrimSpace(string(who)))
+			return fmt.Errorf("port %d is still in use, so Caddy can't take it over.%s", port, portHolders(port))
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	return nil
+}
+
+func canBind(port int) bool {
+	l, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+	if err != nil {
+		return false
+	}
+	l.Close()
+	return true
+}
+
+// portHolders says what listens on the port, from ss (with the program's name), for an error message.
+func portHolders(port int) string {
+	who, _ := run(context.Background(), 5*time.Second, "ss", "-ltnpH", "sport = :"+strconv.Itoa(port))
+	if s := strings.TrimSpace(string(who)); s != "" {
+		return " Listening there now:\n" + s
+	}
+	return ""
 }
 
 // listenPort is the port of an nginx listen directive: "1000", "1000 default_server", "[::]:1000", "0.0.0.0:1000 ssl".
