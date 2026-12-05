@@ -161,6 +161,7 @@ type commandArgs struct {
 	RemoveComponent  *removeComponentSpec   `json:"removeComponent"`
 	CopyLegacyFiles  *copyLegacyFilesSpec   `json:"copyLegacyFiles"`
 	LocalDatabase    *localDatabaseSpec     `json:"localDatabase"`
+	CleanupTunnel    *cleanupTunnelSpec     `json:"cleanupLegacyTunnel"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

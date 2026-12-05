@@ -395,6 +395,14 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		spec := *m.Args.ApplyTunnel
 		log.Info("applying tunnel", "names", len(spec.Proxies), "adopt", spec.Adopt)
 		startTask(m.ID, log, func(out io.Writer) error { return applyTunnel(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
+	case "cleanupLegacyTunnel":
+		if m.Args.CleanupTunnel == nil {
+			sendLive(result(m.ID, errors.New("cleanupLegacyTunnel without its arguments")))
+			return
+		}
+		spec := *m.Args.CleanupTunnel
+		log.Info("removing an old tunnel", "unit", spec.Unit)
+		startTask(m.ID, log, func(out io.Writer) error { return cleanupLegacyTunnel(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
 	case "localBackup":
 		if m.Args.LocalBackup == nil {
 			sendLive(result(m.ID, errors.New("localBackup without its arguments")))

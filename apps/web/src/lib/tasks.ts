@@ -27,9 +27,11 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       return m ? `Move from ${m.from} to ${m.to}` : 'Move to another server'
     }
     case 'tunnel': {
+      const c = (a as {cleanupLegacyTunnel?: {unit: string}}).cleanupLegacyTunnel
+      if (c) return `Remove the old tunnel ${c.unit.replace(/^(varion-tunnel|VarionTunnel)-/, '')}`
       const t = (a as {applyTunnel?: {proxies: unknown[]; adopt: string[]}}).applyTunnel
       if (!t) return 'Tunnel'
-      if (t.adopt.length) return `Take over ${t.adopt.map((u) => u.replace(/^varion-tunnel-/, '')).join(', ')} into the tunnel`
+      if (t.adopt.length) return `Take over ${t.adopt.map((u) => u.replace(/^(varion-tunnel|VarionTunnel)-/, '')).join(', ')} into the tunnel`
       return t.proxies.length ? `Tunnel: publish ${t.proxies.length / 2} name${t.proxies.length === 2 ? '' : 's'}` : 'Tunnel: stop publishing'
     }
     case 'restore': {

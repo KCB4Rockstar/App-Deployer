@@ -603,10 +603,18 @@ func refreshWSLTargets(ctx context.Context) {
 // legacyExtraProxies lists what a hand-installed tunnel publishes besides <name>-web and <name>-api (for example SSH
 // or remote desktop added by hand). Taking over would drop those, which could cut off remote access, so it's refused.
 func legacyExtraProxies(unit string) ([]string, error) {
-	name := strings.TrimPrefix(unit, "varion-tunnel-")
-	b, err := os.ReadFile("/etc/systemd/system/" + unit + ".service")
+	conf, err := legacyUnitConfig(unit)
 	if err != nil {
 		return nil, err
+	}
+	return configExtraProxies(conf, strings.TrimPrefix(unit, "varion-tunnel-"))
+}
+
+// legacyUnitConfig is the frpc config a varion-tunnel-<name> unit runs (its ExecStart's -c).
+func legacyUnitConfig(unit string) (string, error) {
+	b, err := os.ReadFile("/etc/systemd/system/" + unit + ".service")
+	if err != nil {
+		return "", err
 	}
 	var conf string
 	for _, line := range strings.Split(string(b), "\n") {
@@ -617,9 +625,9 @@ func legacyExtraProxies(unit string) ([]string, error) {
 		}
 	}
 	if conf == "" {
-		return nil, fmt.Errorf("couldn't find the config %s runs", unit)
+		return "", fmt.Errorf("couldn't find the config %s runs", unit)
 	}
-	return configExtraProxies(conf, name)
+	return conf, nil
 }
 
 // configExtraProxies lists what an frpc config publishes besides <name>-web and <name>-api.

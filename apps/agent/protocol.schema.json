@@ -770,7 +770,8 @@
               "readLiveLog",
               "removeComponent",
               "copyLegacyFiles",
-              "localDatabase"
+              "localDatabase",
+              "cleanupLegacyTunnel"
             ]
           },
           "args": {
@@ -1316,6 +1317,19 @@
                   "token",
                   "proxies",
                   "adopt"
+                ],
+                "additionalProperties": false
+              },
+              "cleanupLegacyTunnel": {
+                "type": "object",
+                "properties": {
+                  "unit": {
+                    "type": "string",
+                    "pattern": "^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$"
+                  }
+                },
+                "required": [
+                  "unit"
                 ],
                 "additionalProperties": false
               },

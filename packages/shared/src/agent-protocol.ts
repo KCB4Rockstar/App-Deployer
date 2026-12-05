@@ -235,6 +235,7 @@ export const CommandName = z.enum([
   'removeComponent',
   'copyLegacyFiles',
   'localDatabase',
+  'cleanupLegacyTunnel',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -546,6 +547,11 @@ export const CommandArgs = z.object({
   unpackFiles: UnpackFiles.optional(),
   readErrorLogs: ReadErrorLogs.optional(),
   applyTunnel: ApplyTunnel.optional(),
+  /**
+   * cleanupLegacyTunnel (agents from 0.16.2): removes a hand-installed tunnel that was taken over (its systemd unit or
+   * Windows scheduled task, and what the old installer made in its folder), once the agent's tunnel serves its names.
+   */
+  cleanupLegacyTunnel: z.object({unit: z.string().regex(/^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$/)}).optional(),
   localBackup: LocalBackup.optional(),
   uploadLocalBackup: UploadLocalBackup.optional(),
   readLiveLog: ReadLiveLog.optional(),

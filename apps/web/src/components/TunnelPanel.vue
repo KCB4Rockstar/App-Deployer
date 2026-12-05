@@ -85,9 +85,24 @@ function confirmAdopt(l: {unit: string; name: string; frontendPort: number | nul
     adopt.mutate(l.unit)
 }
 
-const busy = computed(() => add.isPending.value || remove.isPending.value || apply.isPending.value || adopt.isPending.value)
-const actionError = computed(() => remove.error.value ?? apply.error.value ?? adopt.error.value)
+const removeOld = useMutation({
+  mutationFn: (unit: string) => trpc.tunnels.removeOld.mutate({serverId: props.serverId, unit}),
+  onSuccess: (r) => done({taskId: r.taskId}),
+})
+function confirmRemoveOld(l: {unit: string; name: string; windows?: boolean}) {
+  if (
+    confirm(
+      `Remove the old install of ${l.name}? This deletes ${l.windows ? `the Windows scheduled task ${l.unit}` : `the ${l.unit} service`} and what the old installer made in its folder: its configs (which hold the tunnel token), logs, frpc and token file. The installer's scripts are kept. The agent's tunnel keeps serving ${l.name}; this can't be undone, but the name can always be published again from here.`,
+    )
+  )
+    removeOld.mutate(l.unit)
+}
+
+const busy = computed(() => add.isPending.value || remove.isPending.value || apply.isPending.value || adopt.isPending.value || removeOld.isPending.value)
+const actionError = computed(() => remove.error.value ?? apply.error.value ?? adopt.error.value ?? removeOld.error.value)
 const notTakenOver = computed(() => d.value?.legacy.filter((l) => !l.known || l.active) ?? [])
+/** Taken over: the old service is stopped, but its install is still on the machine. */
+const leftBehind = computed(() => d.value?.legacy.filter((l) => l.known && !l.active) ?? [])
 
 type Proxy = {status: string; error: string} | null
 function tone(p: Proxy): 'ok' | 'warn' | 'bad' | 'neutral' {
@@ -175,6 +190,33 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
         </ul>
         <p class="border-t border-border px-3 py-2 text-xs text-fg-muted">
           Taking over moves the name to the agent's own tunnel, so it shows and is managed here. The old service is stopped and disabled, not deleted.
+        </p>
+      </div>
+
+      <div v-if="leftBehind.length" class="rounded-md border border-border">
+        <p class="border-b border-border px-3 py-2 text-xs font-medium">Taken over, old install still here</p>
+        <ul class="divide-y divide-border">
+          <li v-for="l in leftBehind" :key="l.unit" class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+            <span class="font-medium">{{ l.name }}</span>
+            <span class="font-mono text-xs text-fg-muted">{{ l.unit }}</span>
+            <Badge v-if="l.windows">Windows task</Badge>
+            <Badge>disabled</Badge>
+            <Button
+              size="sm"
+              variant="danger"
+              class="ml-auto"
+              :disabled="!online || !d.cleanupAgentReady || !l.cleanupReady || busy"
+              :title="!d.cleanupAgentReady ? 'Needs agent 0.16.2 or later' : !l.cleanupReady ? `The agent's tunnel isn't serving ${l.name} yet` : undefined"
+              :loading="removeOld.isPending.value && removeOld.variables.value === l.unit"
+              @click="confirmRemoveOld(l)"
+            >
+              Remove old install
+            </Button>
+          </li>
+        </ul>
+        <p class="border-t border-border px-3 py-2 text-xs text-fg-muted">
+          Removes the old service or Windows task and its configs (which hold the tunnel token), logs and frpc, so re-running the old installer can't start a second
+          tunnel. Only once the agent's tunnel is serving the name.
         </p>
       </div>
 

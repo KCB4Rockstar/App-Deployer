@@ -10,6 +10,7 @@ import {audit} from '../audit.ts'
 import {isConnected} from '../agent/hub.ts'
 import {removeShared, setShared} from '../deploy/settings.ts'
 import {compareVersions} from '../agent/release.ts'
+import {startAgentTask} from '../agent/tasks.ts'
 import {
   FRP_VERSION,
   TUNNEL_AGENT_SINCE,
@@ -24,6 +25,9 @@ import {
 } from '../deploy/tunnels.ts'
 
 const Port = z.number().int().min(1).max(65535)
+/** Removing a taken-over tunnel's old install (its service or Windows task, and the installer's generated files). */
+const CLEANUP_AGENT_SINCE = '0.16.2'
+const LegacyUnit = z.string().regex(/^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$/)
 
 /** Applies right away when the agent is there; otherwise the change waits for the next Apply. */
 async function tryApply(serverId: string, requestedBy: string, adopt?: string[]) {
@@ -86,7 +90,13 @@ export const tunnelsRouter = router({
         const hosts = tunnelHosts(r.name, settings.domain)
         return {...r, hosts, web: proxy(`${r.name}-web`), api: proxy(`${r.name}-api`)}
       }),
-      legacy: (status?.legacy ?? []).map((l) => ({...l, hosts: tunnelHosts(l.name, settings.domain), known: known.has(l.name)})),
+      legacy: (status?.legacy ?? []).map((l) => {
+        const isKnown = known.has(l.name)
+        // Taken over and the agent's tunnel serves both names: the old install can go.
+        const serving = proxy(`${l.name}-web`)?.status === 'running' && proxy(`${l.name}-api`)?.status === 'running'
+        return {...l, hosts: tunnelHosts(l.name, settings.domain), known: isKnown, cleanupReady: isKnown && !l.active && serving}
+      }),
+      cleanupAgentReady: !!server.agentVersion && compareVersions(server.agentVersion, CLEANUP_AGENT_SINCE) >= 0,
     }
   }),
 
@@ -185,4 +195,33 @@ export const tunnelsRouter = router({
       const {taskId} = await applyTunnels(input.serverId, {requestedBy: ctx.user.label, adopt: [input.unit]})
       return {taskId}
     }),
+
+  /**
+   * Removes the old install of a tunnel that was taken over: its systemd unit or Windows scheduled task, and what the
+   * old installer made in its folder (configs with the token, logs, its frpc). The agent refuses unless its own
+   * tunnel serves both names.
+   */
+  removeOld: protectedProcedure.input(z.object({serverId: z.string().uuid(), unit: LegacyUnit})).mutation(async ({ctx, input}) => {
+    const [server] = await db
+      .select({inventory: schema.servers.inventory, agentVersion: schema.servers.agentVersion})
+      .from(schema.servers)
+      .where(eq(schema.servers.id, input.serverId))
+    if (!server) throw new TRPCError({code: 'NOT_FOUND'})
+    if (!server.agentVersion || compareVersions(server.agentVersion, CLEANUP_AGENT_SINCE) < 0)
+      throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Removing an old tunnel needs agent ${CLEANUP_AGENT_SINCE} or later. Update the agent first.`})
+    const legacy = server.inventory?.tunnel?.legacy.find((l) => l.unit === input.unit)
+    if (!legacy) throw new TRPCError({code: 'NOT_FOUND', message: `${input.unit} isn't on this server any more`})
+    if (legacy.active) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${input.unit} is still running; take it over first`})
+    const [row] = await db.select({id: schema.tunnels.id}).from(schema.tunnels).where(eq(schema.tunnels.name, legacy.name))
+    if (!row) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${legacy.name} hasn't been taken over`})
+    const {taskId} = await startAgentTask({
+      serverId: input.serverId,
+      kind: 'tunnel',
+      command: 'cleanupLegacyTunnel',
+      args: {cleanupLegacyTunnel: {unit: input.unit}},
+      requestedBy: ctx.user.label,
+    })
+    await audit(ctx.user, 'tunnel.remove_old', `server:${input.serverId}`, {unit: input.unit, name: legacy.name}, ctx.ip)
+    return {taskId}
+  }),
 })
