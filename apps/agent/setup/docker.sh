@@ -12,6 +12,15 @@ export DEBIAN_FRONTEND=noninteractive
 APT=(apt-get -q -y -o DPkg::Lock::Timeout=600)
 REPO_LIST=/etc/apt/sources.list.d/docker.list
 
+# A broken source added by something else (a re-keyed Webmin repository, say) makes `apt-get update` fail as a whole,
+# though Ubuntu's and Docker's sources loaded fine. Warn and carry on; what this step installs is checked after.
+apt_update() {
+  if ! "${APT[@]}" update; then
+    echo "! apt-get update reported a problem with a package source (above). Carrying on: this step only needs" >&2
+    echo "  Ubuntu's and Docker's sources. Any other broken source is left as it is, for a person to fix." >&2
+  fi
+}
+
 remove_repo_unless_installed() {
   if ! command -v docker >/dev/null; then
     rm -f "$REPO_LIST"
@@ -27,7 +36,7 @@ if [ -n "$had_docker" ]; then
   if ! docker compose version >/dev/null 2>&1; then
     if dpkg -s docker-ce >/dev/null 2>&1 && [ -f "$REPO_LIST" ]; then
       echo "==> Adding the compose plugin"
-      "${APT[@]}" update
+      apt_update
       "${APT[@]}" install docker-compose-plugin
     else
       echo "Docker here wasn't installed from Docker's repository, and it has no compose plugin." >&2
@@ -53,7 +62,7 @@ else
   done
 
   echo "==> Adding Docker's apt repository ($ID $codename)"
-  "${APT[@]}" update
+  apt_update
   "${APT[@]}" install ca-certificates curl
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
@@ -61,7 +70,11 @@ else
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $codename stable" >"$REPO_LIST"
   # If the repository doesn't work (e.g. Docker has no packages for this release), take it out again.
   trap remove_repo_unless_installed EXIT
-  "${APT[@]}" update
+  apt_update
+  if ! apt-cache policy docker-ce | grep -q 'Candidate: [0-9]'; then
+    echo "Docker's repository didn't load (see apt-get's messages above), so there's no docker-ce to install." >&2
+    exit 1
+  fi
   echo "==> Installing Docker Engine"
   "${APT[@]}" install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   trap - EXIT

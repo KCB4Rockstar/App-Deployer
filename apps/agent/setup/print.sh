@@ -8,7 +8,12 @@ set -euo pipefail
 
 pkgs="libgbm1 libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2 libasound2 libxshmfence1 fonts-liberation fonts-dejavu-core"
 
-apt-get update
+# A broken source added by something else (a re-keyed Webmin repository, say) makes `apt-get update` fail as a whole,
+# though Ubuntu's own sources loaded fine. Warn and carry on; each package is checked below.
+if ! apt-get update; then
+  echo "! apt-get update reported a problem with a package source (above). Carrying on: this step only needs" >&2
+  echo "  Ubuntu's own sources. Any other broken source is left as it is, for a person to fix." >&2
+fi
 
 has_candidate() {
   local c
