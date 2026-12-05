@@ -47,6 +47,8 @@ export async function backupDeployment(
   by: string,
   description: string,
   restoreOf: string | null = null,
+  /** Only for a light staging copy: tables whose rows are left out. Such a backup is deleted once staging has it. */
+  excludeTableData: string[] = [],
 ) {
   const d = await loadDeployment(deploymentId)
   const code = d.client.codename
@@ -66,6 +68,8 @@ export async function backupDeployment(
     if (!env[k]) throw new JobError(`${k} is missing from the deployment's settings`)
 
   await checkUserNameAgent(job, env.DB2_USERNAME!)
+  if (excludeTableData.length && compareVersions(d.server.agentVersion ?? '0', '0.18.0') < 0)
+    throw new JobError(`A light staging copy needs agent 0.18.0 or later on ${d.server.name}. Update it on the server's page.`)
   await job.log(`\n### Backup of ${d.deployment.databaseName} (${reason})`)
   const key = `${target.prefix}/${code}/${code}-${stamp()}-${reason}.dump`
   const [row] = await db
@@ -101,6 +105,7 @@ export async function backupDeployment(
           ssl: env.DB2_SSL !== 'false',
           partSize: PART_SIZE,
           partUrls: urls,
+          ...(excludeTableData.length ? {excludeTableData} : {}),
         },
       },
       UPLOAD_HOURS * 3600_000,

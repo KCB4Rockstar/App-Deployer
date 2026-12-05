@@ -102,6 +102,9 @@ func deploySPA(ctx context.Context, s deploySpec, out io.Writer) error {
 		_ = os.RemoveAll(dir)
 		return err
 	}
+	if err := lanSync(ctx, s.Code, s.Component, out); err != nil {
+		return err
+	}
 
 	pruneReleases(base, release, out)
 	fmt.Fprintf(out, "\nDone: %s %s is live.\n", s.Component, s.Version)

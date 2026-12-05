@@ -93,6 +93,8 @@ type Inventory struct {
 	Databases   []LocalDatabase     `json:"databases"`        // from the pm2 apps' .env files (localbackup.go)
 	PgDump      *string             `json:"pgDump"`           // the pg_dump local backups would use
 	Usage       *UsageReport        `json:"usage,omitempty"`  // each client's folder sizes (usage.go)
+	// The machine's private IPv4 addresses, for local network access (lan.go, from 0.18.0).
+	LanAddresses []string `json:"lanAddresses,omitempty"`
 }
 
 type DeployedContainer struct {
@@ -165,6 +167,8 @@ type commandArgs struct {
 	CopyLegacyFiles  *copyLegacyFilesSpec   `json:"copyLegacyFiles"`
 	LocalDatabase    *localDatabaseSpec     `json:"localDatabase"`
 	CleanupTunnel    *cleanupTunnelSpec     `json:"cleanupLegacyTunnel"`
+	LanAccess        *lanAccessSpec         `json:"lanAccess"`
+	ReadTableSizes   *tableSizesSpec        `json:"readTableSizes"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

@@ -37,4 +37,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.17.1', adds: "Backs up and restores databases whose user name has a hyphen in it (DigitalOcean allows them; the agent refused them with \"bad database or user name\")."},
   {version: '0.17.2', adds: "The Docker and print libraries setup steps carry on when a package source that isn't theirs is broken (such as a re-keyed Webmin repository), instead of failing with \"exit status 100\". They still stop if what they install isn't available."},
   {version: '0.17.3', adds: "Fixes 0.17.2's Docker step, which wrongly said Docker's repository didn't load and stopped."},
+  {version: '0.18.0', adds: "Local servers: a client moved into containers can keep its addresses on the site's network (the admin on port 1000, the backend on 3015): Caddy takes those ports over from nginx's site (kept, and put back on a switch back to pm2) and keeps them on every new release. Staging copies are made several tables at a time (usually a few times quicker), can leave out the rows of big tables (a light copy), and show their progress. Reports the machine's local addresses."},
 ]

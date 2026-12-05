@@ -13,8 +13,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -38,10 +41,42 @@ type localDatabaseSpec struct {
 	Code      string `json:"code,omitempty"`
 	Component string `json:"component,omitempty"`
 	Pm2Name   string `json:"pm2Name"`
-	Database string `json:"database"`
+	Database  string `json:"database"`
 	// restore: one of the agent's own dumps of this database (a file name in its backup folder), or an off-site copy.
 	File string `json:"file,omitempty"`
 	URL  string `json:"url,omitempty"`
+	// clone (from 0.18.0): tables whose rows are left out of a light staging copy ("schema.table"); their
+	// structure is copied. Only tables no other table points at, so every foreign key still holds.
+	ExcludeTableData []string `json:"excludeTableData,omitempty"`
+}
+
+// reTableName is "schema.table" as table sizes report it; quoted for pg_dump, so no pattern characters.
+var reTableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_$]{0,62}$`)
+
+// excludeArgs are pg_dump's arguments leaving out the rows of these tables.
+func excludeArgs(tables []string) ([]string, error) {
+	var args []string
+	for _, t := range tables {
+		if !reTableName.MatchString(t) {
+			return nil, fmt.Errorf("bad table name %q", t)
+		}
+		schema, table, _ := strings.Cut(t, ".")
+		args = append(args, `--exclude-table-data="`+schema+`"."`+table+`"`)
+	}
+	return args, nil
+}
+
+// copyJobs is how many tables pg_dump and pg_restore work on at once: the machine's processors, up to 4, so the
+// pm2 app keeps some.
+func copyJobs() int {
+	n := runtime.NumCPU()
+	if n > 4 {
+		n = 4
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
 }
 
 const (
@@ -106,8 +141,15 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 	if err := createOwned(ctx, c, target, out); err != nil {
 		return err
 	}
+	exclude, err := excludeArgs(s.ExcludeTableData)
+	if err != nil {
+		return err
+	}
+	if len(exclude) > 0 {
+		fmt.Fprintf(out, "Light copy: the rows of %s are left out (their tables are copied empty)\n", strings.Join(s.ExcludeTableData, ", "))
+	}
 	if c.windows {
-		return cloneWindows(ctx, c, target, out)
+		return cloneWindows(ctx, c, target, exclude, out)
 	}
 
 	pgDump, err := pgTool("pg_dump")
@@ -118,11 +160,26 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\n==> Copying %s into %s\n", c.database, target)
 	started := time.Now()
 	cctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
 	defer cancel()
-	dump := exec.CommandContext(cctx, "runuser", "-u", "postgres", "--", pgDump, "--port", strconv.Itoa(c.port), "--format=custom", c.database)
+	stopProgress := copyProgress(cctx, c, target, started, out)
+	defer stopProgress()
+
+	// Faster: dump to a folder with several tables at once, then restore with several at once (the indexes, most
+	// of the time, are rebuilt side by side). Postgres's home is on its own disk and the postgres user can write it.
+	if fi, err := os.Stat(pgHome); err == nil && fi.IsDir() {
+		err := cloneParallel(cctx, c, target, pgDump, pgRestore, exclude, out)
+		if err != nil {
+			_ = dropIfThere(context.Background(), c, target, io.Discard)
+			return err
+		}
+		reportCopied(ctx, c, target, started, out)
+		return nil
+	}
+
+	fmt.Fprintf(out, "\n==> Copying %s into %s\n", c.database, target)
+	dump := exec.CommandContext(cctx, "runuser", append([]string{"-u", "postgres", "--", pgDump, "--port", strconv.Itoa(c.port), "--format=custom"}, append(exclude, c.database)...)...)
 	restore := exec.CommandContext(cctx, "runuser", "-u", "postgres", "--", pgRestore, "--port", strconv.Itoa(c.port), "--dbname", target)
 	pipe, err := dump.StdoutPipe()
 	if err != nil {
@@ -158,6 +215,76 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 	return nil
 }
 
+const pgHome = "/var/lib/postgresql"
+
+// cloneParallel copies the database into target through a directory-format dump in Postgres's home, with several
+// jobs each way. The dump folder is deleted afterwards, whatever happened.
+func cloneParallel(ctx context.Context, c dbConn, target, pgDump, pgRestore string, exclude []string, out io.Writer) error {
+	dir := filepath.Join(pgHome, "vec-staging-"+c.database)
+	_ = os.RemoveAll(dir)
+	defer os.RemoveAll(dir)
+	jobs := strconv.Itoa(copyJobs())
+	port := strconv.Itoa(c.port)
+
+	fmt.Fprintf(out, "\n==> Dumping %s, %s tables at a time (into %s, deleted afterwards)\n", c.database, jobs, dir)
+	args := []string{"-u", "postgres", "--", pgDump, "--port", port, "--format=directory", "--jobs=" + jobs, "--compress=1", "--file=" + dir}
+	args = append(append(args, exclude...), c.database)
+	if msg, err := runQuietly(ctx, "runuser", args...); err != nil {
+		return fmt.Errorf("pg_dump failed: %v: %s", err, lastLines(msg, 10))
+	}
+	if n, size := countFiles(dir); n > 0 {
+		fmt.Fprintf(out, "Dumped: %s compressed\n", humanBytes(size))
+	}
+
+	fmt.Fprintf(out, "\n==> Restoring into %s, %s at a time\n", target, jobs)
+	if msg, err := runQuietly(ctx, "runuser", "-u", "postgres", "--", pgRestore, "--port", port, "--jobs="+jobs, "--dbname", target, dir); err != nil {
+		// pg_restore also exits non-zero for errors it carried on past; the copy is kept only if there were none.
+		return fmt.Errorf("pg_restore failed: %v: %s", err, lastLines(msg, 10))
+	}
+	return nil
+}
+
+// runQuietly runs a long command and returns what it wrote to its error output.
+func runQuietly(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	var errOut strings.Builder
+	cmd.Stderr = &errOut
+	cmd.WaitDelay = 10 * time.Second
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return errOut.String(), ctx.Err()
+	}
+	return errOut.String(), err
+}
+
+// copyProgress writes how far a copy is every minute, so a long one doesn't look stuck. Stop it with the returned func.
+func copyProgress(ctx context.Context, c dbConn, target string, started time.Time, out io.Writer) func() {
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				// Asked directly each time (databaseSize keeps its answer for a while).
+				s, err := c.admin(ctx, 20*time.Second, "postgres", "SELECT pg_database_size('"+target+"')")
+				size, perr := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+				if err == nil && perr == nil && size > 16<<20 {
+					fmt.Fprintf(out, "… %s so far: %s is %s\n", time.Since(started).Round(time.Second), target, humanBytes(size))
+				} else {
+					fmt.Fprintf(out, "… %s so far\n", time.Since(started).Round(time.Second))
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { close(done) }) }
+}
+
 func reportCopied(ctx context.Context, c dbConn, target string, started time.Time, out io.Writer) {
 	copied := c
 	copied.database = target
@@ -171,7 +298,7 @@ func reportCopied(ctx context.Context, c dbConn, target string, started time.Tim
 // cloneWindows makes the staging copy on Windows' Postgres with Windows' pg_dump and pg_restore, as the app's own
 // login: the dump goes to a file on C: (so it never crosses into WSL) and is deleted afterwards. Everything in the
 // copy is owned by that login, which is what the backend signs in as.
-func cloneWindows(ctx context.Context, c dbConn, target string, out io.Writer) error {
+func cloneWindows(ctx context.Context, c dbConn, target string, exclude []string, out io.Writer) error {
 	if err := os.MkdirAll(winTmp, 0o755); err != nil {
 		return err
 	}
@@ -181,7 +308,10 @@ func cloneWindows(ctx context.Context, c dbConn, target string, out io.Writer) e
 	started := time.Now()
 	cctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
 	defer cancel()
-	dump, err := c.pgCommand(cctx, "pg_dump", append([]string{"--format=custom", "--no-owner", "--no-acl", "--file=" + winTmpOnWin + "/" + file}, c.args()...)...)
+	stopProgress := copyProgress(cctx, c, target, started, out)
+	defer stopProgress()
+	dumpArgs := append([]string{"--format=custom", "--no-owner", "--no-acl", "--file=" + winTmpOnWin + "/" + file}, exclude...)
+	dump, err := c.pgCommand(cctx, "pg_dump", append(dumpArgs, c.args()...)...)
 	if err != nil {
 		return err
 	}
@@ -191,7 +321,9 @@ func cloneWindows(ctx context.Context, c dbConn, target string, out io.Writer) e
 	}
 	into := c
 	into.database = target
-	restore, err := c.pgCommand(cctx, "pg_restore", append(append([]string{"--no-owner", "--no-acl"}, into.args()...), winTmpOnWin+"/"+file)...)
+	// A dump file (not a pipe) can be restored several tables at a time.
+	restoreArgs := []string{"--no-owner", "--no-acl", "--jobs=" + strconv.Itoa(copyJobs())}
+	restore, err := c.pgCommand(cctx, "pg_restore", append(append(restoreArgs, into.args()...), winTmpOnWin+"/"+file)...)
 	if err != nil {
 		return err
 	}
@@ -231,6 +363,8 @@ func roomForCopy(ctx context.Context, c dbConn, out io.Writer) error {
 		need := uint64(*size) + 1<<30
 		if c.windows {
 			need += uint64(*size)
+		} else {
+			need += uint64(*size) / 2 // the compressed dump the copy is made from, on the same disk
 		}
 		if free < need {
 			return fmt.Errorf("not enough disk space for the copy: %s free, %s needed", humanBytes(int64(free)), humanBytes(int64(need)))
@@ -431,4 +565,55 @@ func lastLines(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// ---- table sizes, for choosing what a light staging copy leaves out (from 0.18.0)
+
+type tableSizesSpec struct {
+	Pm2Name   string `json:"pm2Name"`
+	Code      string `json:"code,omitempty"`
+	Component string `json:"component,omitempty"`
+	Database  string `json:"database"`
+}
+
+// tableSizesSQL lists the biggest tables: name | bytes (with indexes) | rows (estimated) | whether another table
+// has a foreign key to it (then its rows can't be left out: the copy's foreign keys would fail).
+const tableSizesSQL = `SELECT n.nspname || '.' || c.relname, pg_total_relation_size(c.oid), greatest(c.reltuples, 0)::bigint,
+  EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.confrelid = c.oid AND k.conrelid <> c.oid)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+ORDER BY 2 DESC LIMIT 25`
+
+// readTableSizes answers with "schema.table" -> "bytes rows referenced(0/1)".
+func readTableSizes(ctx context.Context, s tableSizesSpec) (map[string]string, error) {
+	if !reDBName.MatchString(s.Database) {
+		return nil, errors.New("bad database name")
+	}
+	c, from, err := connFor(ctx, s.Pm2Name, s.Code, s.Component, true)
+	if err != nil {
+		return nil, err
+	}
+	if c.database != s.Database {
+		return nil, fmt.Errorf("%s name database %s, not %s", from, c.database, s.Database)
+	}
+	if !isThisMachine(c.host) {
+		return nil, fmt.Errorf("the database in %s is on %s, not this machine", from, c.host)
+	}
+	text, err := c.admin(ctx, time.Minute, c.database, tableSizesSQL)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) != 4 || !reTableName.MatchString(f[0]) {
+			continue
+		}
+		ref := "0"
+		if f[3] == "t" {
+			ref = "1"
+		}
+		out[f[0]] = f[1] + " " + f[2] + " " + ref
+	}
+	return out, nil
 }

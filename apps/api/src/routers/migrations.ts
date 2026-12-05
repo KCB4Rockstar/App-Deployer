@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {and, eq} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
-import {Codename} from '@vec/shared'
+import {Codename, TableName} from '@vec/shared'
 import {oldSearchOn, stopOldSearch} from '../deploy/oldSearch.ts'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
@@ -14,6 +14,10 @@ import {serverNotReady, setDeploymentSetting} from '../deploy/deployments.ts'
 import {nameClash, tunnelSettings} from '../deploy/tunnels.ts'
 import {LOCAL_MIGRATE_AGENT_SINCE, stagingTunnelName} from '../deploy/localMigrations.ts'
 import {windowsNotReady} from '../deploy/localbackups.ts'
+import {LAN_AGENT_SINCE, applyLan, lanAgentProblem, suggestedLan} from '../deploy/lan.ts'
+import {connect} from './clusters.ts'
+import {deployComponent, loadDeployment} from '../deploy/deployments.ts'
+import type {LanAccessSettings} from '../db/schema.ts'
 import {capacityProblem, migrationChecks} from '../deploy/usage.ts'
 import {registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
@@ -231,9 +235,23 @@ export const migrationsRouter = router({
     const [m] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, input.deploymentId))
     if (!m) return null
     const [source] = m.sourceServerId ? await db.select().from(schema.servers).where(eq(schema.servers.id, m.sourceServerId)) : []
+    const [dep] = await db.select().from(schema.deployments).where(eq(schema.deployments.id, m.deploymentId))
+    const [target] = dep?.serverId ? await db.select().from(schema.servers).where(eq(schema.servers.id, dep.serverId)) : []
     return {
       ...m,
       source: source ? {id: source.id, name: source.name, publicIp: source.publicIp, notReady: sourceNotReady(source)} : null,
+      /** Local network access (local migrations): what's set, what the tunnel suggests, and the machine's addresses. */
+      lan: m.tunnelId
+        ? {
+            settings: dep?.lanAccess ?? null,
+            suggested: await suggestedLan(m),
+            addresses: target?.inventory?.lanAddresses ?? [],
+            agentSince: LAN_AGENT_SINCE,
+            agentReady: target ? !lanAgentProblem({server: target}) : false,
+          }
+        : null,
+      /** Light staging copies need agent 0.18.0 on the server staging runs on. */
+      lightReady: compareVersions(target?.agentVersion ?? '0', '0.18.0') >= 0,
       /** After the switch-over: the source server's pm2 Meilisearch, and the pm2 apps there that may still use it. */
       oldSearch: m.stage === 'live' && source ? await oldSearchOn(source) : null,
     }
@@ -274,6 +292,9 @@ export const migrationsRouter = router({
         skip: z.array(z.string().regex(/^[a-z0-9-]{1,40}$/)).max(10).default([]),
         /** Go ahead although the capacity checks say it doesn't fit (first staging only). */
         ignoreCapacity: z.boolean().default(false),
+        /** full: a copy of the live database; light: without the rows of lightTables; skip: no staging at all. */
+        mode: z.enum(['full', 'light', 'skip']).default('full'),
+        lightTables: z.array(TableName).max(25).default([]),
       }),
     )
     .mutation(async ({ctx, input}) => {
@@ -283,17 +304,82 @@ export const migrationsRouter = router({
       const target = await serverOrThrow(dep!.serverId!)
       const notReady = serverNotReady(target)
       if (notReady) fail('PRECONDITION_FAILED', notReady)
-      if (m.stage === 'review' && !input.ignoreCapacity) {
+      if (input.mode === 'light' && !input.lightTables.length) fail('BAD_REQUEST', 'Pick the tables whose rows the light copy leaves out')
+      if (input.mode === 'light') {
+        // Only tables nothing points at: the copy's foreign keys would fail otherwise.
+        const sizes = await tableSizes(m)
+        const blocked = input.lightTables.filter((t) => sizes.find((x) => x.name === t)?.referenced !== false)
+        if (blocked.length) fail('BAD_REQUEST', `Other tables point at the rows of ${blocked.join(', ')}, so they can't be left out`)
+      }
+      if (m.stage === 'review' && input.mode !== 'skip' && !input.ignoreCapacity) {
         const tight = capacityProblem(await migrationChecks(m.id))
         if (tight) fail('PRECONDITION_FAILED', tight)
       }
       if (input.skip.length) await skipComponents(m, input.skip)
       const r = await startJob(
         {serverId: target.id, deploymentId: m.deploymentId, kind: 'migration', args: {}, requestedBy: ctx.user.label},
-        (job) => stageMigration(job, m.id, input.versions, ctx.user.label),
+        (job) => stageMigration(job, m.id, input.versions, ctx.user.label, {mode: input.mode, lightTables: input.lightTables}),
       )
-      await audit(ctx.user, 'migration.stage', `deployment:${m.deploymentId}`, {versions: input.versions, skip: input.skip, task: r.taskId}, ctx.ip)
+      await audit(
+        ctx.user,
+        'migration.stage',
+        `deployment:${m.deploymentId}`,
+        {versions: input.versions, skip: input.skip, mode: input.mode, lightTables: input.lightTables, task: r.taskId},
+        ctx.ip,
+      )
       return r
+    }),
+
+  /** The biggest tables of the live database, for choosing what a light staging copy leaves out. */
+  tables: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => tableSizes(await migrationOrThrow(input.id))),
+
+  /**
+   * Local network access for a client on a machine at its site (null turns it off). Saved for the switch-over; once
+   * the client runs in containers it's applied now: the backend is redeployed at its version (it must accept the
+   * local addresses), then Caddy takes the ports.
+   */
+  setLan: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        settings: z
+          .object({
+            ports: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,30}$/), z.number().int().min(1).max(65535)),
+            addresses: z.array(z.string().regex(/^(\d{1,3}\.){3}\d{1,3}$/, 'an IPv4 address such as 192.168.2.100')).max(10),
+          })
+          .nullable(),
+      }),
+    )
+    .mutation(async ({ctx, input}) => {
+      const m = await migrationOrThrow(input.id)
+      if (!m.tunnelId) fail('BAD_REQUEST', 'Local network access is for clients on a machine at their site')
+      const s = input.settings
+      if (s) {
+        const ports = Object.values(s.ports)
+        if (!ports.length) fail('BAD_REQUEST', 'Give at least one port')
+        if (new Set(ports).size !== ports.length) fail('BAD_REQUEST', 'Each component needs its own port')
+        const bad = ports.find((p) => !lanPortAllowed(p))
+        if (bad) fail('BAD_REQUEST', `Port ${bad} can't be used (SSH, or what the containers use: 3100-3199, 7400, 7700, 7701, 8090)`)
+        if (!s.addresses.length) fail('BAD_REQUEST', "Give the machine's address on the local network")
+      }
+      const d = await loadDeployment(m.deploymentId)
+      if (s && m.stage === 'live') {
+        const problem = lanAgentProblem(d)
+        if (problem) fail('PRECONDITION_FAILED', problem)
+      }
+      await db.update(schema.deployments).set({lanAccess: s satisfies LanAccessSettings | null}).where(eq(schema.deployments.id, m.deploymentId))
+      await audit(ctx.user, 'migration.lan', `deployment:${m.deploymentId}`, {settings: s}, ctx.ip)
+      if (m.stage !== 'live') return {taskId: null}
+      const api = d.components.find((c) => c.component.kind === 'api' && c.link.version)
+      const r = await startJob(
+        {serverId: d.server.id, deploymentId: m.deploymentId, kind: 'deploy', args: {}, requestedBy: ctx.user.label},
+        async (job) => {
+          await job.log(`## Local network access for ${d.client.codename}`)
+          if (api) await deployComponent(job, m.deploymentId, api.component.key, api.link.version!, ctx.user.label)
+          await applyLan(job, m.deploymentId)
+        },
+      )
+      return {taskId: r.taskId}
     }),
 
   /** Step 3: a person has checked staging. */
@@ -454,3 +540,41 @@ async function prepareLocal(ctx: Ctx, source: Server, input: {sourceServerId: st
   )
   return {deploymentId, migrationId, codename: input.codename}
 }
+
+/** Ports local network access may never take; the agent checks the same. */
+function lanPortAllowed(p: number) {
+  return p !== 22 && p !== 7400 && p !== 7700 && p !== 7701 && p !== 8090 && !(p >= 3100 && p <= 3199)
+}
+
+type TableSize = {name: string; bytes: number; rows: number; referenced: boolean}
+
+/** The live database's biggest tables: from the machine's agent for a local client, else straight from the cluster. */
+async function tableSizes(m: Awaited<ReturnType<typeof loadMigration>>): Promise<TableSize[]> {
+  const d = await loadDeployment(m.deploymentId)
+  let rows: TableSize[] = []
+  if (m.tunnelId) {
+    if (compareVersions(d.server.agentVersion ?? '0', '0.18.0') < 0) fail('PRECONDITION_FAILED', `Listing tables needs agent 0.18.0 or later on ${d.server.name}`)
+    const r = await runCommand(d.server.id, randomUUID(), 'readTableSizes', {readTableSizes: {pm2Name: m.pm2Name, database: m.liveDatabase}}, 60_000)
+    if (!r.ok || !r.data) fail('PRECONDITION_FAILED', `Couldn't list the tables: ${r.error ?? 'nothing came back'}`)
+    rows = Object.entries(r.data!).map(([name, v]) => {
+      const [bytes, count, ref] = v.split(' ')
+      return {name, bytes: Number(bytes), rows: Number(count), referenced: ref === '1'}
+    })
+  } else {
+    if (!d.deployment.dbClusterId) fail('PRECONDITION_FAILED', 'This deployment has no database cluster')
+    const client = await connect(d.deployment.dbClusterId!, m.liveDatabase)
+    try {
+      const res = await client.query<{name: string; bytes: string; rows: string; referenced: boolean}>(TABLE_SIZES_SQL)
+      rows = res.rows.map((r) => ({name: r.name, bytes: Number(r.bytes), rows: Number(r.rows), referenced: r.referenced}))
+    } finally {
+      await client.end().catch(() => {})
+    }
+  }
+  return rows.sort((a, b) => b.bytes - a.bytes)
+}
+
+const TABLE_SIZES_SQL = `SELECT n.nspname || '.' || c.relname AS name, pg_total_relation_size(c.oid) AS bytes, greatest(c.reltuples, 0)::bigint AS rows,
+  EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.confrelid = c.oid AND k.conrelid <> c.oid) AS referenced
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+ORDER BY 2 DESC LIMIT 25`

@@ -13,6 +13,8 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
 import CapacityChecks from '@/components/CapacityChecks.vue'
+import LanAccessPanel from '@/components/LanAccessPanel.vue'
+import StagingModePicker from '@/components/StagingModePicker.vue'
 
 const props = defineProps<{
   deploymentId: string
@@ -99,6 +101,31 @@ const capacity = useQuery({
 const ignoreCapacity = ref(false)
 const tooTight = computed(() => m.value?.stage === 'review' && !!capacity.data.value?.some((c) => c.state === 'bad') && !ignoreCapacity.value)
 
+// ---- how staging is made: a full copy, a light one (some big tables' rows left out), or skipped
+const mode = ref<'full' | 'light' | 'skip'>('full')
+const lightTables = ref<string[]>([])
+watch(
+  () => m.value?.id,
+  () => {
+    mode.value = m.value?.stagingMode === 'light' ? 'light' : 'full'
+    lightTables.value = m.value?.lightTables ?? []
+  },
+  {immediate: true},
+)
+const lightReady = computed(() => !!m.value?.lightReady)
+const tables = useQuery({
+  queryKey: computed(() => ['migrations.tables', m.value?.id]),
+  queryFn: () => trpc.migrations.tables.query({id: m.value!.id}),
+  enabled: computed(() => mode.value === 'light' && lightReady.value && !!m.value),
+  staleTime: 5 * 60_000,
+})
+const leftOut = computed(() => (tables.data.value ?? []).filter((t) => lightTables.value.includes(t.name)).reduce((n, t) => n + t.bytes, 0))
+const totalSize = computed(() => (tables.data.value ?? []).reduce((n, t) => n + t.bytes, 0))
+const stageLabel = computed(() =>
+  mode.value === 'skip' ? 'Skip staging' : mode.value === 'light' ? 'Make a light copy and deploy staging' : m.value?.tunnelId ? 'Copy and deploy staging' : 'Back up, copy and deploy staging',
+)
+const stageBlocked = computed(() => mode.value === 'light' && (!lightReady.value || !lightTables.value.length))
+
 const stage = useMutation({
   mutationFn: () =>
     trpc.migrations.stage.mutate({
@@ -106,9 +133,21 @@ const stage = useMutation({
       versions: Object.fromEntries(Object.entries(picked).filter(([, v]) => v && v !== SKIP)),
       skip: skipped.value.map((c) => c.key),
       ignoreCapacity: ignoreCapacity.value,
+      mode: mode.value,
+      lightTables: mode.value === 'light' ? lightTables.value : [],
     }),
   onSuccess: done,
 })
+function askStage() {
+  if (mode.value === 'skip' && !window.confirm(`Skip staging for ${props.codename}? Nothing is tested before the switch-over: it deploys these versions straight onto the live addresses (after backing up the database). You can still switch back to pm2 if something's wrong.`)) return
+  stage.mutate()
+}
+const skippedStaging = computed(() => m.value?.stagingMode === 'skip')
+const refreshOpen = ref(false)
+watch(
+  () => m.value?.stage,
+  () => (refreshOpen.value = false),
+)
 // A finished migration can be put away: its card goes to the bottom of the client's page, for good (or until brought back).
 const dismissed = computed(() => m.value?.stage === 'live' && !!m.value.dismissedAt)
 const dismiss = useMutation({
@@ -244,7 +283,19 @@ defineExpose({refresh})
           address{{ skipped.length === 1 ? '' : 'es' }} stay{{ skipped.length === 1 ? 's' : '' }} on {{ m.source?.name ?? 'the old server' }} as {{ skipped.length === 1 ? 'it is' : 'they are' }}, and
           {{ skipped.length === 1 ? "it's" : "they're" }} taken off this client. {{ skipped.length === 1 ? 'It' : 'They' }} can be added from Components later.
         </p>
+        <StagingModePicker
+          v-model:mode="mode"
+          v-model:picked="lightTables"
+          :local="!!m.tunnelId"
+          :light-ready="lightReady"
+          :tables="tables.data.value"
+          :tables-loading="tables.isLoading.value"
+          :tables-error="tables.error.value ? errorMessage(tables.error.value) : null"
+          :left-out="leftOut"
+          :total="totalSize"
+        />
         <CapacityChecks
+          v-if="mode !== 'skip'"
           v-model:override="ignoreCapacity"
           class="max-w-2xl"
           :checks="capacity.data.value"
@@ -252,29 +303,65 @@ defineExpose({refresh})
           :error="capacity.error.value ? errorMessage(capacity.error.value) : null"
         />
         <div class="flex flex-wrap gap-2">
-          <Button :disabled="busy || tooTight || deployable.some((c) => !picked[c.key])" :loading="stage.isPending.value" @click="stage.mutate()">Back up, copy and deploy staging</Button>
+          <Button
+            :disabled="busy || (mode !== 'skip' && tooTight) || stageBlocked || deployable.some((c) => !picked[c.key])"
+            :loading="stage.isPending.value"
+            @click="askStage()"
+          >
+            {{ stageLabel }}
+          </Button>
           <Button variant="ghost" :disabled="busy" @click="ask('cancel')">Cancel the migration…</Button>
         </div>
       </template>
 
       <!-- staging / verified -->
       <template v-else-if="m.stage === 'staging' || m.stage === 'verified'">
-        <p>
-          Staging runs against <span class="font-mono">{{ m.stagingDatabase }}</span>, a copy of the live data. The old backend still serves the real
-          addresses.
+        <p v-if="skippedStaging">
+          Staging was skipped by {{ m.verifiedBy }} {{ ago(m.verifiedAt) }}: nothing has been copied or deployed yet. The switch-over deploys
+          <span class="font-mono">{{ Object.entries(m.stagingVersions ?? {}).map(([k, v]) => `${k} ${v}`).join(', ') }}</span> straight onto the live
+          addresses. The old backend still serves them until then.
         </p>
-        <ul class="space-y-0.5">
+        <p v-else>
+          Staging runs against <span class="font-mono">{{ m.stagingDatabase }}</span>,
+          <template v-if="m.stagingMode === 'light'">a light copy of the live data (no rows in <span class="font-mono">{{ m.lightTables?.join(', ') }}</span>).</template>
+          <template v-else>a copy of the live data.</template>
+          The old backend still serves the real addresses.
+        </p>
+        <ul v-if="!skippedStaging" class="space-y-0.5">
           <li v-for="h in stagingLinks" :key="h">
             <a :href="`https://${h}`" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-xs underline">{{ h }}<ExternalLink class="size-3" /></a>
           </li>
         </ul>
-        <p v-if="m.stage === 'verified'" class="text-ok">Verified by {{ m.verifiedBy }} {{ ago(m.verifiedAt) }}.</p>
+        <p v-if="m.stage === 'verified' && !skippedStaging" class="text-ok">Verified by {{ m.verifiedBy }} {{ ago(m.verifiedAt) }}.</p>
+        <template v-if="refreshOpen">
+          <StagingModePicker
+            v-model:mode="mode"
+            v-model:picked="lightTables"
+            :local="!!m.tunnelId"
+            :light-ready="lightReady"
+            :tables="tables.data.value"
+            :tables-loading="tables.isLoading.value"
+            :tables-error="tables.error.value ? errorMessage(tables.error.value) : null"
+            :left-out="leftOut"
+            :total="totalSize"
+          />
+        </template>
         <div class="flex flex-wrap gap-2">
           <Button v-if="m.stage === 'staging'" :disabled="busy" :loading="verify.isPending.value" @click="verify.mutate()"><Check class="size-4" />It works: mark verified</Button>
           <Button v-if="m.stage === 'verified'" variant="danger" :disabled="busy || !!m.source?.notReady" @click="ask('over')">Switch over…</Button>
-          <Button variant="secondary" :disabled="busy" :loading="stage.isPending.value" title="Copies the live data and files again and redeploys staging" @click="stage.mutate()">
-            Refresh staging data
+          <Button
+            v-if="!refreshOpen"
+            variant="secondary"
+            :disabled="busy"
+            :title="skippedStaging ? 'Make a staging copy after all' : 'Copies the live data and files again and redeploys staging'"
+            @click="refreshOpen = true"
+          >
+            {{ skippedStaging ? 'Stage it after all…' : 'Refresh staging data…' }}
           </Button>
+          <template v-else>
+            <Button variant="secondary" :disabled="busy || stageBlocked" :loading="stage.isPending.value" @click="askStage()">{{ stageLabel }}</Button>
+            <Button variant="ghost" @click="refreshOpen = false">Close</Button>
+          </template>
           <Button variant="ghost" :disabled="busy" @click="ask('cancel')">Cancel the migration…</Button>
         </div>
       </template>
@@ -320,6 +407,16 @@ defineExpose({refresh})
         </div>
       </template>
 
+      <LanAccessPanel
+        v-if="m.lan"
+        :migration-id="m.id"
+        :live="m.stage === 'live'"
+        :lan="m.lan"
+        :components="components"
+        :busy="busy"
+        @saved="(r) => (r.taskId ? done({taskId: r.taskId}) : refresh())"
+      />
+
       <p v-for="e in [stage.error.value, verify.error.value].filter(Boolean)" :key="String(e)" class="text-bad">{{ errorMessage(e) }}</p>
 
       <button type="button" class="text-xs text-fg-muted underline" @click="showSettings = !showSettings">
@@ -350,6 +447,11 @@ defineExpose({refresh})
         <template v-if="m.tunnelId">
           <li>The containers are deployed on <span class="font-mono">{{ liveLinks.join(', ') }}</span> against <span class="font-mono">{{ m.liveDatabase }}</span>. The backend runs its database migrations on it.</li>
           <li>The tunnel for those addresses moves from pm2 and nginx to the machine's local Caddy.</li>
+          <li v-if="m.lan?.settings">
+            Caddy takes over port{{ Object.keys(m.lan.settings.ports).length === 1 ? '' : 's' }}
+            <span class="font-mono">{{ Object.values(m.lan.settings.ports).join(' and ') }}</span> on the site's network (nginx's site there is kept, not deleted),
+            so local users keep <span class="font-mono">http://{{ m.lan.settings.addresses[0] }}:{{ m.lan.settings.ports.admin ?? Object.values(m.lan.settings.ports)[0] }}</span>.
+          </li>
           <li>The staging tunnel name and <span class="font-mono">{{ m.stagingDatabase }}</span> are removed.</li>
         </template>
         <template v-else>

@@ -330,7 +330,7 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
-	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles", "copyLegacyFiles", "localDatabase":
+	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles", "copyLegacyFiles", "localDatabase", "lanAccess":
 		fn, err := deployCommand(ctx, m)
 		if err != nil {
 			sendLive(result(m.ID, err))
@@ -338,6 +338,18 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		}
 		log.Info("running", "command", m.Name)
 		startTask(m.ID, log, fn, func(error) { sendLive(collectInventory(ctx)) })
+	case "readTableSizes":
+		// Reads only, quickly, so it doesn't take the task slot.
+		go func() {
+			if m.Args.ReadTableSizes == nil {
+				sendLive(result(m.ID, errors.New("readTableSizes without its arguments")))
+				return
+			}
+			data, err := readTableSizes(ctx, *m.Args.ReadTableSizes)
+			r := result(m.ID, err)
+			r.Data = data
+			sendLive(r)
+		}()
 	case "readLegacyEnv":
 		// Only reads one small file, so it doesn't take the task slot.
 		go func() {
@@ -465,6 +477,9 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 	case m.Name == "localDatabase" && m.Args.LocalDatabase != nil:
 		l := *m.Args.LocalDatabase
 		return func(out io.Writer) error { return localDatabase(ctx, l, out) }, nil
+	case m.Name == "lanAccess" && m.Args.LanAccess != nil:
+		l := *m.Args.LanAccess
+		return func(out io.Writer) error { return lanAccess(ctx, l, out) }, nil
 	case m.Name == "unpackFiles" && m.Args.UnpackFiles != nil:
 		u := *m.Args.UnpackFiles
 		return func(out io.Writer) error { return unpackFiles(ctx, u, out) }, nil

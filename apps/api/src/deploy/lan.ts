@@ -1,0 +1,100 @@
+// Local network access for a client on a machine at its site: once it runs in containers, Caddy serves its admin and
+// backend on the same ports of the machine's network that nginx and pm2 used (1000 and 3015, say), so people on the
+// site's network keep their addresses. The agent takes the ports over from nginx's sites (kept, and put back when it's
+// turned off) and keeps them on the live release at every deploy; see the agent's lan.go.
+import {eq} from 'drizzle-orm'
+import {db, schema} from '../db/index.ts'
+import type {LanAccessSettings} from '../db/schema.ts'
+import {compareVersions} from '../agent/release.ts'
+import {type Job, JobError} from './jobs.ts'
+import {deploymentEnv, loadDeployment} from './deployments.ts'
+
+export const LAN_AGENT_SINCE = '0.18.0'
+
+type Deployment = Awaited<ReturnType<typeof loadDeployment>>
+
+/** Every address the admin may be opened at on the site's network, with the machine itself. */
+function pageHosts(s: LanAccessSettings) {
+  return [...new Set([...s.addresses, 'localhost', '127.0.0.1'])]
+}
+
+/** Ports given for components this deployment has. */
+export function lanPorts(d: Pick<Deployment, 'components'>, s: LanAccessSettings) {
+  const keys = new Set(d.components.map((c) => c.component.key))
+  return Object.fromEntries(Object.entries(s.ports).filter(([k]) => keys.has(k)))
+}
+
+/** The backend's port on the local network, if it has one. */
+function apiPort(d: Pick<Deployment, 'components'>, s: LanAccessSettings) {
+  const api = d.components.find((c) => c.component.kind === 'api')
+  return api ? lanPorts(d, s)[api.component.key] : undefined
+}
+
+/** Origins the backend must accept (CORS) for frontends opened on the local network: http://<address>:<port>. */
+export function lanOrigins(d: Pick<Deployment, 'components' | 'deployment'>): string[] {
+  const s = d.deployment.lanAccess
+  if (!s) return []
+  const ports = lanPorts(d, s)
+  const fronts = d.components.filter((c) => c.component.kind !== 'api' && ports[c.component.key])
+  return fronts.flatMap((c) => pageHosts(s).map((h) => `http://${h}:${ports[c.component.key]}`))
+}
+
+/**
+ * config.json for the admin opened on the local network: it calls the backend on the same machine's local port.
+ * apiUrls maps each address the page may be opened at (window.location.hostname) to the backend there.
+ */
+function lanSiteConfig(d: Deployment, env: Record<string, string>, s: LanAccessSettings) {
+  const port = apiPort(d, s)
+  if (!port) return undefined
+  const urls = Object.fromEntries(pageHosts(s).map((h) => [h, `http://${h}:${port}`]))
+  return {
+    apiUrl: `http://${s.addresses[0] ?? '127.0.0.1'}:${port}`,
+    apiUrls: JSON.stringify(urls),
+    adminTitle: env.ADMIN_TITLE || d.client.displayName,
+    loginTitle: env.ADMIN_LOGIN_PAGE_TITLE || d.client.displayName,
+  }
+}
+
+export function lanAgentProblem(d: Pick<Deployment, 'server'>) {
+  if (compareVersions(d.server.agentVersion ?? '0', LAN_AGENT_SINCE) < 0)
+    return `Local network access needs agent ${LAN_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`
+  return null
+}
+
+/** Serves the client on its local network ports, as its settings say (or turns that off when there are none). */
+export async function applyLan(job: Job, deploymentId: string) {
+  const d = await loadDeployment(deploymentId)
+  const s = d.deployment.lanAccess
+  await job.log('\n### Local network access')
+  if (!s || !Object.keys(lanPorts(d, s)).length) return disableLan(job, deploymentId)
+  const problem = lanAgentProblem(d)
+  if (problem) throw new JobError(problem)
+  const ports = lanPorts(d, s)
+  const env = await deploymentEnv(deploymentId)
+  await job.agent('lanAccess', {lanAccess: {code: d.client.codename, action: 'enable', ports, siteConfig: lanSiteConfig(d, env, s)}}, 3 * 60_000)
+  for (const [key, port] of Object.entries(ports)) {
+    const name = d.components.find((c) => c.component.key === key)?.component.name ?? key
+    await job.log(`${name}: ${s.addresses.map((a) => `http://${a}:${port}`).join(', ') || `port ${port}`}`)
+  }
+}
+
+/** Gives the local network ports back to what had them (nginx's sites). Nothing to do on an agent that never had them. */
+export async function disableLan(job: Job, deploymentId: string) {
+  const d = await loadDeployment(deploymentId)
+  if (lanAgentProblem(d)) return
+  await job.agent('lanAccess', {lanAccess: {code: d.client.codename, action: 'disable'}}, 3 * 60_000)
+}
+
+/** Suggested settings for a local migration: the ports its tunnel published (nginx's admin port, pm2's backend port). */
+export async function suggestedLan(m: {tunnelId: string | null; deploymentId: string}): Promise<LanAccessSettings | null> {
+  if (!m.tunnelId) return null
+  const [t] = await db.select().from(schema.tunnels).where(eq(schema.tunnels.id, m.tunnelId))
+  const d = await loadDeployment(m.deploymentId)
+  if (!t) return null
+  const ports: Record<string, number> = {}
+  for (const c of d.components) {
+    if (c.component.kind === 'api' && t.backendPort) ports[c.component.key] = t.backendPort
+    else if (c.component.key === 'admin' && t.frontendPort && t.frontendPort !== t.backendPort) ports[c.component.key] = t.frontendPort
+  }
+  return {ports, addresses: d.server.inventory?.lanAddresses ?? []}
+}

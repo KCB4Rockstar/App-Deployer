@@ -276,15 +276,56 @@ async function removeDns(job: Job, hosts: string[], ip: string) {
  * DNS records' TTL lowered so the switch later takes effect quickly. Run again to refresh staging with newer data;
  * that clears any earlier verification.
  */
-export async function stageMigration(job: Job, migrationId: string, versions: Record<string, string>, by: string) {
+/** How staging is made: a full copy of the live database, a light one (some tables' rows left out), or none. */
+export type StagingOptions = {mode: 'full' | 'light' | 'skip'; lightTables: string[]}
+
+/**
+ * Staging skipped: the versions are kept for the switch-over, which deploys them straight onto the live addresses
+ * after its backup. The migration counts as verified, marked as skipped.
+ */
+export async function recordSkippedStaging(
+  job: Job,
+  m: typeof schema.migrations.$inferSelect,
+  d: Awaited<ReturnType<typeof loadDeployment>>,
+  versions: Record<string, string>,
+  by: string,
+) {
+  const picked: Record<string, string> = {}
+  for (const c of d.components) {
+    const v = versions[c.component.key] ?? c.link.version
+    if (!v) throw new JobError(`Pick a version of ${c.component.name} for the switch-over`)
+    picked[c.component.key] = v
+  }
+  await db.update(schema.migrations).set({stagingMode: 'skip', lightTables: null, stagingVersions: picked}).where(eq(schema.migrations.id, m.id))
+  await setStage(m.id, 'verified', {verifiedBy: by, verifiedAt: new Date()})
+  await job.log(
+    `\n✓ Staging skipped. The switch-over deploys ${Object.entries(picked).map(([k, v]) => `${k} ${v}`).join(', ')} straight onto ` +
+      `${Object.values(m.liveHostnames).flat().join(', ')} against ${m.liveDatabase}, after backing it up. Nothing has been tested first.`,
+  )
+}
+
+export async function stageMigration(job: Job, migrationId: string, versions: Record<string, string>, by: string, opts: StagingOptions = {mode: 'full', lightTables: []}) {
   const m = await loadMigration(migrationId)
-  if (await isLocalMigration(m)) return stageLocal(job, migrationId, versions, by)
+  if (await isLocalMigration(m)) return stageLocal(job, migrationId, versions, by, opts)
   if (m.stage === 'live') throw new JobError('This client has already switched over')
   const d = await loadDeployment(m.deploymentId)
   const clusterId = d.deployment.dbClusterId
   if (!clusterId) throw new JobError('This deployment has no database cluster')
   if (!d.server.publicIp) throw new JobError(`${d.server.name} has no public IP`)
-  await job.log(`## Staging ${d.client.codename} on ${d.server.name}`)
+
+  if (opts.mode === 'skip') {
+    await job.log(`## Skipping staging for ${d.client.codename}: nothing is copied or deployed now, and the old backend keeps serving`)
+    await job.log('\n### Database access')
+    await allowServerOnCluster(job, clusterId, d.server)
+    await job.log('\n### DNS')
+    // Short TTLs now, so the switch takes effect quickly; the old TTL has to run out first (up to an hour).
+    await pointDns(job, Object.values(m.liveHostnames).flat(), {from: null, to: null, ttl: 60})
+    await job.log('Wait an hour before switching over, so resolvers drop the old, longer TTL.')
+    return recordSkippedStaging(job, m, d, versions, by)
+  }
+
+  const exclude = opts.mode === 'light' ? opts.lightTables : []
+  await job.log(`## Staging ${d.client.codename} on ${d.server.name}${exclude.length ? ' (light copy)' : ''}`)
   await setStatus(m.deploymentId, 'provisioning')
 
   try {
@@ -293,11 +334,30 @@ export async function stageMigration(job: Job, migrationId: string, versions: Re
 
     // The backup must be of the live database, so the settings point at it while it runs.
     await useSettings(m, 'live', by)
-    const backup = await backupDeployment(job, m.deploymentId, 'pre-staging', by, 'Automatic, copy of the live database for testing the migration')
+    const backup = await backupDeployment(
+      job,
+      m.deploymentId,
+      'pre-staging',
+      by,
+      exclude.length
+        ? `Automatic, LIGHT copy of the live database for testing the migration (rows of ${exclude.join(', ')} left out); not a full backup, deleted once staging has it`
+        : 'Automatic, copy of the live database for testing the migration',
+      null,
+      exclude,
+    )
     await job.log(`\n### Copying it to ${m.stagingDatabase}`)
     const env = await deploymentEnv(m.deploymentId)
     const [bk] = await db.select().from(schema.backups).where(eq(schema.backups.id, backup!.backupId))
-    await restoreInto(job, d.client.codename, clusterId, env, bk!, m.stagingDatabase)
+    try {
+      await restoreInto(job, d.client.codename, clusterId, env, bk!, m.stagingDatabase)
+    } finally {
+      // A light copy isn't a backup anyone should restore: it goes as soon as staging has it (or failed to).
+      if (exclude.length) await deleteLightCopy(job, bk!)
+    }
+    await db
+      .update(schema.migrations)
+      .set({stagingMode: exclude.length ? 'light' : 'full', lightTables: exclude.length ? exclude : null, stagingVersions: null})
+      .where(eq(schema.migrations.id, m.id))
     await useSettings(m, 'staging', by)
     await job.log(`Staging uses ${m.stagingDatabase}; ${m.liveDatabase} is untouched and the old backend keeps using it`)
 
@@ -319,6 +379,17 @@ export async function stageMigration(job: Job, migrationId: string, versions: Re
   await setStage(m.id, 'staging', {verifiedBy: null, verifiedAt: null})
   const links = Object.values(m.stagingHostnames).flat().map((h) => `https://${h}`)
   await job.log(`\n✓ Staging is up: ${links.join(', ')}. Test it, then mark it verified on the client's page.`)
+}
+
+async function deleteLightCopy(job: Job, bk: typeof schema.backups.$inferSelect) {
+  const target = await backupTarget()
+  try {
+    if (target && bk.status !== 'failed') await deleteObject(target, bk.bucket, bk.objectKey)
+    await db.delete(schema.backups).where(eq(schema.backups.id, bk.id))
+    await job.log('Deleted the light copy from the backup bucket (it was only for staging)')
+  } catch (e) {
+    await job.log(`! Couldn't delete the light copy ${bk.objectKey}: ${(e as Error).message}. Delete it under Backups; it isn't a full backup.`)
+  }
 }
 
 /**
@@ -357,7 +428,9 @@ export async function switchOver(job: Job, migrationId: string, by: string) {
 
     await setHostnames(m.deploymentId, m.liveHostnames)
     for (const c of d.components) {
-      if (c.link.version) await deployComponent(job, m.deploymentId, c.component.key, c.link.version, by)
+      // With staging skipped, nothing is deployed yet: the versions picked then.
+      const version = c.link.version ?? m.stagingVersions?.[c.component.key]
+      if (version) await deployComponent(job, m.deploymentId, c.component.key, version, by)
     }
   } catch (e) {
     await job.log('\n### Putting the old backend back')

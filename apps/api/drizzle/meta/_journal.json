@@ -218,6 +218,13 @@
       "when": 1796451203216,
       "tag": "0030_migration_dismissed",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796469095570,
+      "tag": "0031_staging_modes_lan_access",
+      "breakpoints": true
     }
   ]
 }

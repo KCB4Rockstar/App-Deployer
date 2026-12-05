@@ -137,6 +137,8 @@ export const Inventory = z.object({
    * (/opt/vec/deployments and /opt/vec/frontends), `pm2` by pm2 app name (its public, views, sketches, expenses, logs).
    */
   usage: z.object({measuredAt: z.string(), clients: z.record(z.string(), z.number()), pm2: z.record(z.string(), z.number())}).optional(),
+  /** The machine's private IPv4 addresses on its network cards, for local network access. From 0.18.0. */
+  lanAddresses: z.array(z.string()).optional(),
 })
 export type Inventory = z.infer<typeof Inventory>
 
@@ -243,6 +245,8 @@ export const CommandName = z.enum([
   'copyLegacyFiles',
   'localDatabase',
   'cleanupLegacyTunnel',
+  'lanAccess',
+  'readTableSizes',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -309,6 +313,8 @@ export const BackupDatabase = z.object({
   partSize: z.number().int().min(5 * 1024 * 1024).max(512 * 1024 * 1024),
   /** Pre-signed PUT URLs for parts 1..n of the upload, on DigitalOcean Spaces only. */
   partUrls: z.array(z.string().url().regex(/^https:\/\/[a-z0-9.-]+\.digitaloceanspaces\.com\//)).min(1).max(2000),
+  /** Agents from 0.18.0: tables whose rows are left out ("schema.table"), for a light staging copy only. */
+  excludeTableData: z.array(z.lazy(() => TableName)).max(25).optional(),
 })
 export type BackupDatabase = z.infer<typeof BackupDatabase>
 
@@ -533,7 +539,36 @@ export const LocalDatabaseCmd = z.object({
   database: z.string().regex(/^[a-z_][a-z0-9_]{0,47}$/),
   file: z.string().optional(),
   url: z.string().optional(),
+  /** clone, agents from 0.18.0: tables whose rows a light staging copy leaves out ("schema.table"). */
+  excludeTableData: z.array(z.lazy(() => TableName)).max(25).optional(),
 })
+
+/** "schema.table", as readTableSizes reports it. */
+export const TableName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_$]{0,62}$/)
+
+/**
+ * readTableSizes (agents from 0.18.0): the biggest tables of a local database, for choosing what a light staging copy
+ * leaves out. Answers "schema.table" -> "<bytes> <rows> <1 if another table has a foreign key to it, else 0>".
+ */
+export const ReadTableSizes = z.object({
+  pm2Name: Pm2Name,
+  code: z.string().optional(),
+  component: z.string().optional(),
+  database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+})
+
+/**
+ * lanAccess (agents from 0.18.0): on a machine at a client's site, Caddy serves components on ports of the machine's
+ * own network (the admin on 1000, the backend on 3015), taking them over from the nginx sites that had them (kept,
+ * and put back by `disable`). Deploys keep those ports on the live release. siteConfig is the admin's config.json there.
+ */
+export const LanAccess = z.object({
+  code: Codename,
+  action: z.enum(['enable', 'disable']),
+  ports: z.record(ComponentKey, z.number().int().min(1).max(65535)).optional(),
+  siteConfig: z.record(z.string(), z.string()).optional(),
+})
+export type LanAccess = z.infer<typeof LanAccess>
 
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
@@ -565,6 +600,8 @@ export const CommandArgs = z.object({
   removeComponent: RemoveComponent.optional(),
   copyLegacyFiles: CopyLegacyFiles.optional(),
   localDatabase: LocalDatabaseCmd.optional(),
+  lanAccess: LanAccess.optional(),
+  readTableSizes: ReadTableSizes.optional(),
   /**
    * setControlUrls (agents from 0.8.0): the control plane's addresses, tried in order at each reconnect. Used before
    * the dashboard moves to a new address: the new one first, the current one after it.

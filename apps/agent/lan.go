@@ -1,0 +1,542 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Local network access (from 0.18.0), for a client that moved from pm2 into containers on a machine at its site.
+// Before the move, people on the site's network opened the admin on a port of the machine that nginx served (1000)
+// and the admin called pm2's backend on its own port (3015). After it, Caddy takes those same ports: the admin's
+// current release and the backend container, so the local addresses keep working, follow every deploy, and don't
+// depend on the internet.
+//
+// The nginx sites that listened on those ports are taken out of sites-enabled (kept in /opt/vec/lan, never deleted)
+// and put back when local access is turned off, as at a switch back to pm2.
+
+const lanDir = "/opt/vec/lan"
+
+type lanAccessSpec struct {
+	Code   string `json:"code"`
+	Action string `json:"action"` // enable | disable
+	// component key -> port on the machine's network, e.g. {"admin": 1000, "api": 3015}.
+	Ports map[string]int `json:"ports"`
+	// config.json the admin gets when it's opened on the local network: the backend's local addresses.
+	SiteConfig map[string]string `json:"siteConfig"`
+}
+
+type lanState struct {
+	Ports      map[string]int    `json:"ports"`
+	SiteConfig map[string]string `json:"siteConfig"`
+	Nginx      []keptSite        `json:"nginx"`
+}
+
+// keptSite is an nginx site taken out of sites-enabled so Caddy could have its port.
+type keptSite struct {
+	Enabled string `json:"enabled"`        // its path in sites-enabled
+	Link    string `json:"link,omitempty"` // what the symlink pointed at (it's recreated)
+	Kept    string `json:"kept,omitempty"` // where the file itself was moved (it wasn't a symlink)
+}
+
+// Ports local access may never take: SSH, and what the agent's own services use on a local machine.
+func lanPortAllowed(p int) bool {
+	switch {
+	case p < 1 || p > 65535, p == 22, p == localCaddyPort, p == localMeiliPort, p == 7700, p == frpcAdminPort:
+		return false
+	case p >= localPortFirst && p <= localPortLast:
+		return false
+	}
+	return true
+}
+
+func (s lanAccessSpec) validate() error {
+	if !reCode.MatchString(s.Code) {
+		return errors.New("bad code")
+	}
+	switch s.Action {
+	case "disable":
+		return nil
+	case "enable":
+	default:
+		return errors.New("bad action")
+	}
+	if len(s.Ports) == 0 {
+		return errors.New("no ports given")
+	}
+	seen := map[int]bool{}
+	for comp, p := range s.Ports {
+		if !reComponentKey.MatchString(comp) {
+			return errors.New("bad component")
+		}
+		if !lanPortAllowed(p) {
+			return fmt.Errorf("port %d can't be used for local access", p)
+		}
+		if seen[p] {
+			return fmt.Errorf("port %d is given twice", p)
+		}
+		seen[p] = true
+	}
+	for k := range s.SiteConfig {
+		if !reEnvKey.MatchString(k) {
+			return errors.New("bad config key")
+		}
+	}
+	return nil
+}
+
+func lanStatePath(code string) string { return filepath.Join(lanDir, code+".json") }
+func lanServer(port int) string       { return "lan" + strconv.Itoa(port) }
+
+func loadLanState(code string) (*lanState, error) {
+	b, err := os.ReadFile(lanStatePath(code))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var s lanState
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", lanStatePath(code), err)
+	}
+	return &s, nil
+}
+
+func saveLanState(code string, s *lanState) error {
+	if err := os.MkdirAll(lanDir, 0o755); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(s, "", "  ")
+	tmp := lanStatePath(code) + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, lanStatePath(code))
+}
+
+func lanAccess(ctx context.Context, s lanAccessSpec, out io.Writer) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	if s.Action == "disable" {
+		return lanDisable(ctx, s.Code, out)
+	}
+	return lanEnable(ctx, s, out)
+}
+
+func lanEnable(ctx context.Context, s lanAccessSpec, out io.Writer) error {
+	if !hostNet() {
+		return errors.New("local network access is only for machines at a client's site (the local Caddy setup step)")
+	}
+	prev, err := loadLanState(s.Code)
+	if err != nil {
+		return err
+	}
+	state := &lanState{Ports: s.Ports, SiteConfig: s.SiteConfig}
+	if prev != nil {
+		state.Nginx = prev.Nginx
+	}
+	// Ports another client's local access already has.
+	if others, _ := filepath.Glob(filepath.Join(lanDir, "*.json")); len(others) > 0 {
+		for _, f := range others {
+			code := strings.TrimSuffix(filepath.Base(f), ".json")
+			if code == s.Code {
+				continue
+			}
+			if o, _ := loadLanState(code); o != nil {
+				for comp, p := range s.Ports {
+					for _, q := range o.Ports {
+						if p == q {
+							return fmt.Errorf("port %d (%s) is already %s's local access", p, comp, code)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Ports this client had before but not now are given up first.
+	if prev != nil {
+		for comp, p := range prev.Ports {
+			if s.Ports[comp] != p {
+				removeLanServer(ctx, p, out)
+			}
+		}
+	}
+
+	// 1. nginx sites on these ports leave sites-enabled.
+	taken, err := takeNginxSites(ctx, s.Ports, out)
+	if err != nil {
+		return err
+	}
+	state.Nginx = append(state.Nginx, taken...)
+	undo := func() {
+		for _, p := range s.Ports {
+			if prev == nil || !containsPort(prev.Ports, p) {
+				removeLanServer(context.Background(), p, io.Discard)
+			}
+		}
+		if len(taken) > 0 {
+			restoreNginxSites(context.Background(), taken, out)
+		}
+	}
+
+	// 2. Each port has to be free (pm2's backend is stopped before this), unless Caddy already serves it for us.
+	comps := make([]string, 0, len(s.Ports))
+	for comp := range s.Ports {
+		comps = append(comps, comp)
+	}
+	sort.Strings(comps)
+	for _, comp := range comps {
+		p := s.Ports[comp]
+		if lanServerExists(ctx, p) {
+			continue
+		}
+		if err := waitPortFree(p, 10*time.Second); err != nil {
+			undo()
+			return err
+		}
+	}
+
+	// 3. Caddy listens on them.
+	for _, comp := range comps {
+		if err := putLanServer(ctx, s.Code, comp, s.Ports[comp], state); err != nil {
+			undo()
+			return err
+		}
+		fmt.Fprintf(out, "Port %d on this machine's network now serves %s\n", s.Ports[comp], comp)
+	}
+	if err := saveLanState(s.Code, state); err != nil {
+		undo()
+		return err
+	}
+	if addrs := lanAddresses(); len(addrs) > 0 {
+		fmt.Fprintf(out, "This machine's local addresses: %s\n", strings.Join(addrs, ", "))
+	}
+	return nil
+}
+
+func containsPort(m map[string]int, p int) bool {
+	for _, q := range m {
+		if q == p {
+			return true
+		}
+	}
+	return false
+}
+
+func lanDisable(ctx context.Context, code string, out io.Writer) error {
+	state, err := loadLanState(code)
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		fmt.Fprintln(out, "Local network access wasn't on; nothing to undo")
+		return nil
+	}
+	for _, p := range state.Ports {
+		removeLanServer(ctx, p, out)
+	}
+	if len(state.Nginx) > 0 {
+		if err := restoreNginxSites(ctx, state.Nginx, out); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(lanStatePath(code)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// lanSync points the local-network port of a component at what its main route now serves. Deploys call it after
+// moving the main route, so local access follows every release.
+func lanSync(ctx context.Context, code, component string, out io.Writer) error {
+	state, err := loadLanState(code)
+	if err != nil || state == nil {
+		return err
+	}
+	p, ok := state.Ports[component]
+	if !ok {
+		return nil
+	}
+	if err := putLanServer(ctx, code, component, p, state); err != nil {
+		return fmt.Errorf("the new version is live, but local network access (port %d) couldn't follow it: %w", p, err)
+	}
+	fmt.Fprintf(out, "Port %d on the local network serves it too\n", p)
+	return nil
+}
+
+// putLanServer makes (or replaces) Caddy's server on one port: the component's main route, without its hostnames.
+// An admin opened there gets config.lan.json as its config.json, with the backend's local addresses.
+func putLanServer(ctx context.Context, code, component string, port int, state *lanState) error {
+	b, status, err := caddy(ctx, http.MethodGet, "/id/"+routeID(code, component), nil)
+	if err != nil {
+		return fmt.Errorf("caddy admin API: %w", err)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("%s isn't deployed on this machine yet, so there's nothing to serve on port %d", component, port)
+	}
+	var route map[string]any
+	if err := json.Unmarshal(b, &route); err != nil {
+		return err
+	}
+	delete(route, "@id") // ids are unique across Caddy's config
+	delete(route, "match")
+
+	if root := spaRootOf(route); root != "" {
+		// The release folder as the agent sees it; Caddy sees /opt/vec/frontends as /srv/frontends.
+		rel, err := filepath.Rel(caddyFrontendsDir, root)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("unexpected release folder %s", root)
+		}
+		cfg := state.SiteConfig
+		if cfg == nil {
+			cfg = map[string]string{}
+		}
+		cb, _ := json.MarshalIndent(cfg, "", "  ")
+		if err := os.WriteFile(filepath.Join(frontendsDir, rel, "config.lan.json"), append(cb, '\n'), 0o644); err != nil {
+			return err
+		}
+		h := route["handle"].([]any)[0].(map[string]any)
+		subs, _ := h["routes"].([]any)
+		if len(subs) == 0 {
+			return errors.New("unexpected shape of the admin's route")
+		}
+		lanConfig := map[string]any{
+			"match": []map[string]any{{"path": []string{"/config.json"}}},
+			"handle": []map[string]any{
+				{"handler": "rewrite", "uri": "/config.lan.json"},
+				{"handler": "headers", "response": map[string]any{"set": map[string][]string{"Cache-Control": {"no-cache"}}}},
+			},
+		}
+		// After setting the root (the first sub-route), before the file lookup.
+		h["routes"] = append([]any{subs[0], lanConfig}, subs[1:]...)
+	}
+
+	server := map[string]any{
+		"listen":          []string{":" + strconv.Itoa(port)},
+		"automatic_https": map[string]any{"disable": true},
+		"routes":          []any{route},
+	}
+	b, status, err = caddy(ctx, http.MethodPost, "/config/apps/http/servers/"+lanServer(port), server)
+	if err != nil {
+		return fmt.Errorf("caddy admin API: %w", err)
+	}
+	if status >= 300 {
+		return fmt.Errorf("caddy couldn't listen on port %d (%d): %s", port, status, strings.TrimSpace(string(b)))
+	}
+	return nil
+}
+
+// spaRootOf is a static frontend's release folder (as Caddy sees it), or "" for a backend's route.
+func spaRootOf(route map[string]any) string {
+	hs, _ := route["handle"].([]any)
+	for _, h := range hs {
+		hm, _ := h.(map[string]any)
+		subs, _ := hm["routes"].([]any)
+		for _, sr := range subs {
+			srm, _ := sr.(map[string]any)
+			inner, _ := srm["handle"].([]any)
+			for _, ih := range inner {
+				ihm, _ := ih.(map[string]any)
+				if ihm["handler"] == "vars" {
+					if root, ok := ihm["root"].(string); ok {
+						return root
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func lanServerExists(ctx context.Context, port int) bool {
+	_, status, err := caddy(ctx, http.MethodGet, "/config/apps/http/servers/"+lanServer(port), nil)
+	return err == nil && status == http.StatusOK
+}
+
+func removeLanServer(ctx context.Context, port int, out io.Writer) {
+	if !lanServerExists(ctx, port) {
+		return
+	}
+	if _, status, err := caddy(ctx, http.MethodDelete, "/config/apps/http/servers/"+lanServer(port), nil); err != nil || status >= 300 {
+		fmt.Fprintf(out, "! Couldn't stop Caddy listening on port %d (%d): %v\n", port, status, err)
+		return
+	}
+	fmt.Fprintf(out, "Caddy no longer listens on port %d\n", port)
+}
+
+// waitPortFree waits for whatever listened on the port to let go (nginx's old workers after a reload).
+func waitPortFree(port int, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for canConnect("127.0.0.1", port) {
+		if time.Now().After(deadline) {
+			who, _ := run(context.Background(), 5*time.Second, "ss", "-ltnpH", "sport = :"+strconv.Itoa(port))
+			return fmt.Errorf("port %d is still in use, so Caddy can't take it over:\n%s", port, strings.TrimSpace(string(who)))
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return nil
+}
+
+// listenPort is the port of an nginx listen directive: "1000", "1000 default_server", "[::]:1000", "0.0.0.0:1000 ssl".
+func listenPort(listen string) int {
+	f := strings.Fields(listen)
+	if len(f) == 0 {
+		return 0
+	}
+	addr := f[0]
+	if i := strings.LastIndex(addr, ":"); i >= 0 {
+		addr = addr[i+1:]
+	}
+	p, err := strconv.Atoi(addr)
+	if err != nil {
+		if strings.Contains(f[0], ".") || strings.HasPrefix(f[0], "[") {
+			return 80 // an address alone listens on 80
+		}
+		return 0
+	}
+	return p
+}
+
+// takeNginxSites takes the enabled nginx sites that listen on any of the ports out of sites-enabled and reloads
+// nginx. A site that also listens on another port, or one in conf.d, is left for a person: it would take more down.
+func takeNginxSites(ctx context.Context, ports map[string]int, out io.Writer) ([]keptSite, error) {
+	want := map[int]bool{}
+	for _, p := range ports {
+		want[p] = true
+	}
+	sites, _ := collectNginx()
+	files := map[string]bool{}
+	for _, site := range sites {
+		hit, other := false, false
+		for _, l := range site.Listen {
+			if want[listenPort(l)] {
+				hit = true
+			} else {
+				other = true
+			}
+		}
+		if !hit {
+			continue
+		}
+		if !strings.HasPrefix(site.File, "/etc/nginx/sites-enabled/") {
+			return nil, fmt.Errorf("nginx's %s listens on a port local access needs; take that out by hand, then try again", site.File)
+		}
+		if other {
+			return nil, fmt.Errorf("nginx's %s also listens on ports local access doesn't take (%s); split it or change it by hand first", site.File, strings.Join(site.Listen, ", "))
+		}
+		files[site.File] = true
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	keepDir := filepath.Join(lanDir, "nginx")
+	if err := os.MkdirAll(keepDir, 0o755); err != nil {
+		return nil, err
+	}
+	var taken []keptSite
+	for f := range files {
+		k := keptSite{Enabled: f}
+		fi, err := os.Lstat(f)
+		if err != nil {
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if k.Link, err = os.Readlink(f); err != nil {
+				restoreNginxSites(context.Background(), taken, io.Discard)
+				return nil, err
+			}
+			err = os.Remove(f)
+		} else {
+			k.Kept = filepath.Join(keepDir, filepath.Base(f)+"."+strconv.FormatInt(time.Now().Unix(), 10))
+			err = os.Rename(f, k.Kept)
+		}
+		if err != nil {
+			restoreNginxSites(context.Background(), taken, io.Discard)
+			return nil, err
+		}
+		taken = append(taken, k)
+		fmt.Fprintf(out, "Took nginx site %s out of sites-enabled (kept, and put back when local access is turned off)\n", f)
+	}
+	if err := reloadNginx(ctx, out); err != nil {
+		restoreNginxSites(context.Background(), taken, io.Discard)
+		_ = reloadNginx(context.Background(), io.Discard)
+		return nil, err
+	}
+	return taken, nil
+}
+
+func restoreNginxSites(ctx context.Context, sites []keptSite, out io.Writer) error {
+	for _, k := range sites {
+		if _, err := os.Lstat(k.Enabled); err == nil {
+			fmt.Fprintf(out, "%s is back in sites-enabled already; left as it is\n", k.Enabled)
+			continue
+		}
+		var err error
+		if k.Link != "" {
+			err = os.Symlink(k.Link, k.Enabled)
+		} else if k.Kept != "" {
+			err = os.Rename(k.Kept, k.Enabled)
+		}
+		if err != nil {
+			return fmt.Errorf("putting nginx site %s back: %w", k.Enabled, err)
+		}
+		fmt.Fprintf(out, "Put nginx site %s back\n", k.Enabled)
+	}
+	return reloadNginx(ctx, out)
+}
+
+func reloadNginx(ctx context.Context, out io.Writer) error {
+	if b, err := run(ctx, 30*time.Second, "nginx", "-t"); err != nil {
+		return fmt.Errorf("nginx's config check failed, so nginx wasn't reloaded: %v: %s", err, strings.TrimSpace(string(b)))
+	}
+	if b, err := run(ctx, 30*time.Second, "systemctl", "reload", "nginx"); err != nil {
+		return fmt.Errorf("reloading nginx: %v: %s", err, strings.TrimSpace(string(b)))
+	}
+	fmt.Fprintln(out, "Reloaded nginx")
+	return nil
+}
+
+// lanAddresses are this machine's private IPv4 addresses on its real network cards (not Docker's or the loopback).
+func lanAddresses() []string {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		n := i.Name
+		if n == "docker0" || strings.HasPrefix(n, "br-") || strings.HasPrefix(n, "veth") || strings.HasPrefix(n, "tailscale") || strings.HasPrefix(n, "zt") {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			if ip4 := ipn.IP.To4(); ip4 != nil && ip4.IsPrivate() {
+				out = append(out, ip4.String())
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}

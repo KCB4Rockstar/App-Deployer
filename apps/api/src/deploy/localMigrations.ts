@@ -19,7 +19,8 @@ import {applyTunnelsInJob, LOCAL_CADDY_PORT} from './tunnels.ts'
 import {backupLocalDatabase, isWindowsApp, windowsNotReady} from './localbackups.ts'
 import {nightlyConfig} from './nightly.ts'
 import {compareVersions} from '../agent/release.ts'
-import {loadMigration, setHostnames, setStage, useSettings} from './migrations.ts'
+import {loadMigration, recordSkippedStaging, setHostnames, setStage, type StagingOptions, useSettings} from './migrations.ts'
+import {applyLan, disableLan, lanAgentProblem, lanPorts} from './lan.ts'
 
 export const LOCAL_MIGRATE_AGENT_SINCE = '0.13.0'
 
@@ -82,18 +83,33 @@ async function removeStagingTunnel(serverId: string, liveName: string) {
 
 const setViaCaddy = (tunnelId: string, viaCaddy: boolean) => db.update(schema.tunnels).set({viaCaddy}).where(eq(schema.tunnels.id, tunnelId))
 
-export async function stageLocal(job: Job, migrationId: string, versions: Record<string, string>, by: string) {
+/** Agent version for light copies, and for full copies made several tables at a time (older agents copy one by one). */
+export const STAGING_MODES_SINCE = '0.18.0'
+
+export async function stageLocal(job: Job, migrationId: string, versions: Record<string, string>, by: string, opts: StagingOptions) {
   const m = await loadMigration(migrationId)
   if (m.stage === 'live') throw new JobError('This client has already switched over')
   const d = await loadDeployment(m.deploymentId)
   await checkAgent(d, m)
   const tunnel = await liveTunnel(m)
+  if (opts.mode === 'skip') return skipStaging(job, m, d, versions, by)
+  if (opts.mode === 'light' && compareVersions(d.server.agentVersion ?? '0', STAGING_MODES_SINCE) < 0)
+    throw new JobError(`A light staging copy needs agent ${STAGING_MODES_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
   await job.log(`## Staging ${d.client.codename} in containers on ${d.server.name}, beside pm2 app ${m.pm2Name}`)
   await setStatus(m.deploymentId, 'provisioning')
 
   try {
-    await job.log(`\n### Copying ${m.liveDatabase} to ${m.stagingDatabase} on the machine's Postgres`)
-    await job.agent('localDatabase', {localDatabase: {action: 'clone', pm2Name: m.pm2Name, database: m.liveDatabase}}, 6 * 3600_000)
+    const exclude = opts.mode === 'light' ? opts.lightTables : []
+    await job.log(`\n### Copying ${m.liveDatabase} to ${m.stagingDatabase} on the machine's Postgres${exclude.length ? ' (light copy)' : ''}`)
+    await job.agent(
+      'localDatabase',
+      {localDatabase: {action: 'clone', pm2Name: m.pm2Name, database: m.liveDatabase, ...(exclude.length ? {excludeTableData: exclude} : {})}},
+      6 * 3600_000,
+    )
+    await db
+      .update(schema.migrations)
+      .set({stagingMode: exclude.length ? 'light' : 'full', lightTables: exclude.length ? exclude : null, stagingVersions: null})
+      .where(eq(schema.migrations.id, m.id))
     await useSettings(m, 'staging', by)
     await job.log(`Staging uses ${m.stagingDatabase}; ${m.liveDatabase} is untouched and pm2 keeps using it`)
 
@@ -118,12 +134,26 @@ export async function stageLocal(job: Job, migrationId: string, versions: Record
   await job.log(`\n✓ Staging is up: ${links.join(', ')}. Test it, then mark it verified on the client's page.`)
 }
 
+/** Staging skipped: nothing is copied or deployed now; the switch-over deploys the picked versions on the live names. */
+async function skipStaging(job: Job, m: Migration, d: Awaited<ReturnType<typeof loadDeployment>>, versions: Record<string, string>, by: string) {
+  await job.log(`## Skipping staging for ${d.client.codename}: nothing is copied or deployed now, and pm2 app ${m.pm2Name} keeps serving`)
+  // A staging tunnel name left from an earlier staging isn't needed any more.
+  const tunnel = await liveTunnel(m)
+  if (await removeStagingTunnel(d.server.id, tunnel.name)) await applyTunnelsInJob(job, d.server.id).catch(async (err: Error) => job.log(`! ${err.message}`))
+  await recordSkippedStaging(job, m, d, versions, by)
+}
+
 export async function switchOverLocal(job: Job, migrationId: string, by: string) {
   const m = await loadMigration(migrationId)
   if (m.stage !== 'verified') throw new JobError('Staging has to be verified first')
   const d = await loadDeployment(m.deploymentId)
   await checkAgent(d, m)
   const tunnel = await liveTunnel(m)
+  const lan = d.deployment.lanAccess && Object.keys(lanPorts(d, d.deployment.lanAccess)).length ? d.deployment.lanAccess : null
+  if (lan) {
+    const problem = lanAgentProblem(d)
+    if (problem) throw new JobError(`${problem} (or turn local network access off for this client first)`)
+  }
   await job.log(`## Switching ${d.client.codename} on ${d.server.name} from pm2 app ${m.pm2Name} to its containers`)
 
   await job.log(`\n### Stopping pm2 app ${m.pm2Name}`)
@@ -131,6 +161,7 @@ export async function switchOverLocal(job: Job, migrationId: string, by: string)
   await job.log('Stopped; it stays installed and can be started again')
 
   let tunnelMoved = false
+  let lanTaken = false
   try {
     await useSettings(m, 'live', by)
     await job.log('')
@@ -140,15 +171,24 @@ export async function switchOverLocal(job: Job, migrationId: string, by: string)
 
     await setHostnames(m.deploymentId, m.liveHostnames)
     for (const c of d.components) {
-      if (c.link.version) await deployComponent(job, m.deploymentId, c.component.key, c.link.version, by)
+      // With staging skipped, nothing is deployed yet: the versions picked then.
+      const version = c.link.version ?? m.stagingVersions?.[c.component.key]
+      if (version) await deployComponent(job, m.deploymentId, c.component.key, version, by)
     }
 
     await job.log('\n### Tunnel')
     tunnelMoved = true
     await setViaCaddy(tunnel.id, true)
     await applyTunnelsInJob(job, d.server.id)
+
+    if (lan) {
+      // nginx's site and pm2 (stopped above) give their ports on the site's network to the containers.
+      lanTaken = true
+      await applyLan(job, m.deploymentId)
+    }
   } catch (e) {
     await job.log('\n### Putting pm2 back')
+    if (lanTaken) await disableLan(job, m.deploymentId).catch(async (err: Error) => job.log(`! Couldn't give the local network ports back: ${err.message}`))
     if (tunnelMoved) {
       await setViaCaddy(tunnel.id, false)
       await applyTunnelsInJob(job, d.server.id).catch(async (err: Error) => job.log(`! Couldn't point the tunnel back: ${err.message}`))
@@ -209,6 +249,8 @@ export async function switchBackLocal(job: Job, migrationId: string, by: string)
   const d = await loadDeployment(m.deploymentId)
   const tunnel = await liveTunnel(m)
   await job.log(`## Switching ${d.client.codename} on ${d.server.name} back to pm2 app ${m.pm2Name}`)
+  // The local network ports go back to nginx and pm2 first: pm2's backend needs its port.
+  await disableLan(job, m.deploymentId)
   await startOldSearch(job, m, d.server.id)
   await job.agent('pm2Action', {pm2Action: {pm2Name: m.pm2Name, action: 'start'}}, 2 * 60_000)
   await job.log(`Started pm2 app ${m.pm2Name}`)

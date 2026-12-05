@@ -589,6 +589,10 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 		_ = docker(context.Background(), io.Discard, "rm", "-f", name)
 		return err
 	}
+	// Local network access follows before the old container goes; if it can't, the old one keeps serving it.
+	if err := lanSync(ctx, s.Code, s.Component, out); err != nil {
+		return err
+	}
 
 	retireOld(ctx, s.Code, s.Component, name, s.DrainSecs, out)
 	fmt.Fprintf(out, "\nDone: %s %s is live.\n", s.Component, s.Version)
@@ -786,6 +790,10 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 		if err := docker(ctx, io.Discard, "rm", "-f", c.Name); err != nil {
 			return err
 		}
+	}
+	// Its local network ports go back to what had them before (nginx's sites).
+	if err := lanDisable(ctx, r.Code, out); err != nil {
+		return err
 	}
 
 	for id := range liveUpstreams(ctx) {

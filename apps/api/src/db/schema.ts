@@ -145,6 +145,8 @@ export const deploymentStatus = pgEnum('deployment_status', [
   'stopped',
 ])
 
+export type LanAccessSettings = {ports: Record<string, number>; addresses: string[]}
+
 export const deployments = pgTable(
   'deployments',
   {
@@ -162,6 +164,12 @@ export const deployments = pgTable(
     rolloutWave: integer('rollout_wave'),
     /** Included in the nightly backups (when they're on in Settings). Off for a client whose site can't take it. */
     autoBackup: boolean('auto_backup').notNull().default(true),
+    /**
+     * A client on a machine at its site: the ports of the machine's own network its components are served on (the
+     * admin on 1000, the backend on 3015, as nginx and pm2 had them), and the machine's addresses people use. Null:
+     * only through the tunnel. Applied once the client runs in containers (after a migration's switch-over).
+     */
+    lanAccess: jsonb('lan_access').$type<LanAccessSettings>(),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('deployments_client_name').on(t.clientId, t.name)],
@@ -386,6 +394,12 @@ export const migrations = pgTable('migrations', {
   tunnelId: uuid('tunnel_id').references(() => tunnels.id, {onDelete: 'set null'}),
   /** The old pm2 Meilisearch apps stopped after this switch-over (nobody used them any more); switching back starts them. */
   stoppedSearch: text('stopped_search').array(),
+  /** How staging was made: a full copy, a light one (lightTables' rows left out), or skipped. Null before staging. */
+  stagingMode: text('staging_mode').$type<'full' | 'light' | 'skip'>(),
+  /** Tables whose rows the light staging copy left out ("schema.table"). */
+  lightTables: text('light_tables').array(),
+  /** Staging skipped: the versions chosen for the switch-over, since nothing was deployed yet. */
+  stagingVersions: jsonb('staging_versions').$type<Record<string, string>>(),
   verifiedBy: text('verified_by'),
   verifiedAt: timestamp('verified_at', {withTimezone: true}),
   switchedAt: timestamp('switched_at', {withTimezone: true}),

@@ -1,5 +1,6 @@
 // Creating, deploying and removing a client's deployment. Each runs as a job (see jobs.ts) on the deployment's
 // server, so its whole log is in one task.
+import {lanOrigins} from './lan.ts'
 import {randomBytes} from 'node:crypto'
 import {and, eq} from 'drizzle-orm'
 import type {CommandArgs, DeploySpec} from '@vec/shared'
@@ -354,7 +355,8 @@ const ORIGIN_KEYS: Record<string, string> = {admin: 'ADMIN_URI', 'inventory-assi
  */
 function frontendOrigins(d: Awaited<ReturnType<typeof loadDeployment>>, env: Record<string, string>) {
   const out: Record<string, string> = {}
-  const all = d.components.filter((c) => c.component.kind !== 'api').flatMap((c) => c.link.hostnames.map((h) => `https://${h}`))
+  // Its frontends' addresses, and on a machine at the client's site the local network ones (http://<address>:<port>).
+  const all = [...d.components.filter((c) => c.component.kind !== 'api').flatMap((c) => c.link.hostnames.map((h) => `https://${h}`)), ...lanOrigins(d)]
   if (all.length) out.CORS_ORIGINS = all.join(',')
   for (const c of d.components) {
     const key = ORIGIN_KEYS[c.component.key]

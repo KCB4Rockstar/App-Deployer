@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -31,6 +32,8 @@ type backupSpec struct {
 	SSL      bool     `json:"ssl"`
 	PartSize int      `json:"partSize"`
 	PartURLs []string `json:"partUrls"`
+	// From 0.18.0: tables whose rows are left out ("schema.table"), for a light staging copy. Never for a real backup.
+	ExcludeTableData []string `json:"excludeTableData,omitempty"`
 }
 
 var (
@@ -78,10 +81,17 @@ func backupDatabase(ctx context.Context, s backupSpec, out io.Writer) error {
 	if s.SSL {
 		sslmode = "require"
 	}
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--name", name, "--log-driver", "none",
-		"-e", "PGPASSWORD", "-e", "PGSSLMODE", image,
-		"pg_dump", "--format=custom", "--no-owner", "--no-acl",
-		"--host", s.Host, "--port", fmt.Sprint(s.Port), "--username", s.Username, "--dbname", s.Database)
+	exclude, err := excludeArgs(s.ExcludeTableData)
+	if err != nil {
+		return err
+	}
+	if len(exclude) > 0 {
+		fmt.Fprintf(out, "Light copy for staging: the rows of %s are left out\n", strings.Join(s.ExcludeTableData, ", "))
+	}
+	args := []string{"run", "--rm", "--name", name, "--log-driver", "none", "-e", "PGPASSWORD", "-e", "PGSSLMODE", image,
+		"pg_dump", "--format=custom", "--no-owner", "--no-acl"}
+	args = append(append(args, exclude...), "--host", s.Host, "--port", fmt.Sprint(s.Port), "--username", s.Username, "--dbname", s.Database)
+	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.WaitDelay = 10 * time.Second // a child that keeps the output open (a daemon it started) can't hold us past the timeout
 	// The password reaches the container through the environment, never the command line.
 	cmd.Env = append(os.Environ(), "PGPASSWORD="+s.Password, "PGSSLMODE="+sslmode)
