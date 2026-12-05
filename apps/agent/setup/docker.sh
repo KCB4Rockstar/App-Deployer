@@ -71,7 +71,9 @@ else
   # If the repository doesn't work (e.g. Docker has no packages for this release), take it out again.
   trap remove_repo_unless_installed EXIT
   apt_update
-  if ! apt-cache policy docker-ce | grep -q 'Candidate: [0-9]'; then
+  # awk reads all of apt-cache's output: `grep -q` stops early, and with pipefail the cut-off apt-cache fails the test.
+  candidate=$(LC_ALL=C apt-cache policy docker-ce 2>/dev/null | awk '/Candidate:/ {print $2}')
+  if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then
     echo "Docker's repository didn't load (see apt-get's messages above), so there's no docker-ce to install." >&2
     exit 1
   fi

@@ -17,7 +17,7 @@ fi
 
 has_candidate() {
   local c
-  c=$(apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ {print $2}')
+  c=$(LC_ALL=C apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ {print $2}')
   [ -n "$c" ] && [ "$c" != "(none)" ]
 }
 
