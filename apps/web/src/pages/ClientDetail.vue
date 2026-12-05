@@ -318,8 +318,8 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       </form>
     </Modal>
 
-    <div class="grid gap-6 lg:grid-cols-3">
-      <div class="space-y-6 lg:col-span-2">
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div class="min-w-0 space-y-6 lg:col-span-2" data-section-group="main">
         <MigrationPanel
           v-if="!migrationDismissed"
           :deployment-id="d.data.value.id"
@@ -527,7 +527,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         />
       </div>
 
-      <div class="space-y-6">
+      <div class="min-w-0 space-y-6" data-section-group="side">
         <Card title="Health">
           <template v-if="health.data.value">
             <div v-if="health.data.value.api" class="mb-2 flex items-center gap-2">

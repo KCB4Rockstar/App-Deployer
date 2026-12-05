@@ -2,13 +2,14 @@
 // "On this page": a list of the page's sections, built from its headings, to jump between them on long pages. A right
 // rail on wide screens, a button with a list on narrower ones. Top-level headings (a Card's title, a section's h2)
 // are the main entries; headings inside them, and anything marked data-subsection="Name", are indented under them.
+// A page in columns marks each with data-section-group; a line separates one column's sections from the next.
 // An entry that also has data-subsection-href="/path" opens that page instead of scrolling (the server page's clients).
 // It follows what's on screen (data loads in after the page opens) and highlights the section being read.
 import {nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ListTree, X} from 'lucide-vue-next'
 
-type Entry = {el: HTMLElement; label: string; level: 1 | 2; href?: string}
+type Entry = {el: HTMLElement; label: string; level: 1 | 2; href?: string; group?: string; divider?: boolean}
 const props = defineProps<{root: HTMLElement | null}>()
 const route = useRoute()
 const router = useRouter()
@@ -35,10 +36,12 @@ function scan() {
     if (!label) continue
     const section = sub ? el : (el.closest('section') as HTMLElement | null) ?? el
     const nested = !!section.parentElement?.closest('section')
-    found.push({el: section, label, level: sub || nested ? 2 : 1, href: el.getAttribute('data-subsection-href') ?? undefined})
+    const group = el.closest('[data-section-group]')?.getAttribute('data-section-group') ?? undefined
+    found.push({el: section, label, level: sub || nested ? 2 : 1, href: el.getAttribute('data-subsection-href') ?? undefined, group})
   }
   // The same element twice (a section whose h2 and Card title coincide) shows once.
-  entries.value = found.filter((e, i) => found.findIndex((f) => f.el === e.el) === i)
+  const unique = found.filter((e, i) => found.findIndex((f) => f.el === e.el) === i)
+  entries.value = unique.map((e, i) => ({...e, divider: i > 0 && e.group !== unique[i - 1]!.group}))
   onScroll()
 }
 
@@ -98,7 +101,7 @@ onBeforeUnmount(() => {
     <nav aria-label="On this page" class="sticky top-6 hidden max-h-[calc(100vh-3rem)] w-48 shrink-0 self-start overflow-y-auto xl:block">
       <p class="mb-2 text-xs font-semibold text-fg-muted">On this page</p>
       <ul class="border-l border-border text-[13px]">
-        <li v-for="(e, i) in entries" :key="i">
+        <li v-for="(e, i) in entries" :key="i" :class="e.divider && '-ml-px mt-2 border-t border-border pt-2'">
           <button
             type="button"
             :class="[
@@ -125,7 +128,7 @@ onBeforeUnmount(() => {
           v-for="(e, i) in entries"
           :key="i"
           type="button"
-          :class="['block w-full truncate rounded px-2 py-1.5 text-left text-sm hover:bg-muted', e.level === 2 && 'pl-5 text-xs', i === active ? 'font-medium text-fg' : 'text-fg-muted']"
+          :class="['block w-full truncate rounded px-2 py-1.5 text-left text-sm hover:bg-muted', e.level === 2 && 'pl-5 text-xs', i === active ? 'font-medium text-fg' : 'text-fg-muted', e.divider && 'mt-1 rounded-t-none border-t border-border pt-2']"
           @click="go(e)"
         >
           {{ e.label }}
