@@ -363,9 +363,11 @@ func spaRootOf(route map[string]any) string {
 	return ""
 }
 
+// lanServerExists: Caddy answers a missing key with 200 and `null`, not 404, so the body is what tells.
 func lanServerExists(ctx context.Context, port int) bool {
-	_, status, err := caddy(ctx, http.MethodGet, "/config/apps/http/servers/"+lanServer(port), nil)
-	return err == nil && status == http.StatusOK
+	b, status, err := caddy(ctx, http.MethodGet, "/config/apps/http/servers/"+lanServer(port), nil)
+	body := strings.TrimSpace(string(b))
+	return err == nil && status == http.StatusOK && body != "" && body != "null"
 }
 
 func removeLanServer(ctx context.Context, port int, out io.Writer) {
