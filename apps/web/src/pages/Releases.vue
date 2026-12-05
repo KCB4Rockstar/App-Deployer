@@ -55,10 +55,17 @@ const bumps: {key: Bump; label: string; means: string}[] = [
 // ---- the release form
 const releasing = ref<Repo | null>(null)
 const open = computed({get: () => !!releasing.value, set: (v) => !v && (releasing.value = null)})
+/** The API's limit for a release title. */
+const TITLE_MAX = 120
+const titleLength = computed(() => form.value.title.trim().length)
 const form = ref({bump: 'patch' as Bump, title: '', notes: '', requires: '' as string, confirm: ''})
 watch(releasing, (r) => {
   if (!r || !('latest' in r)) return
-  form.value = {bump: r.suggest?.bump ?? 'patch', title: r.commits[0]?.message ?? '', notes: '', requires: r.kind === 'spa' ? (backendLatest.value ?? '') : '', confirm: ''}
+  // The latest commit's first line names the release; one past the title's limit is shortened at a word, and kept whole in the notes.
+  const subject = (r.commits[0]?.message ?? '').split('\n')[0]!.trim()
+  const long = subject.length > TITLE_MAX
+  const title = long ? subject.slice(0, TITLE_MAX - 1).replace(/\s+\S*$/, '') + '…' : subject
+  form.value = {bump: r.suggest?.bump ?? 'patch', title, notes: long ? subject : '', requires: r.kind === 'spa' ? (backendLatest.value ?? '') : '', confirm: ''}
   create.reset()
 })
 const version = computed(() => (releasing.value && 'base' in releasing.value && releasing.value.base ? next(releasing.value.base, form.value.bump) : ''))
@@ -197,6 +204,9 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
         </div>
         <Field label="Title" hint="One line: what this release is for. It names the commit and the release.">
           <Input v-model="form.title" />
+          <p class="mt-1 text-right text-xs" :class="titleLength > TITLE_MAX ? 'text-bad' : 'text-fg-muted'">
+            {{ titleLength }} / {{ TITLE_MAX }}{{ titleLength > TITLE_MAX ? ' (shorten it; the rest can go in the notes)' : '' }}
+          </p>
         </Field>
         <Field label="Notes" hint="Optional. Markdown. The commits since the last release are listed under it.">
           <textarea v-model="form.notes" rows="4" class="w-full rounded-md border border-border bg-panel px-3 py-2 text-sm outline-none focus:border-fg-muted" />
@@ -214,7 +224,7 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
         <p v-if="create.error.value" class="text-sm text-bad">{{ errorMessage(create.error.value) }}</p>
         <div class="flex justify-end gap-2">
           <Button variant="secondary" @click="releasing = null">Cancel</Button>
-          <Button type="submit" :loading="create.isPending.value" :disabled="form.confirm.trim() !== version || form.title.trim().length < 3">Release v{{ version }}</Button>
+          <Button type="submit" :loading="create.isPending.value" :disabled="form.confirm.trim() !== version || titleLength < 3 || titleLength > TITLE_MAX">Release v{{ version }}</Button>
         </div>
       </form>
     </template>
