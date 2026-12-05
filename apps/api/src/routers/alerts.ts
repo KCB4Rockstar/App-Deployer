@@ -5,6 +5,7 @@ import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
 import {alertConfig, alertEvent, channelsOf, setAlertConfig} from '../deploy/alerts.ts'
+import {sendPush, vapidKeys} from '../deploy/push.ts'
 
 const opt = (s: z.ZodString) => s.trim().max(500).optional()
 
@@ -18,6 +19,7 @@ export const alertsRouter = router({
       rules: c.rules,
       channels: channelsOf(c),
       discordWebhookSet: !!c.discordWebhook,
+      discordRoleId: c.discordRoleId,
       telegramTokenSet: !!c.telegramToken,
       telegramChatId: c.telegramChatId,
       smtpHost: c.smtpHost,
@@ -37,6 +39,10 @@ export const alertsRouter = router({
         diskPercent: z.number().int().min(50).max(99).optional(),
         rules: z.object({clientDown: z.boolean(), disk: z.boolean(), serverOffline: z.boolean(), taskFailed: z.boolean(), crashLoop: z.boolean(), newError: z.boolean()}).partial().optional(),
         discordWebhook: opt(z.string()).refine((v) => !v || /^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(v), 'A Discord webhook URL (https://discord.com/api/webhooks/…)'),
+        // The role's id, or what Discord shows for \@ALERTS in a message: <@&123…>.
+        discordRoleId: opt(z.string())
+          .transform((v) => (v === undefined ? v : v.replace(/^<@&(\d+)>$/, '$1')))
+          .refine((v) => !v || /^\d{15,25}$/.test(v), "The role's id (a long number), or <@&…> as Discord shows it"),
         telegramToken: opt(z.string()).refine((v) => !v || /^\d+:[\w-]{20,}$/.test(v), 'A bot token from @BotFather, like 123456:ABC…'),
         telegramChatId: opt(z.string()).refine((v) => !v || /^-?\d+$|^@\w+$/.test(v), 'A chat id (a number, negative for groups) or @channelname'),
         smtpHost: opt(z.string()),
@@ -52,6 +58,49 @@ export const alertsRouter = router({
       // Only which settings changed is logged, never their values.
       await audit(ctx.user, 'alerts.settings', 'alerts', {changed: Object.keys(input)}, ctx.ip)
     }),
+
+  // ---- browser notifications (Web Push)
+
+  /** The dashboard's public key, which a browser needs to subscribe. */
+  pushKey: protectedProcedure.query(async () => ({publicKey: (await vapidKeys()).publicKey})),
+
+  /** The browsers this person turned notifications on in. */
+  pushDevices: protectedProcedure.query(({ctx}) =>
+    db
+      .select({endpoint: schema.pushSubscriptions.endpoint, device: schema.pushSubscriptions.device, createdAt: schema.pushSubscriptions.createdAt, lastSentAt: schema.pushSubscriptions.lastSentAt})
+      .from(schema.pushSubscriptions)
+      .where(eq(schema.pushSubscriptions.userId, ctx.user.id)),
+  ),
+
+  /** Turns notifications on for this browser (after the browser asked the person). */
+  pushSubscribe: protectedProcedure
+    .input(
+      z.object({
+        endpoint: z.string().url().max(1000).refine((u) => u.startsWith('https://'), 'A push service address'),
+        keys: z.object({p256dh: z.string().min(20).max(200), auth: z.string().min(8).max(100)}),
+        device: z.string().trim().max(100).optional(),
+      }),
+    )
+    .mutation(async ({ctx, input}) => {
+      const row = {userId: ctx.user.id, endpoint: input.endpoint, p256dh: input.keys.p256dh, auth: input.keys.auth, device: input.device ?? null}
+      await db.insert(schema.pushSubscriptions).values(row).onConflictDoUpdate({target: schema.pushSubscriptions.endpoint, set: row})
+      await audit(ctx.user, 'alerts.push_on', 'alerts', {device: input.device ?? null}, ctx.ip)
+    }),
+
+  /** Turns them off for a browser of this person's. */
+  pushUnsubscribe: protectedProcedure.input(z.object({endpoint: z.string().max(1000)})).mutation(async ({ctx, input}) => {
+    await db
+      .delete(schema.pushSubscriptions)
+      .where(and(eq(schema.pushSubscriptions.endpoint, input.endpoint), eq(schema.pushSubscriptions.userId, ctx.user.id)))
+    await audit(ctx.user, 'alerts.push_off', 'alerts', null, ctx.ip)
+  }),
+
+  /** Sends a test notification to this person's browsers only. */
+  pushTest: protectedProcedure.mutation(async ({ctx}) => {
+    const mine = await db.select({id: schema.pushSubscriptions.id}).from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, ctx.user.id))
+    if (!mine.length) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Turn notifications on in this browser first'})
+    await sendPush({title: 'Test notification from VEC Deploy', body: 'Alerts will show like this.', link: '/alerts', tag: 'test', userId: ctx.user.id})
+  }),
 
   /** Sends a test message on every configured channel and says how each went. */
   test: protectedProcedure.mutation(async ({ctx}) => {

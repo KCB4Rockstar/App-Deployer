@@ -463,7 +463,7 @@ export const rolloutTargets = pgTable(
   (t) => [primaryKey({columns: [t.rolloutId, t.deploymentId]})],
 )
 
-export type AlertDelivery = {channel: 'discord' | 'telegram' | 'email'; ok: boolean; error: string | null}
+export type AlertDelivery = {channel: 'discord' | 'telegram' | 'email' | 'browser'; ok: boolean; error: string | null}
 
 /**
  * Alerts sent to the team. A condition (client down, disk full, server offline) is one row while it lasts: it's
@@ -644,4 +644,24 @@ export const tunnels = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('tunnels_name').on(t.name), index('tunnels_server').on(t.serverId)],
+)
+
+/**
+ * Browsers that asked for alert notifications (Web Push). One row per browser; a person can have several. The keys
+ * only let the dashboard encrypt notifications for that browser; the push service relays them.
+ */
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    id: id(),
+    userId: text('user_id').notNull(),
+    endpoint: text('endpoint').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    /** Which browser, from its user agent, to tell them apart in the list. */
+    device: text('device'),
+    createdAt: createdAt(),
+    lastSentAt: timestamp('last_sent_at', {withTimezone: true}),
+  },
+  (t) => [uniqueIndex('push_subscriptions_endpoint').on(t.endpoint)],
 )

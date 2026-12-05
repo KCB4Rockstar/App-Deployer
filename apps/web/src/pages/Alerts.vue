@@ -6,6 +6,7 @@ import {ChevronDown, ChevronRight, Search} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 import {ago, dateTime, duration} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
+import BrowserNotifications from '@/components/BrowserNotifications.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
@@ -96,6 +97,8 @@ const time = (d: string | Date) => new Date(d).toLocaleTimeString(undefined, {ho
     Alerts are off, so nothing new is being checked or sent.
     <RouterLink :to="{name: 'settings', params: {tab: 'alerts'}}" class="underline">Turn them on</RouterLink>
   </p>
+
+  <div class="mb-6 rounded-lg border border-border bg-panel px-4 py-3"><BrowserNotifications compact /></div>
 
   <Card v-if="firing.data.value?.length" title="Going on now" class="mb-6" flush>
     <ul class="divide-y divide-border">

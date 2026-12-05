@@ -8,6 +8,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Field from '@/components/ui/Field.vue'
+import BrowserNotifications from '@/components/BrowserNotifications.vue'
 
 const qc = useQueryClient()
 const q = useQuery({queryKey: ['alerts.settings'], queryFn: () => trpc.alerts.settings.query()})
@@ -20,6 +21,7 @@ const form = reactive({
   diskPercent: 85,
   rules: {clientDown: true, disk: true, serverOffline: true, taskFailed: true, crashLoop: true, newError: true},
   discordWebhook: '',
+  discordRoleId: '',
   telegramToken: '',
   telegramChatId: '',
   smtpHost: '',
@@ -39,6 +41,7 @@ watch(
       diskPercent: s.diskPercent,
       rules: {...s.rules},
       discordWebhook: '',
+      discordRoleId: s.discordRoleId ?? '',
       telegramToken: '',
       telegramChatId: s.telegramChatId ?? '',
       smtpHost: s.smtpHost ?? '',
@@ -62,6 +65,7 @@ const save = useMutation({
       diskPercent: form.diskPercent,
       rules: form.rules,
       discordWebhook: secret('discordWebhook'),
+      discordRoleId: form.discordRoleId,
       telegramToken: secret('telegramToken'),
       telegramChatId: form.telegramChatId,
       smtpHost: form.smtpHost,
@@ -92,6 +96,10 @@ const RULES = [
 
 <template>
   <div v-if="q.data.value" class="space-y-6">
+    <Card title="Browser notifications">
+      <BrowserNotifications />
+    </Card>
+
     <Card title="Alerts" description="Sent to every channel set up below. A problem that lasts is sent when it starts and again when it clears.">
       <form class="space-y-5 text-sm" @submit.prevent="save.mutate()">
         <label class="flex items-center gap-2 font-medium">
@@ -115,6 +123,12 @@ const RULES = [
               <Input v-model="form.discordWebhook" :placeholder="st.discordWebhookSet ? 'saved; type to replace' : 'https://discord.com/api/webhooks/…'" mono />
             </Field>
             <label v-if="st.discordWebhookSet" class="flex items-center gap-2 text-xs"><input v-model="clear.discordWebhook" type="checkbox" />Remove</label>
+            <Field
+              label="Role to mention"
+              hint="Pings this role (e.g. ALERTS) on new alerts, so its members get a notification; not on resolved ones. In Discord, type \@ALERTS in a message and paste what it turns into (<@&…>), or the role's id."
+            >
+              <Input v-model="form.discordRoleId" placeholder="<@&123456789012345678>" mono />
+            </Field>
           </div>
           <div class="space-y-3">
             <p class="font-medium">Telegram <Badge v-if="st.channels.telegram" tone="ok">set</Badge></p>

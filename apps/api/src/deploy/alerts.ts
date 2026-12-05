@@ -12,6 +12,7 @@ import {decryptSecret} from '../crypto.ts'
 import {env} from '../env.ts'
 import {setShared, removeShared} from './settings.ts'
 import {clusterNow} from './metrics.ts'
+import {hasPushSubscribers, sendPush} from './push.ts'
 
 export type AlertRules = {clientDown: boolean; disk: boolean; serverOffline: boolean; taskFailed: boolean; crashLoop: boolean; newError: boolean}
 export type AlertConfig = {
@@ -19,6 +20,8 @@ export type AlertConfig = {
   diskPercent: number
   rules: AlertRules
   discordWebhook: string | null
+  /** A Discord role (its id) mentioned in new alerts, so its members get a notification. */
+  discordRoleId: string | null
   telegramToken: string | null
   telegramChatId: string | null
   smtpHost: string | null
@@ -32,7 +35,7 @@ export type AlertConfig = {
 const RULE_KEYS = ['clientDown', 'disk', 'serverOffline', 'taskFailed', 'crashLoop', 'newError'] as const
 /** Settings kept encrypted and never sent back to the browser. */
 export const SECRET_ALERT_KEYS = new Set(['discordWebhook', 'telegramToken', 'smtpPass'])
-const TEXT_KEYS = ['discordWebhook', 'telegramToken', 'telegramChatId', 'smtpHost', 'smtpUser', 'smtpPass', 'emailFrom', 'emailTo'] as const
+const TEXT_KEYS = ['discordWebhook', 'discordRoleId', 'telegramToken', 'telegramChatId', 'smtpHost', 'smtpUser', 'smtpPass', 'emailFrom', 'emailTo'] as const
 
 export async function alertConfig(): Promise<AlertConfig> {
   const rows = await db.select().from(schema.sharedSettings).where(eq(schema.sharedSettings.scope, 'alerts'))
@@ -79,11 +82,26 @@ async function post(url: string, body: unknown, what: string) {
   if (!res.ok) throw new Error(`${what} answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`)
 }
 
-/** Sends one message on every configured channel. Never throws: each channel's outcome is returned. */
-export async function deliver(c: AlertConfig, subject: string, text: string): Promise<AlertDelivery[]> {
+/**
+ * Sends one message on every configured channel. Never throws: each channel's outcome is returned. `mention`: ping
+ * the Discord role (new problems and events; not when one clears).
+ */
+export async function deliver(c: AlertConfig, subject: string, text: string, opts: {mention?: boolean; link?: string | null; tag?: string} = {}): Promise<AlertDelivery[]> {
   const ch = channelsOf(c)
   const jobs: [AlertDelivery['channel'], () => Promise<unknown>][] = []
-  if (ch.discord) jobs.push(['discord', () => post(c.discordWebhook!, {content: `**${subject}**\n${text}`.slice(0, 1990)}, 'Discord')])
+  const role = opts.mention !== false && c.discordRoleId ? c.discordRoleId : null
+  if (ch.discord)
+    jobs.push([
+      'discord',
+      () =>
+        post(
+          c.discordWebhook!,
+          // A role is only pinged when allowed_mentions names it; nothing else in the text can ping anyone.
+          {content: `${role ? `<@&${role}> ` : ''}**${subject}**\n${text}`.slice(0, 1990), allowed_mentions: {parse: [], roles: role ? [role] : []}},
+          'Discord',
+        ),
+    ])
+  if (await hasPushSubscribers()) jobs.push(['browser', () => sendPush({title: subject, body: text, link: opts.link ?? null, tag: opts.tag})])
   if (ch.telegram)
     jobs.push([
       'telegram',
@@ -124,7 +142,7 @@ async function raise(c: AlertConfig, a: Alert) {
   const [open] = await db.select({id: schema.alerts.id}).from(schema.alerts).where(and(eq(schema.alerts.key, a.key), eq(schema.alerts.status, 'firing')))
   if (open) return
   const [row] = await db.insert(schema.alerts).values({...a, status: 'firing'}).returning({id: schema.alerts.id})
-  const deliveries = await deliver(c, `🔴 ${a.title}`, a.detail + linkText(a.link))
+  const deliveries = await deliver(c, `🔴 ${a.title}`, a.detail + linkText(a.link), {link: a.link, tag: a.key})
   await db.update(schema.alerts).set({deliveries}).where(eq(schema.alerts.id, row!.id))
 }
 
@@ -133,12 +151,12 @@ async function clear(c: AlertConfig, key: string, how: string) {
   const [open] = await db.select().from(schema.alerts).where(and(eq(schema.alerts.key, key), eq(schema.alerts.status, 'firing')))
   if (!open) return
   await db.update(schema.alerts).set({status: 'resolved', resolvedAt: new Date()}).where(eq(schema.alerts.id, open.id))
-  await deliver(c, `✅ Resolved: ${open.title}`, how + linkText(open.link))
+  await deliver(c, `✅ Resolved: ${open.title}`, how + linkText(open.link), {mention: false, link: open.link, tag: open.key})
 }
 
 /** A one-off: recorded and sent. */
 export async function alertEvent(c: AlertConfig, a: Alert) {
-  const deliveries = await deliver(c, `⚠️ ${a.title}`, a.detail + linkText(a.link))
+  const deliveries = await deliver(c, `⚠️ ${a.title}`, a.detail + linkText(a.link), {link: a.link, tag: a.key})
   await db.insert(schema.alerts).values({...a, status: 'event', deliveries, resolvedAt: new Date()})
   return deliveries
 }

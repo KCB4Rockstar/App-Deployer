@@ -204,6 +204,13 @@
       "when": 1796401583701,
       "tag": "0028_local_database_deployment",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796450829051,
+      "tag": "0029_push_subscriptions",
+      "breakpoints": true
     }
   ]
 }
