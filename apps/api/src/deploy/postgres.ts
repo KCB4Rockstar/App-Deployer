@@ -10,6 +10,14 @@ function ident(name: string) {
   return `"${name}"`
 }
 
+/** Users (roles) made before the dashboard can have other names, such as vec-demo: hyphens and capitals too. */
+const ROLE = /^[A-Za-z_][A-Za-z0-9_-]{0,62}$/
+
+function roleIdent(name: string) {
+  if (!ROLE.test(name)) throw new Error(`Refusing unusual database user name ${JSON.stringify(name)}`)
+  return `"${name}"`
+}
+
 type Log = (line: string) => Promise<void>
 
 /**
@@ -113,7 +121,7 @@ export async function dropDatabase(clusterId: string, name: string, log: Log) {
  * live one, for a backup to be restored into. A leftover copy from an earlier attempt is dropped first.
  */
 export async function createRestoreCopy(clusterId: string, owner: string, copy: string, log: Log) {
-  const o = ident(owner)
+  const o = roleIdent(owner)
   const q = ident(copy)
   await dropDatabase(clusterId, copy, log)
   let client: pg.Client = await connect(clusterId)
