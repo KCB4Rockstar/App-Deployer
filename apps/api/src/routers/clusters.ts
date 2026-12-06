@@ -33,6 +33,35 @@ const publicColumns = {
   createdAt: schema.dbClusters.createdAt,
 }
 
+/**
+ * A cluster's connection slots, read from Postgres itself (pg_stat_activity), not worked out from what the dashboard
+ * knows. Only client connections take one of the max_connections slots: Postgres's own processes (checkpointer, WAL
+ * writer, autovacuum, replication senders, extension workers such as pg_cron) have slots of their own, so they're left
+ * out. So is the connection making this check. Of max_connections, superuser_reserved_connections (and, from Postgres
+ * 16, reserved_connections) are kept for the provider's admin, so `usable` is what clients can actually have.
+ */
+export type ConnectionSlots = {
+  /** Client connections open now, idle ones included: each takes a slot until it closes. */
+  used: number
+  /** Of those, the ones running a query or in a transaction right now. */
+  active: number
+  /** Slots clients can use: max_connections less the reserved ones. */
+  usable: number
+  /** max_connections as set on the cluster. */
+  max: number
+}
+export const SLOTS_SQL = `select
+    count(*) filter (where backend_type = 'client backend' and pid <> pg_backend_pid())::int as used,
+    count(*) filter (where backend_type = 'client backend' and pid <> pg_backend_pid() and state is distinct from 'idle')::int as active,
+    current_setting('max_connections')::int as max,
+    (current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int
+      - coalesce(nullif(current_setting('reserved_connections', true), '')::int, 0))::int as usable
+  from pg_stat_activity`
+export async function readSlots(client: pg.Client): Promise<ConnectionSlots> {
+  const r = (await client.query<ConnectionSlots>(SLOTS_SQL)).rows[0]!
+  return {used: r.used, active: r.active, usable: r.usable, max: r.max}
+}
+
 /** Connects to a cluster as its admin user, to its default database or the one given. */
 export async function connect(clusterId: string, database?: string) {
   const [c] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
@@ -103,14 +132,12 @@ export const clustersRouter = router({
       throw new TRPCError({code: 'BAD_GATEWAY', message: `Could not connect: ${(e as Error).message}`})
     }
     try {
-      const [version, conns, dbs, owners] = await Promise.all([
+      const [version, slots, dbs, owners] = await Promise.all([
         client.query<{v: string}>('select version() as v'),
-        client.query<{used: string; max: string}>(
-          "select count(*) as used, current_setting('max_connections') as max from pg_stat_activity",
-        ),
+        readSlots(client),
         client.query<{name: string; size: string; connections: string; owner: string}>(`
           select d.datname as name, pg_database_size(d.datname) as size, pg_get_userbyid(d.datdba) as owner,
-                 (select count(*) from pg_stat_activity a where a.datname = d.datname) as connections
+                 (select count(*) from pg_stat_activity a where a.datname = d.datname and a.backend_type = 'client backend' and a.pid <> pg_backend_pid()) as connections
           from pg_database d
           where not d.datistemplate and d.datname not in ('postgres', '_dodb')
           order by d.datname`),
@@ -124,7 +151,7 @@ export const clustersRouter = router({
       const byName = new Map(owners.filter((o) => o.databaseName).map((o) => [o.databaseName!, {deploymentId: o.deploymentId, codename: o.codename}]))
       return {
         version: version.rows[0]?.v ?? '',
-        connections: {used: Number(conns.rows[0]?.used), max: Number(conns.rows[0]?.max)},
+        connections: slots,
         databases: dbs.rows.map((r) => ({
           name: r.name,
           owner: r.owner,

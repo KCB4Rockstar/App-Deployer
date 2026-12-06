@@ -5,7 +5,7 @@
 // tables stay small: about 290 rows per server or cluster a day.
 import {and, eq, gte, lt} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
-import {connect} from '../routers/clusters.ts'
+import {connect, readSlots} from '../routers/clusters.ts'
 import {providerToken} from '../routers/providers.ts'
 import {digitalocean} from '../providers/digitalocean.ts'
 
@@ -24,15 +24,17 @@ async function readClusterStats(id: string): Promise<ClusterStats | {error: stri
   let v: ClusterStats | {error: string}
   try {
     client = await connect(id)
-    const {rows} = await client.query<{databases: number; size: string; connections: number; max: number}>(
-      `select (select count(*) from pg_database where not datistemplate and datname <> all($1))::int as databases,
-              (select coalesce(sum(pg_database_size(datname)), 0) from pg_database where not datistemplate)::bigint as size,
-              (select count(*) from pg_stat_activity)::int as connections,
-              current_setting('max_connections')::int as max`,
-      [SYSTEM_DBS],
-    )
+    const [{rows}, slots] = await Promise.all([
+      client.query<{databases: number; size: string}>(
+        `select (select count(*) from pg_database where not datistemplate and datname <> all($1))::int as databases,
+                (select coalesce(sum(pg_database_size(datname)), 0) from pg_database where not datistemplate)::bigint as size`,
+        [SYSTEM_DBS],
+      ),
+      readSlots(client),
+    ])
     const r = rows[0]!
-    v = {databases: r.databases, sizeBytes: Number(r.size), connections: r.connections, maxConnections: r.max}
+    // Connections are the slots clients hold, against the slots clients can have (the reserved ones left out).
+    v = {databases: r.databases, sizeBytes: Number(r.size), connections: slots.used, maxConnections: slots.usable}
   } catch (e) {
     v = {error: (e as Error).message}
   } finally {

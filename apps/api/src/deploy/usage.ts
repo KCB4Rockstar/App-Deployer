@@ -3,7 +3,7 @@
 // sizes from the cluster itself (or, for a local server's own Postgres, from the agent).
 import {eq, inArray} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
-import {connect} from '../routers/clusters.ts'
+import {connect, readSlots} from '../routers/clusters.ts'
 import {providerToken} from '../routers/providers.ts'
 import {digitalocean} from '../providers/digitalocean.ts'
 import {sharedEnv} from './settings.ts'
@@ -18,13 +18,12 @@ export const USAGE_AGENT_SINCE = '0.17.0'
 type ClusterStats = {
   sizes: Map<string, number>
   totalBytes: number
-  connections: {used: number; max: number}
   /** The cluster's disk, when it's a DigitalOcean cluster the dashboard knows the id of. */
   storageBytes: number | null
 }
 const clusterCache = new Map<string, {at: number; stats: Promise<ClusterStats>}>()
 
-/** Sizes of every database on a cluster, its connections and its disk. Cached for 5 minutes. */
+/** Sizes of every database on a cluster and its disk. Cached for 5 minutes (connections are read live, see liveSlots). */
 export function clusterStats(clusterId: string): Promise<ClusterStats> {
   const hit = clusterCache.get(clusterId)
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.stats
@@ -48,19 +47,25 @@ async function readClusterStats(clusterId: string): Promise<ClusterStats> {
   })()
   const client = await connect(clusterId)
   try {
-    const [sizes, conns] = await Promise.all([
-      client.query<{name: string; size: string}>(
-        "select datname as name, pg_database_size(datname) as size from pg_database where not datistemplate and datname not in ('_dodb')",
-      ),
-      client.query<{used: string; max: string}>("select count(*) as used, current_setting('max_connections') as max from pg_stat_activity"),
-    ])
+    const sizes = await client.query<{name: string; size: string}>(
+      "select datname as name, pg_database_size(datname) as size from pg_database where not datistemplate and datname not in ('_dodb')",
+    )
     const map = new Map(sizes.rows.map((r) => [r.name, Number(r.size)]))
     return {
       sizes: map,
       totalBytes: [...map.values()].reduce((a, b) => a + b, 0),
-      connections: {used: Number(conns.rows[0]?.used ?? 0), max: Number(conns.rows[0]?.max ?? 0)},
       storageBytes: await storage,
     }
+  } finally {
+    await client.end().catch(() => {})
+  }
+}
+
+/** A cluster's connection slots right now, read from the cluster each time (they change by the second). */
+async function liveSlots(clusterId: string) {
+  const client = await connect(clusterId)
+  try {
+    return await readSlots(client)
   } finally {
     await client.end().catch(() => {})
   }
@@ -274,14 +279,13 @@ export async function capacityChecks(
 
   if (clusterId) {
     try {
-      const st = await clusterStats(clusterId)
-      const room = st.connections.max - 3 // superuser_reserved_connections
-      const after = st.connections.used + need.connections
+      const [st, slots] = await Promise.all([clusterStats(clusterId), liveSlots(clusterId)])
+      const after = slots.used + need.connections
       checks.push({
         key: 'connections',
         label: 'Database connections',
-        state: after > room ? 'bad' : after > room * 0.8 ? 'warn' : 'ok',
-        detail: `${st.connections.used} of ${st.connections.max} in use; ${need.what} adds up to ${need.connections}.`,
+        state: after > slots.usable ? 'bad' : after > slots.usable * 0.8 ? 'warn' : 'ok',
+        detail: `${slots.used} of the ${slots.usable} connections clients can have are open now (${slots.active} busy); ${need.what} adds up to ${need.connections} at its busiest, which makes ${after}.`,
       })
       if (st.storageBytes) {
         const share = (st.totalBytes + need.databaseBytes) / st.storageBytes

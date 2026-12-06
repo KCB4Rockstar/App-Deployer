@@ -113,8 +113,11 @@ const remove = useMutation({
         <template v-else-if="inspect.data.value">
           <p class="mb-3 text-xs text-fg-muted">
             {{ inspect.data.value.version.split(' on ')[0] }} ·
-            <span :class="inspect.data.value.connections.used / inspect.data.value.connections.max > 0.8 && 'font-medium text-bad'">
-              {{ inspect.data.value.connections.used }} / {{ inspect.data.value.connections.max }} connections
+            <span
+              :class="inspect.data.value.connections.used / inspect.data.value.connections.usable > 0.8 && 'font-medium text-bad'"
+              :title="`Read from the cluster now. Clients can have ${inspect.data.value.connections.usable} of its ${inspect.data.value.connections.max} connections; the rest are kept for the provider's admin. Postgres's own processes don't take any.`"
+            >
+              {{ inspect.data.value.connections.used }} of {{ inspect.data.value.connections.usable }} connections open ({{ inspect.data.value.connections.active }} busy)
             </span>
           </p>
           <table class="w-full text-sm">
