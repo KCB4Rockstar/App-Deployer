@@ -91,6 +91,7 @@ export const deploymentsRouter = router({
       servers: servers.map((s) => ({
         id: s.id,
         name: s.name,
+        kind: s.kind,
         online: isConnected(s.id),
         memTotalBytes: s.facts?.memTotalBytes ?? null,
         memUsedBytes: s.heartbeat?.memUsedBytes ?? null,

@@ -7,7 +7,7 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {RotateCcw} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, dateTime, duration} from '@/lib/format'
-import {taskClient, taskLabel, taskTone} from '@/lib/tasks'
+import {taskClient, taskKindLabel, taskLabel, taskTone} from '@/lib/tasks'
 import PageHeader from '@/components/PageHeader.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -62,19 +62,8 @@ function reset() {
   client.value = ''
 }
 
-const KIND_LABEL: Record<string, string> = {
-  deploy: 'Deploy',
-  componentAction: 'Restart / stop / start',
-  backup: 'Backup',
-  restore: 'Restore',
-  setup: 'Server setup',
-  agentUpdate: 'Agent update',
-  provision: 'New client',
-  removeDeployment: 'Remove client',
-  migration: 'Migration',
-  domain: 'Custom domain',
-  move: 'Move to another server',
-}
+// Kinds by name, alphabetically.
+const kindOptions = computed(() => (facets.data.value?.kinds ?? []).map((k) => ({key: k, label: taskKindLabel(k)})).sort((a, b) => a.label.localeCompare(b.label)))
 
 const qc = useQueryClient()
 const open = ref<string | null>(null)
@@ -104,7 +93,7 @@ const selectClass = 'h-8 rounded-md border border-border bg-panel px-2 text-xs'
     </select>
     <select v-model="kind" :class="selectClass" aria-label="Kind">
       <option value="">Any kind</option>
-      <option v-for="k in facets.data.value?.kinds ?? []" :key="k" :value="k">{{ KIND_LABEL[k] ?? k }}</option>
+      <option v-for="k in kindOptions" :key="k.key" :value="k.key">{{ k.label }}</option>
     </select>
     <select v-model="server" :class="selectClass" aria-label="Server">
       <option value="">Any server</option>

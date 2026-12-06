@@ -2,6 +2,29 @@ import type {CommandArgs} from '@vec/shared'
 
 const SETUP_LABELS: Record<string, string> = {updates: "Updates don't restart apps", swap: 'Swap file', print: 'Print service libraries', docker: 'Docker', caddy: 'Caddy', meilisearch: 'Meilisearch'}
 
+/** Each kind of task by name, for filters and headings. */
+const KIND_LABELS: Record<string, string> = {
+  agentUpdate: 'Agent update',
+  backup: 'Backup',
+  cleanup: 'Server cleanup',
+  componentAction: 'Restart / stop / start',
+  dbmove: 'Database move',
+  deploy: 'Deploy',
+  domain: 'Custom domain',
+  migration: 'Migration',
+  move: 'Move to another server',
+  provision: 'New client',
+  removeDeployment: 'Remove client',
+  restore: 'Restore',
+  setup: 'Server setup',
+  tunnel: 'Tunnel',
+}
+
+/** A kind of task by name; one not listed above still reads as words ("someKind" → "Some kind"). */
+export function taskKindLabel(kind: string) {
+  return KIND_LABELS[kind] ?? capitalize(kind.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase())
+}
+
 /** A one-line name for a server task, from its kind and (secret-free) args. */
 export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
   const a = t.args ?? {}

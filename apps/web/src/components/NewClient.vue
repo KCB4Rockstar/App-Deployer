@@ -54,8 +54,17 @@ const server = computed(() => opts.data.value?.servers.find((s) => s.id === form
 type ServerChoice = {online: boolean; notReady: string | null; notReadyShort: string | null}
 /** Why a server can't take a new client now (shown in the list, where it's greyed out), or null. */
 const blockedBy = (s: ServerChoice) => s.notReadyShort ?? (s.notReady ? 'not ready' : s.online ? null : 'offline')
-// Ready servers first, each group in name order.
-const serverChoices = computed(() => [...(opts.data.value?.servers ?? [])].sort((a, b) => Number(!!blockedBy(a)) - Number(!!blockedBy(b))))
+// Cloud servers or local machines, picked first; then that kind's servers in name order (ones not ready greyed out).
+const serverKind = ref<'droplet' | 'local'>('droplet')
+const kindCount = (k: 'droplet' | 'local') => (opts.data.value?.servers ?? []).filter((s) => s.kind === k).length
+const serverChoices = computed(() =>
+  (opts.data.value?.servers ?? [])
+    .filter((s) => s.kind === serverKind.value)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: 'base', numeric: true})),
+)
+watch(serverKind, () => {
+  if (!serverChoices.value.some((s) => s.id === form.serverId)) form.serverId = ''
+})
 const blockedCount = computed(() => serverChoices.value.filter((s) => blockedBy(s)).length)
 const chosen = computed(() =>
   (opts.data.value?.components ?? []).filter((c) => c.deployable && picked[c.key]?.on).map((c) => ({key: c.key, version: picked[c.key]!.version})),
@@ -136,8 +145,16 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
       </div>
 
       <Field label="Server" :error="server?.notReady ?? (server && !server.online ? 'The agent is offline' : null)">
+        <div class="mb-2 flex gap-4 text-sm" role="radiogroup" aria-label="Kind of server">
+          <label class="flex items-center gap-1.5">
+            <input v-model="serverKind" type="radio" value="droplet" class="accent-current" />Cloud server <span class="text-fg-muted">{{ kindCount('droplet') }}</span>
+          </label>
+          <label class="flex items-center gap-1.5">
+            <input v-model="serverKind" type="radio" value="local" class="accent-current" />Local machine <span class="text-fg-muted">{{ kindCount('local') }}</span>
+          </label>
+        </div>
         <select v-model="form.serverId" :class="selectClass">
-          <option value="" disabled>Choose a server</option>
+          <option value="" disabled>{{ serverKind === 'local' ? 'Choose a local machine' : 'Choose a cloud server' }}</option>
           <option
             v-for="s in serverChoices"
             :key="s.id"
