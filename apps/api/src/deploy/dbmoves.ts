@@ -35,7 +35,7 @@ export const DB_MOVE_AGENT_SINCE = '0.21.0'
 
 export type DbMoveTarget = {kind: 'cluster'; clusterId: string} | {kind: 'local'}
 
-const DB_KEYS = ['DB2_HOST', 'DB2_PORT', 'DB2_DATABASE', 'DB2_USERNAME', 'DB2_PASSWORD', 'DB2_SSL'] as const
+export const DB_KEYS = ['DB2_HOST', 'DB2_PORT', 'DB2_DATABASE', 'DB2_USERNAME', 'DB2_PASSWORD', 'DB2_SSL'] as const
 type Deployment = Awaited<ReturnType<typeof loadDeployment>>
 type Server = typeof schema.servers.$inferSelect
 
@@ -44,7 +44,7 @@ export function placeName(p: DatabasePlace) {
 }
 
 /** Where the client's database is now, or null if the dashboard doesn't know. */
-async function placeOf(d: Deployment): Promise<DatabasePlace | null> {
+export async function placeOf(d: Deployment): Promise<DatabasePlace | null> {
   const database = d.deployment.databaseName
   if (!database) return null
   if (d.deployment.dbClusterId) {
@@ -324,7 +324,7 @@ export async function moveDatabase(job: Job, deploymentId: string, target: DbMov
 }
 
 /** The deployment's database settings and its database's place as they were before a move. */
-async function putBack(deploymentId: string, from: DatabasePlace, previous: Record<string, {value: string; secret: boolean}>, by: string) {
+export async function putBack(deploymentId: string, from: DatabasePlace, previous: Record<string, {value: string; secret: boolean}>, by: string) {
   for (const k of DB_KEYS) {
     const p = previous[k]
     if (p) await setDeploymentSetting(deploymentId, k, p.value, p.secret, by)

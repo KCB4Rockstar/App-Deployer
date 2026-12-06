@@ -114,6 +114,43 @@ const backupNow = useMutation({
     else openTaskId.value = r.taskId
   },
 })
+// ---- several databases backed up one after the other, from a cloud server picked here
+const picked = ref(new Set<string>())
+watch(expanded, () => (picked.value = new Set()))
+const pickable = computed(() => (inspect.data.value?.databases ?? []).map((d) => d.name))
+const allPicked = computed(() => pickable.value.length > 0 && pickable.value.every((n) => picked.value.has(n)))
+const pickedDbs = computed(() => (inspect.data.value?.databases ?? []).filter((d) => picked.value.has(d.name)))
+const pickedSize = computed(() => pickedDbs.value.reduce((n, d) => n + (d.sizeBytes ?? 0), 0))
+function togglePick(name: string) {
+  const s = new Set(picked.value)
+  if (s.has(name)) s.delete(name)
+  else s.add(name)
+  picked.value = s
+}
+function toggleAllPicked() {
+  picked.value = allPicked.value ? new Set() : new Set(pickable.value)
+}
+const bulkOpen = ref(false)
+const bulkWhy = ref('')
+const bulkServer = ref('')
+const bulkHelpers = useQuery({queryKey: ['clusters.helpers', 'bulk'], queryFn: () => trpc.clusters.helpers.query(), enabled: bulkOpen})
+function askBulk() {
+  bulkWhy.value = ''
+  bulkServer.value = ''
+  bulkBackup.reset()
+  bulkOpen.value = true
+  bulkHelpers.refetch()
+}
+const bulkBackup = useMutation({
+  mutationFn: () =>
+    trpc.clusters.backupMany.mutate({id: expanded.value!, databases: pickedDbs.value.map((d) => d.name), serverId: bulkServer.value, description: bulkWhy.value.trim()}),
+  onSuccess: (r) => {
+    bulkOpen.value = false
+    picked.value = new Set()
+    openTaskId.value = r.taskId
+  },
+})
+
 function backupFinished() {
   qc.invalidateQueries({queryKey: ['clusters.inspect']})
   qc.invalidateQueries({queryKey: ['backups.list']})
@@ -164,9 +201,18 @@ const remove = useMutation({
               {{ inspect.data.value.connections.used }} of {{ inspect.data.value.connections.usable }} connections open ({{ inspect.data.value.connections.active }} busy)
             </span>
           </p>
+          <div class="mb-2 flex min-h-8 flex-wrap items-center gap-3 text-sm">
+            <template v-if="pickedDbs.length">
+              <span class="text-fg-muted">{{ pickedDbs.length }} selected · {{ bytes(pickedSize) }}</span>
+              <Button size="sm" @click="askBulk"><HardDriveDownload class="size-3.5" />Back up selected</Button>
+              <Button size="sm" variant="ghost" @click="picked = new Set()">Clear</Button>
+            </template>
+            <span v-else class="text-xs text-fg-muted">Tick databases to back them up one after the other.</span>
+          </div>
           <table class="w-full text-sm">
             <thead class="text-left text-xs text-fg-muted">
               <tr>
+                <th class="w-7 py-1"><input type="checkbox" :checked="allPicked" :disabled="!pickable.length" title="Select all" @change="toggleAllPicked" /></th>
                 <th class="py-1 font-medium">Database</th>
                 <th class="py-1 font-medium">Owner</th>
                 <th class="py-1 text-right font-medium">Size</th>
@@ -177,6 +223,7 @@ const remove = useMutation({
             </thead>
             <tbody>
               <tr v-for="d in inspect.data.value.databases" :key="d.name" class="border-t border-border">
+                <td class="py-1.5"><input type="checkbox" :checked="picked.has(d.name)" @change="togglePick(d.name)" /></td>
                 <td class="py-1.5 font-mono text-xs">{{ d.name }}</td>
                 <td class="py-1.5 text-xs text-fg-muted">{{ d.owner }}</td>
                 <td class="tabular py-1.5 text-right">{{ bytes(d.sizeBytes) }}</td>
@@ -195,7 +242,7 @@ const remove = useMutation({
                   >
                     <Archive class="size-3.5" />Backups <span class="tabular text-fg-muted">{{ d.backups.count }}</span>
                   </Button>
-                  <Button size="sm" variant="ghost" :title="d.client ? `Backs it up as ${d.client.codename}'s, like from its page` : 'Backs it up as the cluster admin, from a free cloud server'" @click="askBackup(c.id, d)">
+                  <Button size="sm" variant="ghost" :title="d.client ? `Backs it up as ${d.client.codename}'s, like from its page` : 'Backs it up as the cluster admin, from a cloud server you pick'" @click="askBackup(c.id, d)">
                     <HardDriveDownload class="size-3.5" />Back up
                   </Button>
                   <Button v-if="d.client" size="sm" variant="secondary" @click="moving = d.client"><Database class="size-3.5" />Move</Button>
@@ -270,6 +317,24 @@ const remove = useMutation({
         <Button type="button" variant="ghost" @click="backingUp = null">Cancel</Button>
       </div>
       <p v-if="backupNow.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(backupNow.error.value) }}</p>
+    </form>
+  </Modal>
+
+  <Modal v-model:open="bulkOpen" :title="`Back up ${pickedDbs.length} database${pickedDbs.length === 1 ? '' : 's'}`" description="One after the other, from the cloud server you pick, in one task. A client's database is backed up as the client's (listed on its page); any other as the cluster admin. One that fails doesn't stop the rest." wide>
+    <form @submit.prevent="bulkBackup.mutate()">
+      <ul class="mb-3 max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-border p-2 text-sm">
+        <li v-for="d in pickedDbs" :key="d.name" class="flex justify-between gap-3">
+          <span class="font-mono text-xs">{{ d.name }}<span v-if="d.client" class="ml-2 font-sans text-fg-muted">{{ d.client.codename }}</span></span>
+          <span class="tabular text-xs text-fg-muted">{{ bytes(d.sizeBytes) }}</span>
+        </li>
+      </ul>
+      <HelperServerPicker v-model="bulkServer" :servers="bulkHelpers.data.value" :loading="bulkHelpers.isFetching.value && !bulkHelpers.data.value" label="Run them from" />
+      <Field label="Why"><Input v-model="bulkWhy" placeholder="e.g. Before the cluster upgrade" autocomplete="off" maxlength="500" /></Field>
+      <div class="mt-3 flex gap-2">
+        <Button type="submit" :disabled="bulkWhy.trim().length < 3 || !bulkServer || !pickedDbs.length" :loading="bulkBackup.isPending.value">Back up {{ pickedDbs.length }}</Button>
+        <Button type="button" variant="ghost" @click="bulkOpen = false">Cancel</Button>
+      </div>
+      <p v-if="bulkBackup.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(bulkBackup.error.value) }}</p>
     </form>
   </Modal>
 

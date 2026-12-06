@@ -10,6 +10,7 @@ import {startJob} from '../deploy/jobs.ts'
 import {backupTarget} from '../deploy/spaces.ts'
 import {DUMPABLE_DB_NAME, backupClusterDatabase} from '../deploy/backups.ts'
 import {helperServers, pickedHelper} from '../deploy/dbmoves.ts'
+import {backupMany} from '../deploy/clusterdbs.ts'
 import {startClientBackup} from './backups.ts'
 
 const ClusterInput = z.object({
@@ -229,5 +230,41 @@ export const clustersRouter = router({
       )
       await audit(ctx.user, 'cluster.backup', `cluster:${input.id}`, {database: input.database, task: r.taskId, description: input.description}, ctx.ip)
       return {...r, codename: null}
+    }),
+
+  /**
+   * Backs up several of the cluster's databases one after the other, all from the cloud server picked, in one task.
+   * A client's is backed up as the client's (listed on its page); any other as the cluster's admin.
+   */
+  backupMany: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        databases: z.array(z.string().min(1).max(63)).min(1).max(200),
+        serverId: z.string().uuid(),
+        description: z.string().trim().min(3, 'Say why these backups are being made').max(500),
+      }),
+    )
+    .mutation(async ({ctx, input}) => {
+      const [c] = await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, input.id))
+      if (!c) throw new TRPCError({code: 'NOT_FOUND', message: 'No such cluster'})
+      if (!(await backupTarget())) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket in Settings → Deploy → Backups first'})
+      const databases = [...new Set(input.databases)]
+      const odd = databases.filter((d) => !DUMPABLE_DB_NAME.test(d))
+      if (odd.length)
+        throw new TRPCError({code: 'BAD_REQUEST', message: `Backups can't handle these names (lower-case letters, digits and _ only): ${odd.join(', ')}`})
+      const runner = await pickedHelper(input.serverId, (message) => new TRPCError({code: 'PRECONDITION_FAILED', message}))
+      const r = await startJob(
+        {
+          serverId: runner.id,
+          deploymentId: null,
+          kind: 'backup',
+          args: {clusterBackup: {cluster: c.name, clusterId: input.id, databases}} as never,
+          requestedBy: ctx.user.label,
+        },
+        (job) => backupMany(job, input.id, databases, runner, ctx.user.label, input.description),
+      )
+      await audit(ctx.user, 'cluster.backup', `cluster:${input.id}`, {databases, server: runner.name, task: r.taskId, description: input.description}, ctx.ip)
+      return r
     }),
 })

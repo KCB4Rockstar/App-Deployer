@@ -4,18 +4,20 @@
 // as it was.
 import {computed, ref, watch} from 'vue'
 import {useQuery} from '@tanstack/vue-query'
-import {Database} from 'lucide-vue-next'
+import {ArrowLeftRight, Database} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 import {ago} from '@/lib/format'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import DatabaseMoveDialog from '@/components/DatabaseMoveDialog.vue'
+import DatabaseSwitchDialog from '@/components/DatabaseSwitchDialog.vue'
 
 const props = defineProps<{deploymentId: string; codename: string; busy: boolean}>()
 const emit = defineEmits<{started: [r: {taskId: string}]; openTask: [taskId: string]}>()
 
 const open = ref(false)
+const switchOpen = ref(false)
 const q = useQuery({
   queryKey: computed(() => ['deployments.dbMoveTargets', props.deploymentId]),
   queryFn: () => trpc.deployments.dbMoveTargets.query({id: props.deploymentId}),
@@ -38,7 +40,12 @@ function openMove() {
       Moves the client's data to another cluster{{ q.data.value?.targets.some((t) => t.key === 'local') ? ", or between a cluster and this machine's own Postgres" : '' }}. The apps
       stay where they are. The client is down while the data is copied; the old database is kept as it was.
     </p>
-    <Button variant="secondary" :disabled="busy" @click="openMove"><Database class="size-4" />Move the database</Button>
+    <div class="flex flex-wrap gap-2">
+      <Button variant="secondary" :disabled="busy" @click="openMove"><Database class="size-4" />Move the database</Button>
+      <Button variant="ghost" :disabled="busy" title="Point the backend at a database already on a cluster, such as one restored from a backup" @click="switchOpen = true">
+        <ArrowLeftRight class="size-4" />Switch the database
+      </Button>
+    </div>
     <ul v-if="moves.length" class="mt-3 space-y-1.5 text-xs">
       <li v-for="m in moves.slice(0, 3)" :key="m.id" class="cursor-pointer rounded-md border border-border p-2 hover:bg-muted/60" @click="m.taskId && emit('openTask', m.taskId)">
         <div class="flex items-center gap-2">
@@ -52,5 +59,6 @@ function openMove() {
     </ul>
   </Card>
 
+  <DatabaseSwitchDialog v-model:open="switchOpen" :deployment-id="deploymentId" :codename="codename" @started="(r) => emit('started', r)" />
   <DatabaseMoveDialog v-model:open="open" :deployment-id="deploymentId" :codename="codename" @started="(r) => emit('started', r)" />
 </template>

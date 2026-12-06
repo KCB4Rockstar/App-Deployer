@@ -9,6 +9,8 @@ import {loadDeployment, serverNotReady} from '../deploy/deployments.ts'
 import {backupDeployment, restoreDeployment} from '../deploy/backups.ts'
 import {backupTarget, deleteObject, downloadUrl, listObjects} from '../deploy/spaces.ts'
 import {openMigration} from '../deploy/migrations.ts'
+import {pickedHelper} from '../deploy/dbmoves.ts'
+import {newDatabaseNameBlocker, restoreToNewDatabase} from '../deploy/clusterdbs.ts'
 
 const b = schema.backups
 const columns = {
@@ -329,6 +331,32 @@ export const backupsRouter = router({
   }),
 
   /** Deletes backups from the bucket and the list for good. Backups still being made are skipped. */
+  /** Why `name` can't be a new database on the cluster (a restore target), or null when it can. */
+  newNameCheck: protectedProcedure
+    .input(z.object({clusterId: z.string().uuid(), name: z.string().max(100)}))
+    .query(async ({input}) => ({blocked: await newDatabaseNameBlocker(input.clusterId, input.name)})),
+
+  /**
+   * Restores any backup file in the bucket into a new database (and a login of the same name) on the cluster picked,
+   * from the cloud server picked. Nothing that exists is touched.
+   */
+  restoreTo: protectedProcedure
+    .input(z.object({key: z.string().min(1).max(1000), clusterId: z.string().uuid(), name: z.string().max(63), serverId: z.string().uuid()}))
+    .mutation(async ({ctx, input}) => {
+      await bucketFile(input.key)
+      const [c] = await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, input.clusterId))
+      if (!c) throw new TRPCError({code: 'NOT_FOUND', message: 'No such cluster'})
+      const blocked = await newDatabaseNameBlocker(input.clusterId, input.name)
+      if (blocked) throw new TRPCError({code: 'BAD_REQUEST', message: blocked})
+      const runner = await pickedHelper(input.serverId, (message) => new TRPCError({code: 'PRECONDITION_FAILED', message}))
+      const r = await startJob(
+        {serverId: runner.id, deploymentId: null, kind: 'restore', args: {restoreTo: {database: input.name, cluster: c.name}} as never, requestedBy: ctx.user.label},
+        (job) => restoreToNewDatabase(job, {key: input.key, clusterId: input.clusterId, name: input.name, runner, by: ctx.user.label}),
+      )
+      await audit(ctx.user, 'backup.restore_to', `cluster:${input.clusterId}`, {key: input.key, database: input.name, server: runner.name, task: r.taskId}, ctx.ip)
+      return r
+    }),
+
   remove: protectedProcedure.input(z.object({ids: z.array(z.string().uuid()).min(1).max(200)})).mutation(async ({ctx, input}) => {
     const target = await backupTarget()
     if (!target) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The backup bucket is not set up'})

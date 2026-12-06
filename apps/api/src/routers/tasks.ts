@@ -101,14 +101,16 @@ export const tasksRouter = router({
       case 'backup': {
         const description = `Retry of a failed backup from ${task.createdAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`
         // A database no client uses, backed up from the DB clusters page.
-        const cb = (a as {clusterBackup?: {cluster: string; clusterId?: string; database: string}}).clusterBackup
+        const cb = (a as {clusterBackup?: {cluster: string; clusterId?: string; database?: string; databases?: string[]}}).clusterBackup
         if (cb) {
           const [c] = await db
             .select({id: schema.dbClusters.id})
             .from(schema.dbClusters)
             .where(cb.clusterId ? eq(schema.dbClusters.id, cb.clusterId) : eq(schema.dbClusters.name, cb.cluster))
           if (!c) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `The cluster ${cb.cluster} is no longer on the dashboard`})
-          r = await caller.clusters.backup({id: c.id, database: cb.database, description, serverId: task.serverId})
+          r = cb.databases
+            ? await caller.clusters.backupMany({id: c.id, databases: cb.databases, description, serverId: task.serverId})
+            : await caller.clusters.backup({id: c.id, database: cb.database!, description, serverId: task.serverId})
           break
         }
         r = await caller.backups.create({deploymentId: needsDeployment(), description})

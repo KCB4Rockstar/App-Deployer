@@ -43,8 +43,9 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
     case 'removeDeployment':
       return `Back up and remove ${a.removeDeployment?.code ?? 'deployment'}`
     case 'backup':
-      if ((a as {clusterBackup?: {cluster: string; database: string}}).clusterBackup) {
-        const c = (a as {clusterBackup: {cluster: string; database: string}}).clusterBackup
+      if ((a as {clusterBackup?: unknown}).clusterBackup) {
+        const c = (a as {clusterBackup: {cluster: string; database?: string; databases?: string[]}}).clusterBackup
+        if (c.databases) return c.databases.length === 1 ? `Back up ${c.databases[0]} on ${c.cluster}` : `Back up ${c.databases.length} databases on ${c.cluster}`
         return `Back up ${c.database} on ${c.cluster}`
       }
       return (a as {nightly?: unknown}).nightly ? 'Nightly backup' : 'Back up the database'
@@ -55,7 +56,8 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       return m ? `Move from ${m.from} to ${m.to}` : 'Move to another server'
     }
     case 'dbmove': {
-      const m = (a as {dbMove?: {to: string}}).dbMove
+      const m = (a as {dbMove?: {to: string; switch?: boolean}}).dbMove
+      if (m?.switch) return `Switch to the database ${m.to}`
       return m ? `Move the database to ${m.to}` : 'Move the database'
     }
     case 'tunnel': {
@@ -67,6 +69,8 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       return t.proxies.length ? `Tunnel: publish ${t.proxies.length / 2} name${t.proxies.length === 2 ? '' : 's'}` : 'Tunnel: stop publishing'
     }
     case 'restore': {
+      const to = (a as {restoreTo?: {database: string; cluster: string}}).restoreTo
+      if (to) return `Restore a backup into ${to.database} on ${to.cluster}`
       const r = (a as {localDatabase?: {database: string}}).localDatabase
       return r ? `Restore ${r.database} from a backup` : 'Restore the database from a backup'
     }

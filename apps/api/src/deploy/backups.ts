@@ -147,6 +147,12 @@ async function dumpToBucket(
   }
 }
 
+/** The name the agent gives its pg_dump / pg_restore container for a database no client uses (its reCode). */
+export function containerCode(database: string) {
+  const code = ('db-' + database.replace(/_/g, '-')).slice(0, 31).replace(/-+$/, '')
+  return /^[a-z][a-z0-9-]{1,30}$/.test(code) ? code : 'db-backup'
+}
+
 /** What the agent accepts as a database name to dump (its reDBName). */
 export const DUMPABLE_DB_NAME = /^[a-z_][a-z0-9_]{0,62}$/
 
@@ -191,13 +197,11 @@ export async function backupClusterDatabase(
   // The server picked may not be one of the cluster's trusted sources yet.
   await allowServerOnCluster(job, clusterId, runner)
   const slug = c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'cluster'
-  // The agent names its pg_dump container after this.
-  const code = ('db-' + database.replace(/_/g, '-')).slice(0, 31).replace(/-+$/, '')
   return dumpToBucket(job, runner.id, {
     key: `${target.prefix}/_databases/${slug}/${database}-${stamp()}-manual.dump`,
     row: {deploymentId: null, codename: null, databaseName: database, dbClusterId: c.id, clusterName: c.name, reason: 'manual', description, requestedBy: by},
     spec: {
-      code: /^[a-z][a-z0-9-]{1,30}$/.test(code) ? code : 'db-backup',
+      code: containerCode(database),
       host: c.host,
       port: c.port,
       database,

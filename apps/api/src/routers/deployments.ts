@@ -14,6 +14,7 @@ import {startJob} from '../deploy/jobs.ts'
 import {serverBusy} from '../agent/tasks.ts'
 import {moveBlocker, moveDeployment} from '../deploy/moves.ts'
 import {dbMoveBlocker, dbMovesOf, helperServers, moveDatabase, moveNeedsHelper, pickedHelper, placeName, type DbMoveTarget} from '../deploy/dbmoves.ts'
+import {switchBlocker, switchCandidates, switchDatabase} from '../deploy/clusterdbs.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   addComponent,
@@ -575,6 +576,38 @@ export const deploymentsRouter = router({
         (job) => moveDatabase(job, input.id, input.target, ctx.user.label, helperId),
       )
       await audit(ctx.user, 'deployment.move_database', `deployment:${input.id}`, {codename: d.client.codename, from: d.deployment.databaseName, to, task: r.taskId}, ctx.ip)
+      return r
+    }),
+
+  /** The databases on a cluster this client's backend could be pointed at, each with why it can't be (null when it can). */
+  dbSwitchOptions: protectedProcedure.input(z.object({id: z.string().uuid(), clusterId: z.string().uuid()})).query(async ({input}) => {
+    await deploymentOrThrow(input.id)
+    const blocked = await switchBlocker(input.id)
+    try {
+      return {blocked, databases: await switchCandidates(input.id, input.clusterId), error: null}
+    } catch (e) {
+      return {blocked, databases: [], error: `Couldn't read the cluster: ${(e as Error).message}`}
+    }
+  }),
+
+  /** Points the client's backend at a database already on a cluster (nothing is copied; the old one is left as it was). */
+  switchDatabase: protectedProcedure
+    .input(z.object({id: z.string().uuid(), clusterId: z.string().uuid(), database: z.string().min(1).max(63), confirm: z.string()}))
+    .mutation(async ({ctx, input}) => {
+      const d = await deploymentOrThrow(input.id)
+      if (input.confirm !== d.client.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
+      const blocked = await switchBlocker(input.id)
+      if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
+      const target = (await switchCandidates(input.id, input.clusterId)).find((x) => x.name === input.database)
+      if (!target) throw new TRPCError({code: 'NOT_FOUND', message: `There's no database named ${input.database} on that cluster`})
+      if (target.blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: target.blocked})
+      const [cluster] = await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, input.clusterId))
+      const to = `${input.database} on ${cluster!.name}`
+      const r = await startJob(
+        {serverId: d.server!.id, deploymentId: input.id, kind: 'dbmove', args: {dbMove: {code: d.client.codename, to, switch: true}} as never, requestedBy: ctx.user.label},
+        (job) => switchDatabase(job, input.id, input.clusterId, input.database, ctx.user.label),
+      )
+      await audit(ctx.user, 'deployment.switch_database', `deployment:${input.id}`, {codename: d.client.codename, from: d.deployment.databaseName, to, task: r.taskId}, ctx.ip)
       return r
     }),
 
