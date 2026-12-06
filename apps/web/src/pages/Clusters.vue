@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {Plus, ChevronRight} from 'lucide-vue-next'
+import {useRouter} from 'vue-router'
+import {Plus, ChevronRight, Database} from 'lucide-vue-next'
 import ClusterUsage from '@/components/ClusterUsage.vue'
+import DatabaseMoveDialog from '@/components/DatabaseMoveDialog.vue'
 import RangeSwitch from '@/components/RangeSwitch.vue'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {bytes} from '@/lib/format'
@@ -62,6 +64,17 @@ const create = useMutation({
 
 const removing = ref<{id: string; name: string} | null>(null)
 const removeOpen = computed({get: () => !!removing.value, set: (v) => !v && (removing.value = null)})
+// Moving a client's database off (or within) this cluster: the same dialog as on the client's page, whose task log it
+// then opens.
+const router = useRouter()
+const moving = ref<{deploymentId: string; codename: string} | null>(null)
+const moveOpen = computed({get: () => !!moving.value, set: (v) => !v && (moving.value = null)})
+function moveStarted(r: {taskId: string}) {
+  const codename = moving.value?.codename
+  moving.value = null
+  if (codename) router.push({name: 'client', params: {codename}, query: {task: r.taskId}})
+}
+
 const remove = useMutation({
   mutationFn: (id: string) => trpc.clusters.remove.mutate({id}),
   onSuccess: () => {
@@ -111,6 +124,8 @@ const remove = useMutation({
                 <th class="py-1 font-medium">Owner</th>
                 <th class="py-1 text-right font-medium">Size</th>
                 <th class="py-1 text-right font-medium">Connections</th>
+                <th class="py-1 pl-4 font-medium">Client</th>
+                <th class="py-1"></th>
               </tr>
             </thead>
             <tbody>
@@ -119,6 +134,13 @@ const remove = useMutation({
                 <td class="py-1.5 text-xs text-fg-muted">{{ d.owner }}</td>
                 <td class="tabular py-1.5 text-right">{{ bytes(d.sizeBytes) }}</td>
                 <td class="tabular py-1.5 text-right">{{ d.connections }}</td>
+                <td class="py-1.5 pl-4 text-xs">
+                  <RouterLink v-if="d.client" :to="{name: 'client', params: {codename: d.client.codename}}" class="underline">{{ d.client.codename }}</RouterLink>
+                  <span v-else class="text-fg-muted">—</span>
+                </td>
+                <td class="py-1 text-right">
+                  <Button v-if="d.client" size="sm" variant="secondary" @click="moving = d.client"><Database class="size-3.5" />Move</Button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -160,6 +182,8 @@ const remove = useMutation({
       </div>
     </form>
   </Modal>
+
+  <DatabaseMoveDialog v-if="moving" v-model:open="moveOpen" :deployment-id="moving.deploymentId" :codename="moving.codename" @started="moveStarted" />
 
   <Modal v-model:open="removeOpen" :title="`Remove ${removing?.name}?`" description="Removes it from the dashboard and deletes the stored password. The cluster and its databases are not touched.">
     <div class="flex justify-end gap-2">

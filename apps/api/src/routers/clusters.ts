@@ -103,7 +103,7 @@ export const clustersRouter = router({
       throw new TRPCError({code: 'BAD_GATEWAY', message: `Could not connect: ${(e as Error).message}`})
     }
     try {
-      const [version, conns, dbs] = await Promise.all([
+      const [version, conns, dbs, owners] = await Promise.all([
         client.query<{v: string}>('select version() as v'),
         client.query<{used: string; max: string}>(
           "select count(*) as used, current_setting('max_connections') as max from pg_stat_activity",
@@ -114,7 +114,14 @@ export const clustersRouter = router({
           from pg_database d
           where not d.datistemplate and d.datname not in ('postgres', '_dodb')
           order by d.datname`),
+        // The clients whose database the dashboard has on this cluster, so each row can say whose it is.
+        db
+          .select({deploymentId: schema.deployments.id, databaseName: schema.deployments.databaseName, codename: schema.clients.codename})
+          .from(schema.deployments)
+          .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+          .where(eq(schema.deployments.dbClusterId, input.id)),
       ])
+      const byName = new Map(owners.filter((o) => o.databaseName).map((o) => [o.databaseName!, {deploymentId: o.deploymentId, codename: o.codename}]))
       return {
         version: version.rows[0]?.v ?? '',
         connections: {used: Number(conns.rows[0]?.used), max: Number(conns.rows[0]?.max)},
@@ -123,6 +130,7 @@ export const clustersRouter = router({
           owner: r.owner,
           sizeBytes: Number(r.size),
           connections: Number(r.connections),
+          client: byName.get(r.name) ?? null,
         })),
       }
     } finally {
