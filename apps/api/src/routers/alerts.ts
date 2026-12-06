@@ -4,7 +4,7 @@ import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
-import {alertConfig, alertEvent, channelsOf, setAlertConfig} from '../deploy/alerts.ts'
+import {alertConfig, alertEvent, channelsOf, dismissAlert, setAlertConfig} from '../deploy/alerts.ts'
 import {sendPush, vapidKeys} from '../deploy/push.ts'
 
 const opt = (s: z.ZodString) => s.trim().max(500).optional()
@@ -156,6 +156,16 @@ export const alertsRouter = router({
         counts: {all: n('firing') + n('resolved') + n('event'), firing: n('firing'), resolved: n('resolved'), event: n('event')},
       }
     }),
+
+  /**
+   * Closes an ongoing alert by hand, for a problem left that way on purpose (a pm2 app stopped by hand, say). It isn't
+   * raised again until its check has seen the problem fixed; nothing is sent.
+   */
+  dismiss: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    const a = await dismissAlert(input.id, ctx.user.label)
+    if (!a) throw new TRPCError({code: 'NOT_FOUND', message: "That alert isn't ongoing any more"})
+    await audit(ctx.user, 'alerts.dismiss', `alert:${input.id}`, {key: a.key, title: a.title}, ctx.ip)
+  }),
 
   /** Conditions still going on (for the overview). */
   firing: protectedProcedure.query(() => db.select().from(schema.alerts).where(eq(schema.alerts.status, 'firing')).orderBy(schema.alerts.startedAt)),

@@ -135,3 +135,29 @@ test('a migrated client shows the dashboard deployment and the old copy, without
   assert.deepEqual(r.nginxWithoutDns, [])
   assert.deepEqual(r.pm2WithoutSite, [])
 })
+
+test('a stopped pm2 app (no port) is matched to its site by name or folder', () => {
+  const stopped = {...proc('chtl', null, 'stopped'), pmId: 13, cwd: '/root/vec-chtl-backend'}
+  const byFolder = {...proc('npm-app', null, 'stopped'), pmId: 14, cwd: '/root/vec-klas-backend'}
+  const r = discover(
+    'varion.one',
+    [
+      {type: 'A', name: 'api.chtl', data: '10.0.0.1'},
+      {type: 'A', name: 'api.klas', data: '10.0.0.1'},
+    ],
+    [
+      {
+        id: 's1',
+        name: 'Realm 1',
+        publicIp: '10.0.0.1',
+        nginx: [site(['api.chtl.varion.one'], {proxyPass: 'http://localhost:3032'}), site(['api.klas.varion.one'], {proxyPass: 'http://localhost:3030'})],
+        pm2: [stopped, byFolder, {...proc('other', null, 'stopped'), pmId: 15}],
+      },
+    ],
+    components,
+    [],
+  )
+  assert.equal(r.clients.find((c) => c.codename === 'chtl')!.hostnames[0]!.pm2?.status, 'stopped')
+  assert.equal(r.clients.find((c) => c.codename === 'klas')!.hostnames[0]!.pm2?.name, 'npm-app')
+  assert.deepEqual(r.pm2WithoutSite.map((p) => p.name), ['other'])
+})

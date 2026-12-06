@@ -54,6 +54,20 @@ export function portOf(proxyPass: string | null): number | null {
   return m ? Number(m[1]) : null
 }
 
+/**
+ * The pm2 process behind a site: the one listening on its port. A stopped (or crashed-out) process listens on nothing,
+ * so its port isn't known; then it's the one without a port named after the client (chtl, chtl-backend) or run from
+ * its folder (/root/vec-chtl-backend).
+ */
+export function procFor(pm2: Pm2Process[] | null | undefined, port: number, codename: string): Pm2Process | undefined {
+  const byPort = pm2?.find((p) => p.port === port)
+  if (byPort) return byPort
+  const names = new Set([codename, `${codename}-backend`, `vec-${codename}-backend`, `vec-${codename}`])
+  const folder = (cwd: string | null) => (cwd ?? '').replace(/[\/]+$/, '').split(/[\/]/).pop() ?? ''
+  const matches = (pm2 ?? []).filter((p) => p.port === null && (names.has(p.name) || names.has(folder(p.cwd))))
+  return matches.length === 1 ? matches[0] : undefined
+}
+
 export function discover(
   baseDomain: string,
   records: DnsRecord[],
@@ -79,6 +93,9 @@ export function discover(
     memoryBytes: proc.memoryBytes,
     nodeVersion: proc.nodeVersion,
   })
+  // Processes matched to a site without a port (stopped ones), so they aren't listed as having no site too.
+  const usedProcs = new Set<string>()
+  const useProc = (serverId: string, p: Pm2Process) => usedProcs.add(`${serverId}:${p.pmId}:${p.name}`)
   const usePort = (serverId: string, port: number) => {
     if (!usedPorts.has(serverId)) usedPorts.set(serverId, new Set())
     usedPorts.get(serverId)!.add(port)
@@ -126,8 +143,9 @@ export function discover(
           const port = portOf(site.proxyPass)
           if (port !== null) {
             usePort(server.id, port)
-            const proc = server.pm2?.find((p) => p.port === port)
+            const proc = procFor(server.pm2, port, parsed.codename)
             if (proc) {
+              useProc(server.id, proc)
               pm2 = pm2Row(proc)
               if (proc.status !== 'online') issues.push(`pm2 process ${proc.name} is ${proc.status}`)
             } else if (server.pm2 !== null) issues.push(`no pm2 process on port ${port}`)
@@ -166,7 +184,8 @@ export function discover(
       const site = sites.find((x) => x.ssl) ?? sites[0]!
       const port = portOf(site.proxyPass)
       if (port !== null) usePort(s.id, port)
-      const proc = port !== null ? s.pm2?.find((p) => p.port === port) : undefined
+      const proc = port !== null ? procFor(s.pm2, port, parsed.codename) : undefined
+      if (proc) useProc(s.id, proc)
       oldCopies.add(s.id + host)
       if (!client.oldServerIds.includes(s.id)) client.oldServerIds.push(s.id)
       client.hostnames.push({
@@ -199,6 +218,7 @@ export function discover(
     // Ports proxied by any nginx site on the server, including sites for custom (non-varion.one) domains.
     const proxied = new Set([...(usedPorts.get(s.id) ?? []), ...(s.nginx ?? []).map((x) => portOf(x.proxyPass))])
     for (const p of s.pm2 ?? []) {
+      if (usedProcs.has(`${s.id}:${p.pmId}:${p.name}`)) continue
       if (p.port === null || !proxied.has(p.port)) pm2WithoutSite.push({serverId: s.id, name: p.name, status: p.status, port: p.port})
     }
   }

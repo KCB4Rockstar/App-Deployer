@@ -523,6 +523,13 @@ export const alerts = pgTable('alerts', {
   deliveries: jsonb('deliveries').$type<AlertDelivery[]>().notNull().default([]),
   startedAt: timestamp('started_at', {withTimezone: true}).notNull().defaultNow(),
   resolvedAt: timestamp('resolved_at', {withTimezone: true}),
+  /** Who closed it by hand, when someone did (e.g. a pm2 app stopped on purpose). */
+  dismissedBy: text('dismissed_by'),
+  /**
+   * Closed by hand while the problem was still there: it isn't raised again until the check has seen it fixed once, so
+   * a condition left that way on purpose stays quiet.
+   */
+  muted: boolean('muted').notNull().default(false),
 })
 
 

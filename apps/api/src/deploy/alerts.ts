@@ -137,9 +137,12 @@ const linkText = (link: string | null) => (link ? `\n${env.WEB_ORIGIN.replace(/\
 
 type Alert = {key: string; kind: (typeof schema.alerts.$inferInsert)['kind']; title: string; detail: string; link: string | null}
 
-/** Starts a condition: recorded and sent, unless it's already open. */
+/** Starts a condition: recorded and sent, unless it's already open, or was closed by hand and hasn't been fixed since. */
 async function raise(c: AlertConfig, a: Alert) {
-  const [open] = await db.select({id: schema.alerts.id}).from(schema.alerts).where(and(eq(schema.alerts.key, a.key), eq(schema.alerts.status, 'firing')))
+  const [open] = await db
+    .select({id: schema.alerts.id})
+    .from(schema.alerts)
+    .where(and(eq(schema.alerts.key, a.key), or(eq(schema.alerts.status, 'firing'), eq(schema.alerts.muted, true))))
   if (open) return
   const [row] = await db.insert(schema.alerts).values({...a, status: 'firing'}).returning({id: schema.alerts.id})
   const deliveries = await deliver(c, `🔴 ${a.title}`, a.detail + linkText(a.link), {link: a.link, tag: a.key})
@@ -173,7 +176,26 @@ async function observe(c: AlertConfig, kind: keyof typeof RAISE_AFTER, key: stri
   else [s.good, s.bad] = [s.good + 1, 0]
   streak.set(key, s)
   if (bad && s.bad >= RAISE_AFTER[kind]) await raise(c, a())
-  if (!bad && s.good >= 2) await clear(c, key, how)
+  if (!bad && s.good >= 2) {
+    await clear(c, key, how)
+    // Fixed now: one closed by hand can be raised again the next time it happens.
+    if (s.good === 2) await unmute(key)
+  }
+}
+
+async function unmute(key: string) {
+  await db.update(schema.alerts).set({muted: false}).where(and(eq(schema.alerts.key, key), eq(schema.alerts.muted, true)))
+}
+
+/** Closes an ongoing alert by hand. It stays quiet until its check sees the problem gone, then it can be raised again. */
+export async function dismissAlert(id: string, by: string) {
+  const [a] = await db
+    .update(schema.alerts)
+    .set({status: 'resolved', resolvedAt: new Date(), dismissedBy: by, muted: true})
+    .where(and(eq(schema.alerts.id, id), eq(schema.alerts.status, 'firing')))
+    .returning({key: schema.alerts.key, title: schema.alerts.title})
+  if (a) streak.delete(a.key)
+  return a ?? null
 }
 
 /** Closes conditions of a kind that are switched off, so they don't stay open forever. */
@@ -218,13 +240,23 @@ async function pm2ApiHosts() {
   const out: {codename: string; hostname: string; server: string; pm2Name: string | null}[] = []
   for (const c of result?.clients ?? [])
     for (const h of c.hostnames)
-      if (h.componentKey === 'backend' && h.live && !h.managed && h.serverId && h.nginx?.proxyPass)
+      // A pm2 app stopped on purpose (pm2 stop) isn't checked; one that crashed out (errored) or is online still is.
+      if (h.componentKey === 'backend' && h.live && !h.managed && h.serverId && h.nginx?.proxyPass && h.pm2?.status !== 'stopped')
         out.push({codename: c.codename, hostname: h.hostname, server: serverName.get(h.serverId) ?? 'its server', pm2Name: h.pm2?.name ?? null})
   return out
 }
 
 async function checkServers(c: AlertConfig) {
   const servers = await db.select().from(schema.servers)
+  // A server removed from the dashboard isn't checked any more: what was open about it closes quietly.
+  const ids = new Set(servers.map((s) => s.id))
+  for (const a of await db.select().from(schema.alerts).where(and(eq(schema.alerts.status, 'firing'), inArray(schema.alerts.kind, ['server_offline', 'disk', 'crash_loop'])))) {
+    const serverId = a.key.split(':')[1]
+    if (!serverId || ids.has(serverId)) continue
+    await db.update(schema.alerts).set({status: 'resolved', resolvedAt: new Date(), detail: `${a.detail ?? ''}
+Closed: the server was removed from the dashboard.`}).where(eq(schema.alerts.id, a.id))
+    streak.delete(a.key)
+  }
   for (const s of servers) {
     if (s.agentStatus === 'never_connected') continue
     if (c.rules.serverOffline)
@@ -343,7 +375,7 @@ async function checkClients(c: AlertConfig) {
   const pm2Keys = new Set(pm2Targets.map((t) => `down:pm2:${t.codename}:${t.hostname}`))
   for (const a of await db.select().from(schema.alerts).where(and(eq(schema.alerts.kind, 'client_down'), eq(schema.alerts.status, 'firing'), like(schema.alerts.key, 'down:pm2:%')))) {
     if (pm2Keys.has(a.key)) continue
-    await db.update(schema.alerts).set({status: 'resolved', resolvedAt: new Date(), detail: `${a.detail ?? ''}\nClosed: this address isn't served by pm2 here any more.`}).where(eq(schema.alerts.id, a.id))
+    await db.update(schema.alerts).set({status: 'resolved', resolvedAt: new Date(), detail: `${a.detail ?? ''}\nClosed: its pm2 app was stopped on purpose, or this address isn't served by pm2 here any more.`}).where(eq(schema.alerts.id, a.id))
     streak.delete(a.key)
   }
   for (const [i, t] of targets.entries()) {
@@ -412,8 +444,11 @@ async function checkCrashLoops(c: AlertConfig) {
       detail: `${r.source === 'pm2' ? 'pm2 app' : 'Container'} ${r.sourceName} crashed or restarted ${r.times} times in the last 15 minutes.`,
       link: sourceLink(r),
     }), '')
-  // Open crash loops that are quiet now.
-  const open = await db.select({key: schema.alerts.key}).from(schema.alerts).where(and(eq(schema.alerts.kind, 'crash_loop'), eq(schema.alerts.status, 'firing')))
+  // Open crash loops that are quiet now, and ones closed by hand (so they can be raised again once quiet).
+  const open = await db
+    .selectDistinct({key: schema.alerts.key})
+    .from(schema.alerts)
+    .where(and(eq(schema.alerts.kind, 'crash_loop'), or(eq(schema.alerts.status, 'firing'), eq(schema.alerts.muted, true))))
   for (const o of open) if (!looping.has(o.key)) await observe(c, 'crash_loop', o.key, false, () => ({}) as Alert, 'Fewer than 3 crashes or restarts in the last 15 minutes now.')
 }
 

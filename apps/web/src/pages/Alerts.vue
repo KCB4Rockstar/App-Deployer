@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // Every alert: what's going on now, and the history, filtered by state, type, time and text, grouped by day.
 import {computed, ref, watch} from 'vue'
-import {useInfiniteQuery, useQuery} from '@tanstack/vue-query'
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {ChevronDown, ChevronRight, Search} from 'lucide-vue-next'
-import {trpc} from '@/lib/trpc'
+import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, dateTime, duration} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
 import BrowserNotifications from '@/components/BrowserNotifications.vue'
@@ -86,6 +86,13 @@ const toggle = (id: string) => {
 const lasted = (a: {startedAt: string | Date; resolvedAt: string | Date | null}) =>
   a.resolvedAt ? duration((new Date(a.resolvedAt).getTime() - new Date(a.startedAt).getTime()) / 1000) : null
 const time = (d: string | Date) => new Date(d).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})
+
+// Closing an ongoing alert by hand, for something left that way on purpose: it stays quiet until it's seen fixed.
+const qc = useQueryClient()
+const dismiss = useMutation({
+  mutationFn: (id: string) => trpc.alerts.dismiss.mutate({id}),
+  onSettled: () => Promise.all([qc.invalidateQueries({queryKey: ['alerts.firing']}), qc.invalidateQueries({queryKey: ['alerts.list']})]),
+})
 </script>
 
 <template>
@@ -107,9 +114,23 @@ const time = (d: string | Date) => new Date(d).toLocaleTimeString(undefined, {ho
         <RouterLink v-if="a.link" :to="a.link" class="font-medium hover:underline">{{ a.title }}</RouterLink>
         <span v-else class="font-medium">{{ a.title }}</span>
         <span class="text-xs text-fg-muted">for {{ duration((Date.now() - new Date(a.startedAt).getTime()) / 1000) }}, since {{ dateTime(a.startedAt) }}</span>
+        <Button
+          size="sm"
+          variant="secondary"
+          class="ml-auto"
+          :loading="dismiss.isPending.value && dismiss.variables.value === a.id"
+          title="Close it without it being fixed, e.g. a pm2 app you stopped on purpose. It won't be raised again until the check has seen it fixed."
+          @click="dismiss.mutate(a.id)"
+        >
+          Close
+        </Button>
         <p v-if="a.detail" class="w-full text-xs whitespace-pre-line text-fg-muted">{{ a.detail }}</p>
       </li>
     </ul>
+    <p v-if="dismiss.error.value" class="border-t border-border px-4 py-2 text-xs text-bad">{{ errorMessage(dismiss.error.value) }}</p>
+    <p class="border-t border-border px-4 py-2 text-xs text-fg-muted">
+      Close one that's that way on purpose: it stays quiet until its check sees it fixed, and can be raised again after that.
+    </p>
   </Card>
 
   <!-- Filters: one row above the list. -->
@@ -162,7 +183,7 @@ const time = (d: string | Date) => new Date(d).toLocaleTimeString(undefined, {ho
             <component :is="open.has(a.id) ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-fg-muted" />
             <span class="tabular w-16 shrink-0 text-xs text-fg-muted">{{ time(a.startedAt) }}</span>
             <Badge :tone="a.status === 'firing' ? 'bad' : a.status === 'resolved' ? 'ok' : a.kind === 'test' ? 'neutral' : 'warn'" class="shrink-0">
-              {{ a.status === 'firing' ? 'ongoing' : a.status === 'resolved' ? 'resolved' : 'one-off' }}
+              {{ a.status === 'firing' ? 'ongoing' : a.dismissedBy ? 'closed' : a.status === 'resolved' ? 'resolved' : 'one-off' }}
             </Badge>
             <span class="w-24 shrink-0 text-xs text-fg-muted">{{ KIND_LABEL[a.kind] }}</span>
             <span class="min-w-0 flex-1 truncate">{{ a.title }}</span>
@@ -172,7 +193,7 @@ const time = (d: string | Date) => new Date(d).toLocaleTimeString(undefined, {ho
           <div v-if="open.has(a.id)" class="space-y-2 border-t border-border bg-muted/30 px-4 py-3 pl-12 text-xs">
             <p v-if="a.detail" class="whitespace-pre-line">{{ a.detail }}</p>
             <p class="text-fg-muted">
-              Started {{ dateTime(a.startedAt) }} ({{ ago(a.startedAt) }})<template v-if="a.status === 'resolved' && a.resolvedAt">, cleared {{ dateTime(a.resolvedAt) }}</template>
+              Started {{ dateTime(a.startedAt) }} ({{ ago(a.startedAt) }})<template v-if="a.status === 'resolved' && a.resolvedAt">, {{ a.dismissedBy ? `closed by hand by ${a.dismissedBy}` : 'cleared' }} {{ dateTime(a.resolvedAt) }}</template><template v-if="a.muted">; quiet until it's seen fixed</template>
             </p>
             <p v-if="a.deliveries.length" class="flex flex-wrap gap-3">
               <span v-for="x in a.deliveries" :key="x.channel" :class="x.ok ? 'text-ok' : 'text-bad'">{{ x.channel }}: {{ x.ok ? 'sent' : x.error }}</span>
