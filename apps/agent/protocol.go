@@ -173,6 +173,7 @@ type commandArgs struct {
 	ReadTableSizes   *tableSizesSpec        `json:"readTableSizes"`
 	SetLocalName     *localNameSpec         `json:"setLocalName"`
 	ServerCleanup    *serverCleanupSpec     `json:"serverCleanup"`
+	MoveDatabase     *moveDatabaseSpec      `json:"moveDatabase"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

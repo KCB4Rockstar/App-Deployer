@@ -295,6 +295,29 @@ export const backups = pgTable('backups', {
   finishedAt: timestamp('finished_at', {withTimezone: true}),
 })
 
+/** Where a client's database is: a cluster, or the Postgres of the machine at its site it runs on. */
+export type DatabasePlace = {kind: 'cluster'; clusterId: string; clusterName: string; database: string} | {kind: 'local'; serverId: string; serverName: string; port: number; database: string}
+
+/**
+ * Moving a client's database to another cluster, or between a cluster and its own machine's Postgres. The old
+ * database is kept as it was (`from`); `previousSettings` holds the deployment's database settings before the move
+ * (encrypted), so they can be put back.
+ */
+export const dbMoves = pgTable('db_moves', {
+  id: id(),
+  deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
+  codename: text('codename').notNull(),
+  from: jsonb('from').$type<DatabasePlace>().notNull(),
+  to: jsonb('to').$type<DatabasePlace>().notNull(),
+  status: backupStatus('status').notNull().default('running'),
+  error: text('error'),
+  previousSettingsEnc: text('previous_settings_enc'),
+  taskId: uuid('task_id').references(() => serverTasks.id, {onDelete: 'set null'}),
+  requestedBy: text('requested_by'),
+  createdAt: createdAt(),
+  finishedAt: timestamp('finished_at', {withTimezone: true}),
+})
+
 // ---- local servers: databases on the machine itself, found in the pm2 apps' .env files
 
 /**

@@ -322,6 +322,11 @@ async function backupBeforeUpdate(
     await backupLocalForDeployment(job, migrating, d, by)
     return
   }
+  // One whose database moved onto the machine (it never ran on pm2 there).
+  if (d.server.kind === 'local' && !d.deployment.dbClusterId && d.deployment.databaseName) {
+    await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${name} from ${from} to ${to}`)
+    return
+  }
   if (!d.deployment.dbClusterId || !d.deployment.databaseName) return
   if (!(await backupTarget())) {
     await job.log('! No backup bucket is set up (Settings → Deploy → Backups), so the database is NOT backed up before this update')

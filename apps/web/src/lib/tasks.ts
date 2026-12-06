@@ -27,6 +27,10 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       const m = (a as {move?: {from: string; to: string}}).move
       return m ? `Move from ${m.from} to ${m.to}` : 'Move to another server'
     }
+    case 'dbmove': {
+      const m = (a as {dbMove?: {to: string}}).dbMove
+      return m ? `Move the database to ${m.to}` : 'Move the database'
+    }
     case 'tunnel': {
       const c = (a as {cleanupLegacyTunnel?: {unit: string}}).cleanupLegacyTunnel
       if (c) return `Remove the old tunnel ${c.unit.replace(/^(varion-tunnel|VarionTunnel)-/, '')}`

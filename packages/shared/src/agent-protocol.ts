@@ -251,6 +251,7 @@ export const CommandName = z.enum([
   'readTableSizes',
   'setLocalName',
   'serverCleanup',
+  'moveDatabase',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -608,6 +609,21 @@ export const CommandArgs = z.object({
       dryRun: z.boolean(),
       apps: z.array(z.object({name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/), windows: z.boolean(), keepFiles: z.boolean()})),
       sites: z.array(z.string().regex(/^\/etc\/nginx\/(sites-enabled|conf\.d)\/[^/]+$/)),
+    })
+    .optional(),
+  /**
+   * moveDatabase (agents from 0.21.0): on a local machine, makes a login and an empty database on its own Postgres for a
+   * database move to fill (create), marks them in use once the move has switched to them (commit), or drops them after
+   * a failed move (drop: only ones still marked as being filled, so nothing else can be removed this way).
+   */
+  moveDatabase: z
+    .object({
+      action: z.enum(['create', 'commit', 'drop']),
+      database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+      username: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+      /** create only. Travels only over the agent's TLS connection; given to psql on its input, never a command line. */
+      password: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/).optional(),
+      port: z.number().int().min(1).max(65535),
     })
     .optional(),
   localBackup: LocalBackup.optional(),

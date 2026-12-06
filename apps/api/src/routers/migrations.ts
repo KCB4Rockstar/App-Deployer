@@ -367,6 +367,12 @@ export const migrationsRouter = router({
     const m = await migrationOrThrow(input.id)
     if (m.stage !== 'live') fail('PRECONDITION_FAILED', 'This client has not switched over')
     if (m.sourceCleanedAt) fail('PRECONDITION_FAILED', "The old server was cleaned up: its pm2 app is gone (its folder is archived in /opt/vec/archive), so there's nothing to switch back to")
+    const [moved] = await db
+      .select({id: schema.dbMoves.id})
+      .from(schema.dbMoves)
+      .where(and(eq(schema.dbMoves.deploymentId, m.deploymentId), eq(schema.dbMoves.status, 'succeeded')))
+    if (moved)
+      fail('PRECONDITION_FAILED', "Its database moved since the switch-over, and the old pm2 app's settings still name the old copy: switching back would lose everything written since the move")
     const [row] = await db
       .select({codename: schema.clients.codename, serverId: schema.deployments.serverId})
       .from(schema.deployments)

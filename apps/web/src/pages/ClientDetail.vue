@@ -19,6 +19,7 @@ import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
 import BackupList from '@/components/BackupList.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
+import DatabaseMove from '@/components/DatabaseMove.vue'
 import MigrationPanel from '@/components/MigrationPanel.vue'
 import LanAccessPanel from '@/components/LanAccessPanel.vue'
 import DomainList from '@/components/DomainList.vue'
@@ -625,11 +626,14 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
         <Card title="Move to another server">
           <p class="mb-3 text-sm text-fg-muted">
-            Moves the apps, the client's files and its DNS to another server, at the versions it runs now. The database stays on its cluster. The client is
+            Moves the apps, the client's files and its DNS to another server, at the versions it runs now. The database stays on its cluster (moving it is
+            separate, below). The client is
             down from when its backend stops here until it runs on the new server.
           </p>
           <Button variant="secondary" :disabled="!!running" @click="openMove"><Truck class="size-4" />Move {{ d.data.value.client.codename }}</Button>
         </Card>
+
+        <DatabaseMove :deployment-id="d.data.value.id" :codename="d.data.value.client.codename" :busy="!!running" @started="started" @open-task="(id) => (openTaskId = id)" />
 
         <Card title="Delete client">
           <p class="mb-3 text-sm text-fg-muted">

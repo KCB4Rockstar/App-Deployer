@@ -60,6 +60,8 @@ export async function backupLocalDatabase(
   reason: 'nightly' | 'manual' | 'pre-restore',
   by: string,
   keepDays: number,
+  /** true: uploaded to the bucket even when off-site copies are off for the server (a database move needs it there). */
+  forceOffsite = false,
 ) {
   const [row] = await db
     .select({ldb: schema.localDatabases, server: schema.servers})
@@ -71,7 +73,7 @@ export async function backupLocalDatabase(
   if (compareVersions(server.agentVersion ?? '0', LOCAL_BACKUP_AGENT_SINCE) < 0)
     throw new JobError(`Local backups need agent ${LOCAL_BACKUP_AGENT_SINCE} or later on ${server.name}. Update it on the server's page.`)
   const target = await backupTarget()
-  const offsite = server.backupOffsite && !!target
+  const offsite = (server.backupOffsite || forceOffsite) && !!target
 
   await job.log(`### Backup of ${ldb.database} on ${server.name} (${reason})`)
   const [bk] = await db
@@ -109,9 +111,10 @@ export async function backupLocalDatabase(
   await job.log(`✓ Saved on ${server.name}: ${data?.file} (${(size / 1e6).toFixed(1)} MB)`)
   if (!offsite) {
     await job.log(server.backupOffsite ? 'Not uploaded: the backup bucket is not set up.' : `Not uploaded: off-site copies are off for ${server.name}.`)
-    return
+    return backupId
   }
   await uploadLocalBackup(job, backupId)
+  return backupId
 }
 
 /** Uploads a dump kept on the server to the bucket. Used right after a backup, and to try a failed upload again. */
@@ -257,6 +260,19 @@ export async function backupLocalClient(job: Job, deploymentId: string, nightly:
   const {loadDeployment} = await import('./deployments.ts')
   const {nightlyConfig} = await import('./nightly.ts')
   const d = await loadDeployment(deploymentId)
+  const ldb = await localDatabaseOf(deploymentId)
+  await job.log(`${d.client.codename}'s database is ${d.server.name}'s own Postgres, so this is a local backup kept on the machine (${why}).`)
+  const {localKeepDays} = await nightlyConfig()
+  await backupLocalDatabase(job, ldb.id, nightly ? 'nightly' : 'manual', by, localKeepDays)
+}
+
+/**
+ * The local database row of a client in containers on a local machine (its database is the machine's own Postgres),
+ * made (and linked to the client) if it isn't there yet, so its backups and the nightly ones find it.
+ */
+export async function localDatabaseOf(deploymentId: string) {
+  const {loadDeployment} = await import('./deployments.ts')
+  const d = await loadDeployment(deploymentId)
   const name = d.deployment.databaseName
   if (!name) throw new JobError('This client has no database to back up')
   const found = (d.server.inventory?.databases ?? []).find((f) => f.database === name && f.onMachine)
@@ -285,7 +301,5 @@ export async function backupLocalClient(job: Job, deploymentId: string, nightly:
     await db.update(schema.localDatabases).set({deploymentId}).where(eq(schema.localDatabases.id, ldb.id))
     ldb = {...ldb, deploymentId}
   }
-  await job.log(`${d.client.codename}'s database is ${d.server.name}'s own Postgres, so this is a local backup kept on the machine (${why}).`)
-  const {localKeepDays} = await nightlyConfig()
-  await backupLocalDatabase(job, ldb.id, nightly ? 'nightly' : 'manual', by, localKeepDays)
+  return ldb
 }

@@ -16,12 +16,12 @@ export const RESTORE_AGENT_SINCE = '0.6.1'
 export const HYPHEN_USER_AGENT_SINCE = '0.17.1'
 
 /** Says plainly that the agent needs updating, instead of letting it fail with "bad database or user name". */
-async function checkUserNameAgent(job: Job, username: string) {
+async function checkUserNameAgent(job: Job, username: string, serverId = job.serverId) {
   if (!username.includes('-')) return
   const [server] = await db
     .select({name: schema.servers.name, agentVersion: schema.servers.agentVersion})
     .from(schema.servers)
-    .where(eq(schema.servers.id, job.serverId))
+    .where(eq(schema.servers.id, serverId))
   if (server && compareVersions(server.agentVersion ?? '0', HYPHEN_USER_AGENT_SINCE) < 0)
     throw new JobError(
       `The database user name has a hyphen in it, which agents before ${HYPHEN_USER_AGENT_SINCE} refuse. Update the agent on ${server.name} (its page has the button), then try again.`,
@@ -49,6 +49,8 @@ export async function backupDeployment(
   restoreOf: string | null = null,
   /** Only for a light staging copy: tables whose rows are left out. Such a backup is deleted once staging has it. */
   excludeTableData: string[] = [],
+  /** The server that runs pg_dump, when not the client's own (a database move dumps a cluster from a cloud server). */
+  runOn: {id: string; name: string; agentVersion: string | null} | null = null,
 ) {
   const d = await loadDeployment(deploymentId)
   const code = d.client.codename
@@ -61,13 +63,14 @@ export async function backupDeployment(
   const target = await backupTarget()
   if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
   if (!d.deployment.dbClusterId || !d.deployment.databaseName) throw new JobError('This client has no database to back up')
-  if (compareVersions(d.server.agentVersion ?? '0', BACKUP_AGENT_SINCE) < 0)
-    throw new JobError(`Backups need agent ${BACKUP_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
+  const runner = runOn ?? d.server
+  if (compareVersions(runner.agentVersion ?? '0', BACKUP_AGENT_SINCE) < 0)
+    throw new JobError(`Backups need agent ${BACKUP_AGENT_SINCE} or later on ${runner.name}. Update it on the server's page.`)
   const env = await deploymentEnv(deploymentId)
   for (const k of ['DB2_HOST', 'DB2_PORT', 'DB2_DATABASE', 'DB2_USERNAME', 'DB2_PASSWORD'])
     if (!env[k]) throw new JobError(`${k} is missing from the deployment's settings`)
 
-  await checkUserNameAgent(job, env.DB2_USERNAME!)
+  await checkUserNameAgent(job, env.DB2_USERNAME!, runner.id)
   if (excludeTableData.length && compareVersions(d.server.agentVersion ?? '0', '0.18.0') < 0)
     throw new JobError(`A light staging copy needs agent 0.18.0 or later on ${d.server.name}. Update it on the server's page.`)
   await job.log(`\n### Backup of ${d.deployment.databaseName} (${reason})`)
@@ -92,7 +95,8 @@ export async function backupDeployment(
 
   const {uploadId, urls} = await startUpload(target, key, MAX_PARTS, UPLOAD_HOURS * 3600)
   try {
-    await job.agent(
+    await job.agentOn(
+      runner.id,
       'backupDatabase',
       {
         backupDatabase: {

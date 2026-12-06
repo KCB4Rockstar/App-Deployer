@@ -657,6 +657,28 @@
               "pm2"
             ],
             "additionalProperties": false
+          },
+          "lanAddresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "localName": {
+            "type": "object",
+            "properties": {
+              "hostname": {
+                "type": "string"
+              },
+              "mdns": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "hostname",
+              "mdns"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -807,7 +829,12 @@
               "removeComponent",
               "copyLegacyFiles",
               "localDatabase",
-              "cleanupLegacyTunnel"
+              "cleanupLegacyTunnel",
+              "lanAccess",
+              "readTableSizes",
+              "setLocalName",
+              "serverCleanup",
+              "moveDatabase"
             ]
           },
           "args": {
@@ -1045,6 +1072,14 @@
                     "items": {
                       "type": "string",
                       "pattern": "^https:\\/\\/[a-z0-9.-]+\\.digitaloceanspaces\\.com\\/"
+                    }
+                  },
+                  "excludeTableData": {
+                    "maxItems": 25,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}\\.[A-Za-z_][A-Za-z0-9_$]{0,62}$"
                     }
                   }
                 },
@@ -1370,6 +1405,88 @@
                 ],
                 "additionalProperties": false
               },
+              "serverCleanup": {
+                "type": "object",
+                "properties": {
+                  "dryRun": {
+                    "type": "boolean"
+                  },
+                  "apps": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                        },
+                        "windows": {
+                          "type": "boolean"
+                        },
+                        "keepFiles": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "windows",
+                        "keepFiles"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "sites": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^\\/etc\\/nginx\\/(sites-enabled|conf\\.d)\\/[^/]+$"
+                    }
+                  }
+                },
+                "required": [
+                  "dryRun",
+                  "apps",
+                  "sites"
+                ],
+                "additionalProperties": false
+              },
+              "moveDatabase": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "create",
+                      "commit",
+                      "drop"
+                    ]
+                  },
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                  },
+                  "username": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                  },
+                  "password": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{16,128}$"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  }
+                },
+                "required": [
+                  "action",
+                  "database",
+                  "username",
+                  "port"
+                ],
+                "additionalProperties": false
+              },
               "localBackup": {
                 "type": "object",
                 "properties": {
@@ -1548,12 +1665,99 @@
                   },
                   "url": {
                     "type": "string"
+                  },
+                  "excludeTableData": {
+                    "maxItems": 25,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}\\.[A-Za-z_][A-Za-z0-9_$]{0,62}$"
+                    }
                   }
                 },
                 "required": [
                   "action",
                   "pm2Name",
                   "database"
+                ],
+                "additionalProperties": false
+              },
+              "lanAccess": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "enable",
+                      "disable"
+                    ]
+                  },
+                  "ports": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                    },
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    }
+                  },
+                  "siteConfig": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "code",
+                  "action"
+                ],
+                "additionalProperties": false
+              },
+              "readTableSizes": {
+                "type": "object",
+                "properties": {
+                  "pm2Name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "component": {
+                    "type": "string"
+                  },
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                  }
+                },
+                "required": [
+                  "pm2Name",
+                  "database"
+                ],
+                "additionalProperties": false
+              },
+              "setLocalName": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                  }
+                },
+                "required": [
+                  "name"
                 ],
                 "additionalProperties": false
               },

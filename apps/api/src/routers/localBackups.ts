@@ -155,7 +155,7 @@ export const localBackupsRouter = router({
         args: {localBackup: {pm2Name: t.pm2Name, database: t.database, reason: 'manual', keepDays: localKeepDays}},
         requestedBy: ctx.user.label,
       },
-      (job) => backupLocalDatabase(job, t.id, 'manual', ctx.user.label, localKeepDays),
+      (job) => backupLocalDatabase(job, t.id, 'manual', ctx.user.label, localKeepDays).then(() => {}),
     )
     await audit(ctx.user, 'localdb.backup', `server:${s.id}`, {database: t.database, task: r.taskId}, ctx.ip)
     return r

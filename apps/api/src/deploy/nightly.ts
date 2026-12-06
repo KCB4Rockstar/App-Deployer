@@ -123,7 +123,7 @@ async function tick() {
       startedOn.add(server.id)
       await startJob(
         {serverId: server.id, deploymentId: null, kind: 'backup', args: {localBackup: {pm2Name: ldb.pm2Name, database: ldb.database, reason: 'nightly', keepDays: cfg.localKeepDays}}, requestedBy: BY},
-        (job) => backupLocalDatabase(job, ldb.id, 'nightly', BY, cfg.localKeepDays),
+        (job) => backupLocalDatabase(job, ldb.id, 'nightly', BY, cfg.localKeepDays).then(() => {}),
       ).catch((e) => console.error(`nightly backup of ${ldb.database} on ${server.name} didn't start:`, (e as Error).message))
     }
   } catch (e) {
