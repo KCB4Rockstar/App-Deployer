@@ -93,10 +93,13 @@ export async function restoreToNewDatabase(job: Job, o: {key: string; clusterId:
   if (blocked) throw new JobError(blocked)
   await allowServerOnCluster(job, o.clusterId, o.runner)
   const password = randomBytes(24).toString('base64url')
+  // Only what this restore made is ever dropped again: `made` is set once ensureTenantDatabase has created the database
+  // owned by the new login. If it stops before that (say a database of that name appeared since the check, which it
+  // refuses to touch), nothing is dropped.
   let made = false
   try {
-    made = true
     await ensureTenantDatabase(o.clusterId, o.name, password, job.log)
+    made = true
     await job.agentOn(
       o.runner.id,
       'restoreDatabase',
@@ -118,7 +121,7 @@ export async function restoreToNewDatabase(job: Job, o: {key: string; clusterId:
     if (made) {
       await job.log(`\n### Removing ${o.name} again`)
       await dropTenantDatabase(o.clusterId, o.name, job.log).catch((err: Error) => job.log(`! Couldn't drop it: ${err.message}. Drop ${o.name} by hand.`))
-    }
+    } else await job.log(`! Nothing was dropped. If a login named ${o.name} was made before this stopped, remove it by hand.`)
     throw new JobError(`Restore failed: ${message(e)}`)
   }
   await job.log(
