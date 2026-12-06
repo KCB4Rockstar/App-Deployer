@@ -80,17 +80,9 @@ export async function repoRelease(c: typeof schema.components.$inferSelect, toke
   if (repo.status !== 200 || !repo.body) return {...base, error: ghError(`Reading ${r}`, repo.status, repo.body).message, branch: null}
   const canPush = repo.body.permissions?.push ?? null
 
-  // The release branch: the default branch once it has the image workflow, else release-pipeline while it doesn't.
-  let branch: string | null = null
-  const tried: string[] = []
-  for (const b of [...new Set([repo.body.default_branch, 'release-pipeline'])]) {
-    tried.push(b)
-    const wf = await gh(`/repos/${r}/contents/.github/workflows/image.yml?ref=${encodeURIComponent(b)}`, token)
-    if (wf.status === 200) {
-      branch = b
-      break
-    }
-  }
+  // Releases are cut from the default branch (master), which has to carry the image workflow.
+  const wf = await gh(`/repos/${r}/contents/.github/workflows/image.yml?ref=${encodeURIComponent(repo.body.default_branch)}`, token)
+  const branch: string | null = wf.status === 200 ? repo.body.default_branch : null
 
   const tags = await gh<{name: string}[]>(`/repos/${r}/tags?per_page=100`, token)
   const versions = (tags.body ?? []).map((t) => t.name.match(SEMVER)).filter((m) => m).map((m) => `${m![1]}.${m![2]}.${m![3]}`)
@@ -112,7 +104,7 @@ export async function repoRelease(c: typeof schema.components.$inferSelect, toke
     blocked: null as string | null,
   }
   if (!branch) {
-    out.blocked = `No branch of ${r} has .github/workflows/image.yml (looked at ${tried.join(' and ')}), so a tag wouldn't build an image.`
+    out.blocked = `${r}'s ${repo.body.default_branch} branch has no .github/workflows/image.yml, so a tag wouldn't build an image.`
     return out
   }
   const pkg = await gh<{content: string}>(`/repos/${r}/contents/package.json?ref=${encodeURIComponent(branch)}`, token)
