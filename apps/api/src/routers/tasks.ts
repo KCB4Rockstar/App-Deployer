@@ -108,7 +108,7 @@ export const tasksRouter = router({
             .from(schema.dbClusters)
             .where(cb.clusterId ? eq(schema.dbClusters.id, cb.clusterId) : eq(schema.dbClusters.name, cb.cluster))
           if (!c) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `The cluster ${cb.cluster} is no longer on the dashboard`})
-          r = await caller.clusters.backup({id: c.id, database: cb.database, description})
+          r = await caller.clusters.backup({id: c.id, database: cb.database, description, serverId: task.serverId})
           break
         }
         r = await caller.backups.create({deploymentId: needsDeployment(), description})

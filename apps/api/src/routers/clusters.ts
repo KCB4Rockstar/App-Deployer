@@ -8,8 +8,8 @@ import {decryptSecret, encryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {backupTarget} from '../deploy/spaces.ts'
-import {BACKUP_AGENT_SINCE, DUMPABLE_DB_NAME, backupClusterDatabase} from '../deploy/backups.ts'
-import {cloudHelper} from '../deploy/dbmoves.ts'
+import {DUMPABLE_DB_NAME, backupClusterDatabase} from '../deploy/backups.ts'
+import {helperServers, pickedHelper} from '../deploy/dbmoves.ts'
 import {startClientBackup} from './backups.ts'
 
 const ClusterInput = z.object({
@@ -189,12 +189,23 @@ export const clustersRouter = router({
     }
   }),
 
+  /** The cloud servers that could run a backup of a database no client uses, each with why it can't right now. */
+  helpers: protectedProcedure.query(() => helperServers()),
+
   /**
    * Backs up one of the cluster's databases now. A client's database is backed up as the client's (the same as from
-   * its page, listed there too); any other is dumped as the cluster's admin from a free cloud server.
+   * its page, listed there too); any other is dumped as the cluster's admin from the cloud server picked.
    */
   backup: protectedProcedure
-    .input(z.object({id: z.string().uuid(), database: z.string().min(1).max(63), description: z.string().trim().min(3, 'Say why this backup is being made').max(500)}))
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        database: z.string().min(1).max(63),
+        description: z.string().trim().min(3, 'Say why this backup is being made').max(500),
+        /** The cloud server that runs pg_dump, for a database no client uses (a client's runs on its own server). */
+        serverId: z.string().uuid().optional(),
+      }),
+    )
     .mutation(async ({ctx, input}) => {
       const [owner] = await db
         .select({deploymentId: schema.deployments.id, codename: schema.clients.codename})
@@ -208,12 +219,8 @@ export const clustersRouter = router({
       if (!(await backupTarget())) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket in Settings → Deploy → Backups first'})
       if (!DUMPABLE_DB_NAME.test(input.database))
         throw new TRPCError({code: 'BAD_REQUEST', message: `${input.database} isn't a name backups can handle (lower-case letters, digits and _ only)`})
-      const runner = await cloudHelper()
-      if (!runner)
-        throw new TRPCError({
-          code: 'PRECONDITION_FAILED',
-          message: `No cloud server is free to run the backup: it needs a connected one with Docker set up, agent ${BACKUP_AGENT_SINCE} or later and nothing else running. Try again in a moment.`,
-        })
+      if (!input.serverId) throw new TRPCError({code: 'BAD_REQUEST', message: 'Pick the cloud server that runs the backup'})
+      const runner = await pickedHelper(input.serverId, (message) => new TRPCError({code: 'PRECONDITION_FAILED', message}))
       const r = await startJob(
         {serverId: runner.id, deploymentId: null, kind: 'backup', args: {clusterBackup: {cluster: c.name, clusterId: input.id, database: input.database}} as never, requestedBy: ctx.user.label},
         async (job) => {

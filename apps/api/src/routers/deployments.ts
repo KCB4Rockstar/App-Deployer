@@ -13,7 +13,7 @@ import {isConnected} from '../agent/hub.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {serverBusy} from '../agent/tasks.ts'
 import {moveBlocker, moveDeployment} from '../deploy/moves.ts'
-import {dbMoveBlocker, dbMovesOf, moveDatabase, placeName, type DbMoveTarget} from '../deploy/dbmoves.ts'
+import {dbMoveBlocker, dbMovesOf, helperServers, moveDatabase, moveNeedsHelper, pickedHelper, placeName, type DbMoveTarget} from '../deploy/dbmoves.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   addComponent,
@@ -523,7 +523,8 @@ export const deploymentsRouter = router({
 
   /**
    * Where this client's database could move: every other cluster, and (for a client on a machine at its site) that
-   * machine's own Postgres, each with why it can't right now (null when it can). Also its earlier moves.
+   * machine's own Postgres, each with why it can't right now (null when it can). Also its earlier moves, and for a client
+   * on a local machine the cloud servers one of which is picked to dump and fill the cluster.
    */
   dbMoveTargets: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
     const d = await deploymentOrThrow(input.id)
@@ -541,7 +542,8 @@ export const deploymentsRouter = router({
       targets.push({key: 'local', target, name: `${d.server.name}'s own Postgres`, current, blocked: current ? null : ((await dbMoveBlocker(input.id, target)) ?? online)})
     }
     const moves = (await dbMovesOf(input.id)).map((m) => ({...m, fromName: placeName(m.from), toName: placeName(m.to)}))
-    return {targets, moves}
+    const helpers = moveNeedsHelper(d.server) ? await helperServers() : null
+    return {targets, moves, helpers}
   }),
 
   /** Moves the client's database to another cluster, or between a cluster and its own machine's Postgres. */
@@ -551,11 +553,18 @@ export const deploymentsRouter = router({
         id: z.string().uuid(),
         target: z.discriminatedUnion('kind', [z.object({kind: z.literal('cluster'), clusterId: z.string().uuid()}), z.object({kind: z.literal('local')})]),
         confirm: z.string(),
+        /** The cloud server that dumps and fills the cluster, for a client on a local machine. */
+        helperId: z.string().uuid().optional(),
       }),
     )
     .mutation(async ({ctx, input}) => {
       const d = await deploymentOrThrow(input.id)
       if (input.confirm !== d.client.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
+      const helperId = moveNeedsHelper(d.server) ? (input.helperId ?? null) : null
+      if (moveNeedsHelper(d.server)) {
+        if (!helperId) throw new TRPCError({code: 'BAD_REQUEST', message: 'Pick the cloud server that dumps and fills the cluster'})
+        await pickedHelper(helperId, (message) => new TRPCError({code: 'PRECONDITION_FAILED', message}))
+      }
       const blocked = await dbMoveBlocker(input.id, input.target)
       if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
       if (!d.server || !isConnected(d.server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "The client's server isn't connected"})
@@ -563,7 +572,7 @@ export const deploymentsRouter = router({
       const to = cluster ? cluster.name : `${d.server.name}'s own Postgres`
       const r = await startJob(
         {serverId: d.server.id, deploymentId: input.id, kind: 'dbmove', args: {dbMove: {code: d.client.codename, to}} as never, requestedBy: ctx.user.label},
-        (job) => moveDatabase(job, input.id, input.target, ctx.user.label),
+        (job) => moveDatabase(job, input.id, input.target, ctx.user.label, helperId),
       )
       await audit(ctx.user, 'deployment.move_database', `deployment:${input.id}`, {codename: d.client.codename, from: d.deployment.databaseName, to, task: r.taskId}, ctx.ip)
       return r

@@ -4,7 +4,7 @@ import {eq} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
-import {deploymentEnv, loadDeployment} from './deployments.ts'
+import {allowServerOnCluster, deploymentEnv, loadDeployment} from './deployments.ts'
 import {abortUpload, backupTarget, downloadUrl, finishUpload, startUpload} from './spaces.ts'
 import {createRestoreCopy, dropDatabase, swapInCopy} from './postgres.ts'
 import {decryptSecret} from '../crypto.ts'
@@ -161,7 +161,7 @@ export async function backupClusterDatabase(
   database: string,
   by: string,
   description: string,
-  runner: {id: string; name: string},
+  runner: {id: string; name: string; externalId: string | null; publicIp: string | null},
 ) {
   const [c] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
   if (!c) throw new JobError('That cluster is no longer on the dashboard')
@@ -188,6 +188,8 @@ export async function backupClusterDatabase(
   } finally {
     await client.end().catch(() => {})
   }
+  // The server picked may not be one of the cluster's trusted sources yet.
+  await allowServerOnCluster(job, clusterId, runner)
   const slug = c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'cluster'
   // The agent names its pg_dump container after this.
   const code = ('db-' + database.replace(/_/g, '-')).slice(0, 31).replace(/-+$/, '')

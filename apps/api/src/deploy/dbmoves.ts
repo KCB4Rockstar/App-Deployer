@@ -67,21 +67,39 @@ function localPort(server: Server) {
 }
 
 /**
- * The cloud server that dumps and fills clusters for a client on a local machine (so the site's internet only carries
- * the compressed dump): a connected droplet with Docker set up (pg_dump and pg_restore run in a postgres container), a
- * recent enough agent and nothing running, or null. A pm2-only droplet has no Docker and can't be one.
+ * Why `s` can't be the cloud server that runs pg_dump or pg_restore against a cluster (for a database no client uses,
+ * or for a client on a local machine, so the site's internet only carries the compressed dump), or null when it can.
+ * The person picks it; these are what rule one out right now.
  */
-export async function cloudHelper() {
-  const droplets = await db.select().from(schema.servers).where(eq(schema.servers.kind, 'droplet')).orderBy(schema.servers.name)
-  for (const s of droplets) {
-    if (!isConnected(s.id)) continue
-    if (s.inventory?.setup?.find((c) => c.step === 'docker')?.state !== 'done') continue
-    if (compareVersions(s.agentVersion ?? '0', BACKUP_AGENT_SINCE) < 0 || compareVersions(s.agentVersion ?? '0', RESTORE_AGENT_SINCE) < 0) continue
-    if (await serverBusy(s.id)) continue
-    return s
-  }
+export async function helperBlocker(s: Server) {
+  if (s.kind !== 'droplet') return `${s.name} isn't a cloud server`
+  if (!isConnected(s.id)) return "Its agent isn't connected"
+  // pg_dump and pg_restore run in a postgres container; a pm2-only droplet has no Docker.
+  if (s.inventory?.setup?.find((c) => c.step === 'docker')?.state !== 'done') return "Docker isn't set up on it"
+  const since = compareVersions(BACKUP_AGENT_SINCE, RESTORE_AGENT_SINCE) > 0 ? BACKUP_AGENT_SINCE : RESTORE_AGENT_SINCE
+  const v = s.agentVersion ?? '0'
+  if (compareVersions(v, since) < 0) return `Its agent is ${s.agentVersion ?? 'unknown'}; this needs ${since} or later`
+  if (await serverBusy(s.id)) return 'Something else is running on it'
   return null
 }
+
+/** Every cloud server in name order, with why it can't run a dump or restore against a cluster now (null when it can). */
+export async function helperServers() {
+  const droplets = await db.select().from(schema.servers).where(eq(schema.servers.kind, 'droplet')).orderBy(schema.servers.name)
+  return Promise.all(droplets.map(async (s) => ({id: s.id, name: s.name, blocked: await helperBlocker(s)})))
+}
+
+/** The cloud server picked to run a dump or restore, checked; throws `make(message)` when it can't. */
+export async function pickedHelper(id: string, make: (message: string) => Error) {
+  const [s] = await db.select().from(schema.servers).where(eq(schema.servers.id, id))
+  if (!s) throw make('That server is no longer on the dashboard')
+  const blocked = await helperBlocker(s)
+  if (blocked) throw make(`${s.name} can't run it: ${blocked}`)
+  return s
+}
+
+/** A client on a local machine has a cloud server (picked when moving) dump and fill the cluster for it. */
+export const moveNeedsHelper = (server: {kind: string} | null | undefined) => server?.kind === 'local'
 
 /** Why the client's database can't move to `target` right now, or null. Checked before the task starts and inside it. */
 export async function dbMoveBlocker(deploymentId: string, target: DbMoveTarget) {
@@ -113,17 +131,16 @@ export async function dbMoveBlocker(deploymentId: string, target: DbMoveTarget) 
     return `Moving a database off ${d.server.name} needs agent ${LOCAL_CONTAINER_DB_SINCE} or later there`
   if (from.kind === 'local' && (d.server.inventory?.databases ?? []).some((x) => x.database === from.database && x.windows))
     return "The database is on Windows' own Postgres; moving it from there isn't supported yet"
-  if (d.server.kind === 'local' && !(await cloudHelper()))
-    return 'A cloud server has to dump and fill the cluster for a client on a local machine: none with Docker set up is connected with nothing running'
   if (d.server.kind !== 'local' && (compareVersions(agent, BACKUP_AGENT_SINCE) < 0 || compareVersions(agent, RESTORE_AGENT_SINCE) < 0))
     return `Moving a database needs agent ${RESTORE_AGENT_SINCE} or later on ${d.server.name}`
   return null
 }
 
-export async function moveDatabase(job: Job, deploymentId: string, target: DbMoveTarget, by: string) {
+export async function moveDatabase(job: Job, deploymentId: string, target: DbMoveTarget, by: string, helperId: string | null) {
   const blocked = await dbMoveBlocker(deploymentId, target)
   if (blocked) throw new JobError(blocked)
   const d = await loadDeployment(deploymentId)
+  if (moveNeedsHelper(d.server) && !helperId) throw new JobError('Pick the cloud server that dumps and fills the cluster for it')
   const code = d.client.codename
   const from = (await placeOf(d))!
   const apis = d.components.filter((c) => c.component.kind === 'api' && c.link.version)
@@ -143,7 +160,7 @@ export async function moveDatabase(job: Job, deploymentId: string, target: DbMov
       ? {DB2_HOST: cluster!.host, DB2_PORT: String(cluster!.port), DB2_DATABASE: name, DB2_USERNAME: name, DB2_PASSWORD: password, DB2_SSL: 'true'}
       : {DB2_HOST: '127.0.0.1', DB2_PORT: String(to.port), DB2_DATABASE: name, DB2_USERNAME: name, DB2_PASSWORD: password, DB2_SSL: 'false'}
   // A cluster is dumped and filled from a cloud server: the client's own, or another for a client on a local machine.
-  const helper = d.server.kind === 'local' && (from.kind === 'cluster' || to.kind === 'cluster') ? await cloudHelper() : null
+  const helper = moveNeedsHelper(d.server) && helperId ? await pickedHelper(helperId, (m) => new JobError(m)) : null
   const clusterRunner = helper ?? d.server
 
   // The deployment's own database settings before the move, to put back if it fails.

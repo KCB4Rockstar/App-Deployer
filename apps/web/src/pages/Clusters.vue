@@ -7,6 +7,7 @@ import ClusterUsage from '@/components/ClusterUsage.vue'
 import DatabaseMoveDialog from '@/components/DatabaseMoveDialog.vue'
 import BackupList from '@/components/BackupList.vue'
 import TaskModal from '@/components/TaskModal.vue'
+import HelperServerPicker from '@/components/HelperServerPicker.vue'
 import RangeSwitch from '@/components/RangeSwitch.vue'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, bytes} from '@/lib/format'
@@ -88,14 +89,23 @@ const dbBackups = useQuery({
 const backingUp = ref<{clusterId: string; database: string; codename: string | null} | null>(null)
 const backupOpen = computed({get: () => !!backingUp.value, set: (v) => !v && (backingUp.value = null)})
 const backupWhy = ref('')
+const backupServer = ref('')
+// Only a database no client uses needs a server picked; a client's is backed up on its own server.
+const helpers = useQuery({
+  queryKey: ['clusters.helpers'],
+  queryFn: () => trpc.clusters.helpers.query(),
+  enabled: computed(() => !!backingUp.value && !backingUp.value.codename),
+})
 function askBackup(clusterId: string, d: {name: string; client: {codename: string} | null}) {
   backingUp.value = {clusterId, database: d.name, codename: d.client?.codename ?? null}
   backupWhy.value = ''
+  backupServer.value = ''
   backupNow.reset()
+  if (!d.client) helpers.refetch()
 }
 const openTaskId = ref<string | null>(null)
 const backupNow = useMutation({
-  mutationFn: () => trpc.clusters.backup.mutate({id: backingUp.value!.clusterId, database: backingUp.value!.database, description: backupWhy.value.trim()}),
+  mutationFn: () => trpc.clusters.backup.mutate({id: backingUp.value!.clusterId, database: backingUp.value!.database, description: backupWhy.value.trim(), ...(backingUp.value!.codename ? {} : {serverId: backupServer.value})}),
   onSuccess: (r) => {
     backingUp.value = null
     qc.invalidateQueries({queryKey: ['backups.list']})
@@ -244,12 +254,19 @@ const remove = useMutation({
   <Modal
     v-model:open="backupOpen"
     :title="`Back up ${backingUp?.database}`"
-    :description="backingUp?.codename ? `It's ${backingUp.codename}'s database, so it's backed up as the client's and listed on its page too. Say why this backup is being made.` : 'No client uses it, so the cluster admin dumps it from a free cloud server into the backup bucket. Say why this backup is being made.'"
+    :description="backingUp?.codename ? `It's ${backingUp.codename}'s database, so it's backed up as the client's and listed on its page too. Say why this backup is being made.` : 'No client uses it, so the cluster admin dumps it into the backup bucket from the cloud server you pick. Say why this backup is being made.'"
   >
     <form @submit.prevent="backupNow.mutate()">
+      <HelperServerPicker
+        v-if="backingUp && !backingUp.codename"
+        v-model="backupServer"
+        :servers="helpers.data.value"
+        :loading="helpers.isFetching.value && !helpers.data.value"
+        label="Run it from"
+      />
       <Input v-model="backupWhy" placeholder="e.g. Before dropping the old copy" autocomplete="off" maxlength="500" />
       <div class="mt-3 flex gap-2">
-        <Button type="submit" :disabled="backupWhy.trim().length < 3" :loading="backupNow.isPending.value">Back up now</Button>
+        <Button type="submit" :disabled="backupWhy.trim().length < 3 || (!backingUp?.codename && !backupServer)" :loading="backupNow.isPending.value">Back up now</Button>
         <Button type="button" variant="ghost" @click="backingUp = null">Cancel</Button>
       </div>
       <p v-if="backupNow.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(backupNow.error.value) }}</p>

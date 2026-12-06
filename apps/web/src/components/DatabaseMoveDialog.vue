@@ -8,6 +8,7 @@ import {trpc, errorMessage} from '@/lib/trpc'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
+import HelperServerPicker from '@/components/HelperServerPicker.vue'
 
 const props = defineProps<{deploymentId: string; codename: string}>()
 const open = defineModel<boolean>('open', {required: true})
@@ -15,6 +16,7 @@ const emit = defineEmits<{started: [r: {taskId: string}]}>()
 
 const picked = ref('')
 const confirm = ref('')
+const helperId = ref('')
 const q = useQuery({
   queryKey: computed(() => ['deployments.dbMoveTargets', props.deploymentId]),
   queryFn: () => trpc.deployments.dbMoveTargets.query({id: props.deploymentId}),
@@ -24,7 +26,7 @@ const target = computed(() => q.data.value?.targets.find((t) => t.key === picked
 const current = computed(() => q.data.value?.targets.find((t) => t.current) ?? null)
 
 const move = useMutation({
-  mutationFn: () => trpc.deployments.moveDatabase.mutate({id: props.deploymentId, target: target.value!.target, confirm: confirm.value}),
+  mutationFn: () => trpc.deployments.moveDatabase.mutate({id: props.deploymentId, target: target.value!.target, confirm: confirm.value, ...(helperId.value ? {helperId: helperId.value} : {})}),
   onSuccess: (r) => {
     open.value = false
     emit('started', r)
@@ -36,6 +38,7 @@ watch(
     if (!o) return
     picked.value = ''
     confirm.value = ''
+    helperId.value = ''
     move.reset()
     q.refetch()
   },
@@ -72,12 +75,18 @@ watch(
       <li v-if="q.data.value && !q.data.value.targets.some((t) => !t.current)" class="text-sm text-fg-muted">There's nowhere else to move it: add another cluster first.</li>
     </ul>
     <template v-if="target">
+      <HelperServerPicker
+        v-if="q.data.value?.helpers"
+        v-model="helperId"
+        :servers="q.data.value.helpers"
+        label="Cloud server that dumps and fills the cluster (so the site's internet only carries the compressed dump)"
+      />
       <p class="mb-2 text-sm">Type <span class="font-mono">{{ codename }}</span> to move its database to {{ target.name }}.</p>
       <Input v-model="confirm" mono autocomplete="off" />
     </template>
     <p v-if="move.error.value" class="mt-3 text-sm text-bad">{{ errorMessage(move.error.value) }}</p>
     <div class="mt-4 flex gap-2">
-      <Button :disabled="!target || confirm !== codename" :loading="move.isPending.value" @click="move.mutate()">
+      <Button :disabled="!target || confirm !== codename || (!!q.data.value?.helpers && !helperId)" :loading="move.isPending.value" @click="move.mutate()">
         <Database class="size-4" />Move to {{ target?.name ?? '…' }}
       </Button>
       <Button variant="ghost" @click="open = false">Cancel</Button>
