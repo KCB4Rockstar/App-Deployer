@@ -1,7 +1,8 @@
 # VEC Deploy
 
 The dashboard that deploys, updates and monitors VEC Core client deployments. The design is in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); where everything lives on a server's disk is in
+[docs/SERVER-LAYOUT.md](docs/SERVER-LAYOUT.md).
 
 **Status: Phase 1 (read-only fleet view).** Sign-in, servers with the agent, DB clusters, provider accounts, DNS
 zones, and a client list discovered from DNS + nginx + pm2. Nothing on the servers, the clusters or DNS is changed.
