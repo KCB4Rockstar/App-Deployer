@@ -1,8 +1,9 @@
-// Releases of the components' repos, made the way they were made by hand: one commit that sets "version" in
-// package.json (and package-lock.json) to X.Y.Z, then a tag vX.Y.Z on it. The tag is what the repo's image workflow
-// (.github/workflows/image.yml) builds, checks and publishes, so a release is only offered from a branch that has
-// that workflow. Everything goes through the GitHub token in Settings → Deploy → Release notes, which then needs
-// write access to the repos' contents.
+// Releases of the components' repos: a tag vX.Y.Z on the default branch's latest commit. The tag is what the repo's
+// image workflow (.github/workflows/image.yml) builds, checks and publishes, and it is the version (the image keeps it
+// as VEC_VERSION); nothing is committed for a release, so master never has a commit dev lacks. A repo whose workflow
+// still checks the tag against package.json (from before tag-only releases) gets the old release instead: one commit
+// setting "version" in package.json and package-lock.json, tagged. Everything goes through the GitHub token in
+// Settings → Deploy → Release notes, which then needs write access to the repos' contents.
 import {eq, sql} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {github, githubToken} from './changes.ts'
@@ -81,8 +82,9 @@ export async function repoRelease(c: typeof schema.components.$inferSelect, toke
   const canPush = repo.body.permissions?.push ?? null
 
   // Releases are cut from the default branch (master), which has to carry the image workflow.
-  const wf = await gh(`/repos/${r}/contents/.github/workflows/image.yml?ref=${encodeURIComponent(repo.body.default_branch)}`, token)
+  const wf = await gh<{content?: string}>(`/repos/${r}/contents/.github/workflows/image.yml?ref=${encodeURIComponent(repo.body.default_branch)}`, token)
   const branch: string | null = wf.status === 200 ? repo.body.default_branch : null
+  const tagOnly = branch ? tagOnlyWorkflow(wf.body?.content) : true
 
   const tags = await gh<{name: string}[]>(`/repos/${r}/tags?per_page=100`, token)
   const versions = (tags.body ?? []).map((t) => t.name.match(SEMVER)).filter((m) => m).map((m) => `${m![1]}.${m![2]}.${m![3]}`)
@@ -102,13 +104,17 @@ export async function repoRelease(c: typeof schema.components.$inferSelect, toke
     compareUrl: null as string | null,
     suggest: null as {bump: Bump; why: string} | null,
     blocked: null as string | null,
+    /** A release is only a tag (no version commit). */
+    tagOnly,
   }
   if (!branch) {
     out.blocked = `${r}'s ${repo.body.default_branch} branch has no .github/workflows/image.yml, so a tag wouldn't build an image.`
     return out
   }
-  const pkg = await gh<{content: string}>(`/repos/${r}/contents/package.json?ref=${encodeURIComponent(branch)}`, token)
-  if (pkg.body?.content) out.packageVersion = (JSON.parse(Buffer.from(pkg.body.content, 'base64').toString('utf8')) as {version?: string}).version ?? null
+  if (!tagOnly) {
+    const pkg = await gh<{content: string}>(`/repos/${r}/contents/package.json?ref=${encodeURIComponent(branch)}`, token)
+    if (pkg.body?.content) out.packageVersion = (JSON.parse(Buffer.from(pkg.body.content, 'base64').toString('utf8')) as {version?: string}).version ?? null
+  }
 
   if (latest) {
     const cmpRes = await gh<{
@@ -136,7 +142,16 @@ export async function repoRelease(c: typeof schema.components.$inferSelect, toke
   return out
 }
 
-/** The version a release would get: after the newest of the last tag and the branch's package.json. */
+/**
+ * Whether an image workflow takes its version from the tag alone. The older ones refuse a tag that doesn't match
+ * package.json, so their releases still need the version commit.
+ */
+export function tagOnlyWorkflow(base64: string | undefined) {
+  if (!base64) return false
+  return !Buffer.from(base64, 'base64').toString('utf8').includes("require('./package.json').version")
+}
+
+/** The version a release would get: after the newest of the last tag and (older workflows) the branch's package.json. */
 export function releaseBase(r: {latest: string | null; packageVersion: string | null}) {
   const vs = [r.latest, r.packageVersion].filter((v): v is string => !!v && SEMVER.test(v))
   return vs.sort(cmp).at(-1) ?? '0.0.0'
@@ -153,8 +168,9 @@ export function setVersion(text: string, version: string, lock: boolean) {
 }
 
 /**
- * Makes the release commit on the branch (only if nothing landed on it meanwhile: never a force push), tags it
- * vX.Y.Z and publishes a GitHub release with the notes. Returns the release's address.
+ * Tags the branch's latest commit vX.Y.Z (only if nothing landed on it meanwhile) and publishes a GitHub release with
+ * the notes. For an older workflow it first makes the version commit on the branch (never a force push) and tags that.
+ * Returns the release's address.
  */
 export async function createRelease(r: string, branch: string, expectHead: string, version: string, title: string, notes: string, token: string) {
   const ref = await gh<{object: {sha: string}}>(`/repos/${r}/git/ref/heads/${encodeURIComponent(branch)}`, token)
@@ -164,6 +180,24 @@ export async function createRelease(r: string, branch: string, expectHead: strin
   const exists = await gh(`/repos/${r}/git/ref/tags/${encodeURIComponent(`v${version}`)}`, token)
   if (exists.status === 200) throw new Error(`The tag v${version} already exists in ${r}`)
 
+  const wf = await gh<{content?: string}>(`/repos/${r}/contents/.github/workflows/image.yml?ref=${head}`, token)
+  if (wf.status !== 200) throw ghError(`Reading ${branch}'s image workflow`, wf.status, wf.body)
+  const tagged = tagOnlyWorkflow(wf.body?.content) ? head : await versionCommit(r, branch, head, version, title, token)
+
+  releasedAt.set(r, Date.now())
+  buildCache.delete(r)
+  const tag = await gh(`/repos/${r}/git/refs`, token, {method: 'POST', body: {ref: `refs/tags/v${version}`, sha: tagged}})
+  if (tag.status !== 201) throw ghError(`Tagging v${version}${tagged === head ? '' : ` (the release commit is on ${branch}; tag it by hand)`}`, tag.status, tag.body)
+  const rel = await gh<{html_url: string}>(`/repos/${r}/releases`, token, {
+    method: 'POST',
+    body: {tag_name: `v${version}`, name: `${version}: ${title}`, body: notes},
+  })
+  if (rel.status !== 201 || !rel.body) throw ghError(`Publishing the release notes (v${version} is tagged and building)`, rel.status, rel.body)
+  return {url: rel.body.html_url, sha: tagged.slice(0, 7)}
+}
+
+/** The older release: a commit on the branch setting the version in package.json and package-lock.json. Its sha. */
+async function versionCommit(r: string, branch: string, head: string, version: string, title: string, token: string) {
   const commit = await gh<{tree: {sha: string}}>(`/repos/${r}/git/commits/${head}`, token)
   if (!commit.body) throw ghError('Reading the branch head', commit.status, commit.body)
   const tree = []
@@ -186,16 +220,7 @@ export async function createRelease(r: string, branch: string, expectHead: strin
   if (newCommit.status !== 201 || !newCommit.body) throw ghError('Making the release commit', newCommit.status, newCommit.body)
   const moved = await gh(`/repos/${r}/git/refs/heads/${encodeURIComponent(branch)}`, token, {method: 'PATCH', body: {sha: newCommit.body.sha, force: false}})
   if (moved.status !== 200) throw ghError(`Adding the release commit to ${branch}`, moved.status, moved.body)
-  releasedAt.set(r, Date.now())
-  buildCache.delete(r)
-  const tag = await gh(`/repos/${r}/git/refs`, token, {method: 'POST', body: {ref: `refs/tags/v${version}`, sha: newCommit.body.sha}})
-  if (tag.status !== 201) throw ghError(`Tagging v${version} (the release commit is on ${branch}; tag it by hand)`, tag.status, tag.body)
-  const rel = await gh<{html_url: string}>(`/repos/${r}/releases`, token, {
-    method: 'POST',
-    body: {tag_name: `v${version}`, name: `${version}: ${title}`, body: notes},
-  })
-  if (rel.status !== 201 || !rel.body) throw ghError(`Publishing the release notes (v${version} is tagged and building)`, rel.status, rel.body)
-  return {url: rel.body.html_url, sha: newCommit.body.sha.slice(0, 7)}
+  return newCommit.body.sha
 }
 
 export type Build = {

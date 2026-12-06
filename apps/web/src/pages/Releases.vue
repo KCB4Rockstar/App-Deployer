@@ -97,7 +97,7 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
 <template>
   <PageHeader
     title="Releases"
-    description="What has landed in each repo since its last release, and making the next one: a commit that sets the version in package.json, then the tag vX.Y.Z, which the repo's image workflow builds, checks and publishes. Rollouts then take it to clients."
+    description="What has landed in each repo since its last release, and making the next one: the tag vX.Y.Z on the branch's latest commit, which the repo's image workflow builds, checks and publishes. Nothing is committed for a release. Rollouts then take it to clients."
   >
     <Button variant="secondary" :loading="q.isFetching.value" @click="reload"><RefreshCw class="size-4" />Check again</Button>
   </PageHeader>
@@ -133,7 +133,7 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
         <p v-if="r.error" class="text-bad">{{ r.error }}</p>
         <p v-if="'blocked' in r && r.blocked" class="text-warn">{{ r.blocked }}</p>
         <p v-if="'canPush' in r && r.canPush === false" class="text-xs text-warn">The token can read {{ r.repo }} but not write to it, so releasing is off.</p>
-        <p v-if="'packageVersion' in r && r.packageVersion && r.latest && r.packageVersion !== r.latest" class="text-xs text-fg-muted">
+        <p v-if="'packageVersion' in r && !r.tagOnly && r.packageVersion && r.latest && r.packageVersion !== r.latest" class="text-xs text-fg-muted">
           package.json on {{ r.branch }} says {{ r.packageVersion }}; the last tag is v{{ r.latest }}.
         </p>
         <p v-if="r.running.length" class="text-xs text-fg-muted">
@@ -215,8 +215,16 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
           <Input v-model="form.requires" mono placeholder="0.9.2" />
         </Field>
         <p class="text-xs text-fg-muted">
-          This commits the version bump to <span class="font-mono">{{ releasing.branch }}</span> of {{ releasing.repo }} (only if nothing else landed meanwhile), tags it
-          <span class="font-mono">v{{ version }}</span> and publishes the release on GitHub. A tag can't be taken back once the image is published.
+          <template v-if="releasing.tagOnly">
+            This tags the latest commit on <span class="font-mono">{{ releasing.branch }}</span> of {{ releasing.repo }} <span class="font-mono">v{{ version }}</span> (only if
+            nothing else landed meanwhile) and publishes the release on GitHub. Nothing is committed. A tag can't be taken back once the image is published.
+          </template>
+          <template v-else>
+            {{ releasing.branch }}'s image workflow still checks the tag against package.json, so this commits the version bump to
+            <span class="font-mono">{{ releasing.branch }}</span> of {{ releasing.repo }} (only if nothing else landed meanwhile), tags it
+            <span class="font-mono">v{{ version }}</span> and publishes the release on GitHub. Merge dev into master to release with a tag only. A tag can't be taken
+            back once the image is published.
+          </template>
         </p>
         <Field :label="`Type ${version} to confirm`">
           <Input v-model="form.confirm" mono autocomplete="off" />
