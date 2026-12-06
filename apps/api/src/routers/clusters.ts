@@ -212,7 +212,7 @@ export const clustersRouter = router({
       if (!runner)
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
-          message: `No cloud server is free to run the backup: it needs a connected one with agent ${BACKUP_AGENT_SINCE} or later and nothing else running. Try again in a moment.`,
+          message: `No cloud server is free to run the backup: it needs a connected one with Docker set up, agent ${BACKUP_AGENT_SINCE} or later and nothing else running. Try again in a moment.`,
         })
       const r = await startJob(
         {serverId: runner.id, deploymentId: null, kind: 'backup', args: {clusterBackup: {cluster: c.name, database: input.database}} as never, requestedBy: ctx.user.label},

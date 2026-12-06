@@ -68,12 +68,14 @@ function localPort(server: Server) {
 
 /**
  * The cloud server that dumps and fills clusters for a client on a local machine (so the site's internet only carries
- * the compressed dump): a connected droplet with a recent enough agent and nothing running, or null.
+ * the compressed dump): a connected droplet with Docker set up (pg_dump and pg_restore run in a postgres container), a
+ * recent enough agent and nothing running, or null. A pm2-only droplet has no Docker and can't be one.
  */
 export async function cloudHelper() {
   const droplets = await db.select().from(schema.servers).where(eq(schema.servers.kind, 'droplet')).orderBy(schema.servers.name)
   for (const s of droplets) {
     if (!isConnected(s.id)) continue
+    if (s.inventory?.setup?.find((c) => c.step === 'docker')?.state !== 'done') continue
     if (compareVersions(s.agentVersion ?? '0', BACKUP_AGENT_SINCE) < 0 || compareVersions(s.agentVersion ?? '0', RESTORE_AGENT_SINCE) < 0) continue
     if (await serverBusy(s.id)) continue
     return s
@@ -112,7 +114,7 @@ export async function dbMoveBlocker(deploymentId: string, target: DbMoveTarget) 
   if (from.kind === 'local' && (d.server.inventory?.databases ?? []).some((x) => x.database === from.database && x.windows))
     return "The database is on Windows' own Postgres; moving it from there isn't supported yet"
   if (d.server.kind === 'local' && !(await cloudHelper()))
-    return 'A cloud server has to dump and fill the cluster for a client on a local machine: none is connected with nothing running'
+    return 'A cloud server has to dump and fill the cluster for a client on a local machine: none with Docker set up is connected with nothing running'
   if (d.server.kind !== 'local' && (compareVersions(agent, BACKUP_AGENT_SINCE) < 0 || compareVersions(agent, RESTORE_AGENT_SINCE) < 0))
     return `Moving a database needs agent ${RESTORE_AGENT_SINCE} or later on ${d.server.name}`
   return null
