@@ -215,7 +215,7 @@ export const clustersRouter = router({
           message: `No cloud server is free to run the backup: it needs a connected one with Docker set up, agent ${BACKUP_AGENT_SINCE} or later and nothing else running. Try again in a moment.`,
         })
       const r = await startJob(
-        {serverId: runner.id, deploymentId: null, kind: 'backup', args: {clusterBackup: {cluster: c.name, database: input.database}} as never, requestedBy: ctx.user.label},
+        {serverId: runner.id, deploymentId: null, kind: 'backup', args: {clusterBackup: {cluster: c.name, clusterId: input.id, database: input.database}} as never, requestedBy: ctx.user.label},
         async (job) => {
           await backupClusterDatabase(job, input.id, input.database, ctx.user.label, input.description, runner)
         },
