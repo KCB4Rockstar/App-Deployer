@@ -6,6 +6,7 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   ListPartsCommand,
   PutObjectCommand,
   S3Client,
@@ -114,4 +115,17 @@ export function downloadUrl(t: BackupTarget, bucket: string, key: string, expire
 /** Deletes one backup file from the bucket. Deleting a file that's already gone succeeds. */
 export async function deleteObject(t: BackupTarget, bucket: string, key: string) {
   await spacesClient(t).send(new DeleteObjectCommand({Bucket: bucket, Key: key}))
+}
+
+/** Every file under the backup prefix, as the bucket has it (not as the dashboard recorded it). */
+export async function listObjects(t: BackupTarget) {
+  const s3 = spacesClient(t)
+  const out: {key: string; size: number; lastModified: Date | null}[] = []
+  let token: string | undefined
+  do {
+    const r = await s3.send(new ListObjectsV2Command({Bucket: t.bucket, Prefix: `${t.prefix}/`, ContinuationToken: token}))
+    for (const o of r.Contents ?? []) if (o.Key) out.push({key: o.Key, size: o.Size ?? 0, lastModified: o.LastModified ?? null})
+    token = r.IsTruncated ? r.NextContinuationToken : undefined
+  } while (token)
+  return out
 }

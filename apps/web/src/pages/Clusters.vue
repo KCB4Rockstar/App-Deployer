@@ -2,12 +2,14 @@
 import {computed, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {useRouter} from 'vue-router'
-import {Plus, ChevronRight, Database} from 'lucide-vue-next'
+import {Plus, ChevronRight, Database, Archive, HardDriveDownload} from 'lucide-vue-next'
 import ClusterUsage from '@/components/ClusterUsage.vue'
 import DatabaseMoveDialog from '@/components/DatabaseMoveDialog.vue'
+import BackupList from '@/components/BackupList.vue'
+import TaskModal from '@/components/TaskModal.vue'
 import RangeSwitch from '@/components/RangeSwitch.vue'
 import {trpc, errorMessage} from '@/lib/trpc'
-import {bytes} from '@/lib/format'
+import {ago, bytes} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
@@ -73,6 +75,38 @@ function moveStarted(r: {taskId: string}) {
   const codename = moving.value?.codename
   moving.value = null
   if (codename) router.push({name: 'client', params: {codename}, query: {task: r.taskId}})
+}
+
+// ---- backups of one database: its list, and backing it up now (as its client's if it has one)
+const listing = ref<{clusterId: string; database: string} | null>(null)
+const listOpen = computed({get: () => !!listing.value, set: (v) => !v && (listing.value = null)})
+const dbBackups = useQuery({
+  queryKey: computed(() => ['backups.list', 'db', listing.value?.clusterId, listing.value?.database]),
+  queryFn: () => trpc.backups.list.query({clusterId: listing.value!.clusterId, database: listing.value!.database}),
+  enabled: computed(() => !!listing.value),
+})
+const backingUp = ref<{clusterId: string; database: string; codename: string | null} | null>(null)
+const backupOpen = computed({get: () => !!backingUp.value, set: (v) => !v && (backingUp.value = null)})
+const backupWhy = ref('')
+function askBackup(clusterId: string, d: {name: string; client: {codename: string} | null}) {
+  backingUp.value = {clusterId, database: d.name, codename: d.client?.codename ?? null}
+  backupWhy.value = ''
+  backupNow.reset()
+}
+const openTaskId = ref<string | null>(null)
+const backupNow = useMutation({
+  mutationFn: () => trpc.clusters.backup.mutate({id: backingUp.value!.clusterId, database: backingUp.value!.database, description: backupWhy.value.trim()}),
+  onSuccess: (r) => {
+    backingUp.value = null
+    qc.invalidateQueries({queryKey: ['backups.list']})
+    // A client's backup shows on its page with the rest of its tasks; any other in the task window here.
+    if (r.codename) router.push({name: 'client', params: {codename: r.codename}, query: {task: r.taskId}})
+    else openTaskId.value = r.taskId
+  },
+})
+function backupFinished() {
+  qc.invalidateQueries({queryKey: ['clusters.inspect']})
+  qc.invalidateQueries({queryKey: ['backups.list']})
 }
 
 const remove = useMutation({
@@ -141,7 +175,19 @@ const remove = useMutation({
                   <RouterLink v-if="d.client" :to="{name: 'client', params: {codename: d.client.codename}}" class="underline">{{ d.client.codename }}</RouterLink>
                   <span v-else class="text-fg-muted">—</span>
                 </td>
-                <td class="py-1 text-right">
+                <td class="py-1 text-right whitespace-nowrap">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    :disabled="!d.backups.count"
+                    :title="d.backups.count ? `Last one ${ago(d.backups.last)}` : 'No backups of this database yet'"
+                    @click="listing = {clusterId: c.id, database: d.name}"
+                  >
+                    <Archive class="size-3.5" />Backups <span class="tabular text-fg-muted">{{ d.backups.count }}</span>
+                  </Button>
+                  <Button size="sm" variant="ghost" :title="d.client ? `Backs it up as ${d.client.codename}'s, like from its page` : 'Backs it up as the cluster admin, from a free cloud server'" @click="askBackup(c.id, d)">
+                    <HardDriveDownload class="size-3.5" />Back up
+                  </Button>
                   <Button v-if="d.client" size="sm" variant="secondary" @click="moving = d.client"><Database class="size-3.5" />Move</Button>
                 </td>
               </tr>
@@ -187,6 +233,30 @@ const remove = useMutation({
   </Modal>
 
   <DatabaseMoveDialog v-if="moving" v-model:open="moveOpen" :deployment-id="moving.deploymentId" :codename="moving.codename" @started="moveStarted" />
+
+  <Modal v-model:open="listOpen" :title="`Backups of ${listing?.database}`" description="Its backups in the bucket, newest first. Restore a client's from its own page." xwide>
+    <div class="-mx-5 -mb-5 border-t border-border">
+      <p v-if="dbBackups.isLoading.value" class="px-4 py-3 text-sm text-fg-muted">Loading…</p>
+      <BackupList v-else :backups="dbBackups.data.value ?? []" show-client />
+    </div>
+  </Modal>
+
+  <Modal
+    v-model:open="backupOpen"
+    :title="`Back up ${backingUp?.database}`"
+    :description="backingUp?.codename ? `It's ${backingUp.codename}'s database, so it's backed up as the client's and listed on its page too. Say why this backup is being made.` : 'No client uses it, so the cluster admin dumps it from a free cloud server into the backup bucket. Say why this backup is being made.'"
+  >
+    <form @submit.prevent="backupNow.mutate()">
+      <Input v-model="backupWhy" placeholder="e.g. Before dropping the old copy" autocomplete="off" maxlength="500" />
+      <div class="mt-3 flex gap-2">
+        <Button type="submit" :disabled="backupWhy.trim().length < 3" :loading="backupNow.isPending.value">Back up now</Button>
+        <Button type="button" variant="ghost" @click="backingUp = null">Cancel</Button>
+      </div>
+      <p v-if="backupNow.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(backupNow.error.value) }}</p>
+    </form>
+  </Modal>
+
+  <TaskModal v-model:task-id="openTaskId" @finished="backupFinished" />
 
   <Modal v-model:open="removeOpen" :title="`Remove ${removing?.name}?`" description="Removes it from the dashboard and deletes the stored password. The cluster and its databases are not touched.">
     <div class="flex justify-end gap-2">

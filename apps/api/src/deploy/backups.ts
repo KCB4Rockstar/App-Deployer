@@ -7,6 +7,7 @@ import {type Job, JobError} from './jobs.ts'
 import {deploymentEnv, loadDeployment} from './deployments.ts'
 import {abortUpload, backupTarget, downloadUrl, finishUpload, startUpload} from './spaces.ts'
 import {createRestoreCopy, dropDatabase, swapInCopy} from './postgres.ts'
+import {decryptSecret} from '../crypto.ts'
 
 export type BackupReason = (typeof schema.backups.$inferInsert)['reason']
 
@@ -74,46 +75,61 @@ export async function backupDeployment(
   if (excludeTableData.length && compareVersions(d.server.agentVersion ?? '0', '0.18.0') < 0)
     throw new JobError(`A light staging copy needs agent 0.18.0 or later on ${d.server.name}. Update it on the server's page.`)
   await job.log(`\n### Backup of ${d.deployment.databaseName} (${reason})`)
-  const key = `${target.prefix}/${code}/${code}-${stamp()}-${reason}.dump`
-  const [row] = await db
-    .insert(schema.backups)
-    .values({
+  return dumpToBucket(job, runner.id, {
+    key: `${target.prefix}/${code}/${code}-${stamp()}-${reason}.dump`,
+    row: {
       deploymentId,
       codename: code,
       databaseName: d.deployment.databaseName,
+      dbClusterId: d.deployment.dbClusterId,
+      clusterName: await clusterName(d.deployment.dbClusterId),
       reason,
       description,
       restoreOf,
-      bucket: target.bucket,
-      objectKey: key,
-      taskId: job.taskId,
       requestedBy: by,
-    })
+    },
+    spec: {
+      code,
+      host: env.DB2_HOST!,
+      port: Number(env.DB2_PORT),
+      database: env.DB2_DATABASE!,
+      username: env.DB2_USERNAME!,
+      password: env.DB2_PASSWORD!,
+      ssl: env.DB2_SSL !== 'false',
+      ...(excludeTableData.length ? {excludeTableData} : {}),
+    },
+  })
+}
+
+async function clusterName(id: string) {
+  const [c] = await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, id))
+  return c?.name ?? null
+}
+
+type DumpSpec = {code: string; host: string; port: number; database: string; username: string; password: string; ssl: boolean; excludeTableData?: string[]}
+
+/**
+ * Runs pg_dump on `runnerId` and streams it into the bucket at `key`, recorded as a row in `backups` (marked failed,
+ * and the job failed, if anything goes wrong).
+ */
+async function dumpToBucket(
+  job: Job,
+  runnerId: string,
+  o: {key: string; row: Omit<typeof schema.backups.$inferInsert, 'bucket' | 'objectKey' | 'taskId'>; spec: DumpSpec},
+) {
+  const target = await backupTarget()
+  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  const key = o.key
+  const [row] = await db
+    .insert(schema.backups)
+    .values({...o.row, bucket: target.bucket, objectKey: key, taskId: job.taskId})
     .returning({id: schema.backups.id})
   const backupId = row!.id
   await job.log(`Destination: ${target.bucket}/${key} (${target.region})`)
 
   const {uploadId, urls} = await startUpload(target, key, MAX_PARTS, UPLOAD_HOURS * 3600)
   try {
-    await job.agentOn(
-      runner.id,
-      'backupDatabase',
-      {
-        backupDatabase: {
-          code,
-          host: env.DB2_HOST!,
-          port: Number(env.DB2_PORT),
-          database: env.DB2_DATABASE!,
-          username: env.DB2_USERNAME!,
-          password: env.DB2_PASSWORD!,
-          ssl: env.DB2_SSL !== 'false',
-          partSize: PART_SIZE,
-          partUrls: urls,
-          ...(excludeTableData.length ? {excludeTableData} : {}),
-        },
-      },
-      UPLOAD_HOURS * 3600_000,
-    )
+    await job.agentOn(runnerId, 'backupDatabase', {backupDatabase: {...o.spec, partSize: PART_SIZE, partUrls: urls}}, UPLOAD_HOURS * 3600_000)
     const size = await finishUpload(target, key, uploadId)
     await db
       .update(schema.backups)
@@ -129,6 +145,65 @@ export async function backupDeployment(
       .where(eq(schema.backups.id, backupId))
     throw new JobError(`Backup failed: ${(e as Error).message}`)
   }
+}
+
+/** What the agent accepts as a database name to dump (its reDBName). */
+export const DUMPABLE_DB_NAME = /^[a-z_][a-z0-9_]{0,62}$/
+
+/**
+ * Backs up a cluster database that no client uses, as the cluster's admin user, from `runner` (a cloud server). The
+ * admin has to be able to read every table; one it can't (owned by a user it isn't a member of) is named up front
+ * instead of pg_dump failing part way.
+ */
+export async function backupClusterDatabase(
+  job: Job,
+  clusterId: string,
+  database: string,
+  by: string,
+  description: string,
+  runner: {id: string; name: string},
+) {
+  const [c] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
+  if (!c) throw new JobError('That cluster is no longer on the dashboard')
+  if (!DUMPABLE_DB_NAME.test(database))
+    throw new JobError(`${database} isn't a name backups can handle (lower-case letters, digits and _ only)`)
+  const target = await backupTarget()
+  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  await job.log(`## Backup of ${database} on ${c.name} (no client uses it)\nRun from ${runner.name} as ${c.adminUser}.`)
+  const {connect} = await import('../routers/clusters.ts')
+  const client = await connect(clusterId, database)
+  try {
+    const r = await client.query<{name: string; owner: string}>(`
+      select n.nspname || '.' || c.relname as name, pg_get_userbyid(c.relowner) as owner
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where c.relkind in ('r', 'p', 'S', 'm') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_toast%'
+        and not has_table_privilege(c.oid, 'SELECT')`)
+    if (r.rows.length) {
+      const owners = [...new Set(r.rows.map((x) => x.owner))].join(', ')
+      const some = r.rows.slice(0, 3).map((x) => x.name).join(', ')
+      throw new JobError(
+        `${c.adminUser} can't read ${r.rows.length} of the tables in ${database} (owned by ${owners}; ${some}…). Grant ${c.adminUser} membership of ${owners} on the cluster, then try again.`,
+      )
+    }
+  } finally {
+    await client.end().catch(() => {})
+  }
+  const slug = c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'cluster'
+  // The agent names its pg_dump container after this.
+  const code = ('db-' + database.replace(/_/g, '-')).slice(0, 31).replace(/-+$/, '')
+  return dumpToBucket(job, runner.id, {
+    key: `${target.prefix}/_databases/${slug}/${database}-${stamp()}-manual.dump`,
+    row: {deploymentId: null, codename: null, databaseName: database, dbClusterId: c.id, clusterName: c.name, reason: 'manual', description, requestedBy: by},
+    spec: {
+      code: /^[a-z][a-z0-9-]{1,30}$/.test(code) ? code : 'db-backup',
+      host: c.host,
+      port: c.port,
+      database,
+      username: c.adminUser,
+      password: decryptSecret(c.adminPasswordEnc),
+      ssl: c.sslMode !== 'disable',
+    },
+  })
 }
 
 /** "2 Dec 2026, 16:30:55 UTC": how a backup is named in logs and descriptions. */

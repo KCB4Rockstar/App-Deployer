@@ -70,7 +70,7 @@ function localPort(server: Server) {
  * The cloud server that dumps and fills clusters for a client on a local machine (so the site's internet only carries
  * the compressed dump): a connected droplet with a recent enough agent and nothing running, or null.
  */
-async function cloudHelper() {
+export async function cloudHelper() {
   const droplets = await db.select().from(schema.servers).where(eq(schema.servers.kind, 'droplet')).orderBy(schema.servers.name)
   for (const s of droplets) {
     if (!isConnected(s.id)) continue

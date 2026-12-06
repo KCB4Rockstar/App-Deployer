@@ -272,13 +272,17 @@ export const backupStatus = pgEnum('backup_status', ['running', 'succeeded', 'fa
 
 /**
  * A database backup (pg_dump custom format) stored in the Spaces bucket from Settings → Deploy. Kept when its
- * deployment is deleted, so the codename and database name are copied in.
+ * deployment is deleted, so the codename and database name are copied in. A backup of a cluster database that no
+ * client uses (made from the DB clusters page) has no codename.
  */
 export const backups = pgTable('backups', {
   id: id(),
   deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
-  codename: text('codename').notNull(),
+  codename: text('codename'),
   databaseName: text('database_name').notNull(),
+  /** The cluster the database was on, and its name copied in (null for backups made before this was recorded). */
+  dbClusterId: uuid('db_cluster_id').references(() => dbClusters.id, {onDelete: 'set null'}),
+  clusterName: text('cluster_name'),
   reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-staging', 'pre-cutover', 'pre-update', 'pre-move', 'nightly']}).notNull(),
   /** Why it was made: typed by whoever asked for a manual backup, written by the dashboard for automatic ones. */
   description: text('description'),

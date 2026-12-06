@@ -43,6 +43,10 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
     case 'removeDeployment':
       return `Back up and remove ${a.removeDeployment?.code ?? 'deployment'}`
     case 'backup':
+      if ((a as {clusterBackup?: {cluster: string; database: string}}).clusterBackup) {
+        const c = (a as {clusterBackup: {cluster: string; database: string}}).clusterBackup
+        return `Back up ${c.database} on ${c.cluster}`
+      }
       return (a as {nightly?: unknown}).nightly ? 'Nightly backup' : 'Back up the database'
     case 'migration':
       return 'Migration step (staging, switch over or back)'

@@ -3,7 +3,8 @@ import {DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, Dia
 import {X} from 'lucide-vue-next'
 
 const open = defineModel<boolean>('open', {required: true})
-defineProps<{title: string; description?: string; wide?: boolean}>()
+/** `wide` for forms with more in them; `xwide` for a table. */
+defineProps<{title: string; description?: string; wide?: boolean; xwide?: boolean}>()
 </script>
 
 <template>
@@ -13,7 +14,7 @@ defineProps<{title: string; description?: string; wide?: boolean}>()
       <DialogContent
         :class="[
           'fixed top-[12vh] left-1/2 z-50 max-h-[76vh] w-[calc(100vw-2rem)] -translate-x-1/2 overflow-y-auto rounded-lg border border-border bg-panel p-5 shadow-xl',
-          wide ? 'max-w-2xl' : 'max-w-md',
+          xwide ? 'max-w-5xl' : wide ? 'max-w-2xl' : 'max-w-md',
         ]"
       >
         <div class="mb-4 flex items-start justify-between gap-4">

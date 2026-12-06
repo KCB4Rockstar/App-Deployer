@@ -183,6 +183,8 @@ export const deploymentsRouter = router({
           .from(schema.deploymentComponents)
           .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
           .where(inArray(schema.deploymentComponents.deploymentId, rows.map((r) => r.id)))
+          // The same order on every row: the components' own order (Backend, Admin, …), as everywhere else.
+          .orderBy(schema.components.sort, schema.components.name)
       : []
     return rows.map(({inventory, ...r}) => ({
       ...r,

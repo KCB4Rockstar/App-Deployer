@@ -6,6 +6,7 @@ import {useMutation, useQueryClient} from '@tanstack/vue-query'
 import {Download, History, Search, Trash2} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {bytes, dateTime} from '@/lib/format'
+import {backupTrigger} from '@/lib/backups'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
@@ -13,7 +14,7 @@ import Modal from '@/components/ui/Modal.vue'
 
 type Backup = {
   id: string
-  codename: string
+  codename: string | null
   deploymentId: string | null
   databaseName: string
   reason: string
@@ -35,17 +36,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{started: [r: {taskId: string}]}>()
 
-const TRIGGERS: Record<string, string> = {
-  manual: 'Manual',
-  'pre-delete': 'Before delete',
-  'pre-restore': 'Before restore',
-  'pre-staging': 'For staging',
-  'pre-cutover': 'Before cutover',
-  'pre-update': 'Before update',
-  'pre-move': 'Before moving server',
-  nightly: 'Nightly',
-}
-const trigger = (r: string) => TRIGGERS[r] ?? r
+const trigger = backupTrigger
 
 /** A pre-restore backup names the backup that was restored, in this browser's time zone like the rest of the table. */
 function describe(b: Backup) {
@@ -159,7 +150,8 @@ const restore = useMutation({
           </td>
           <td class="px-3 py-2 font-mono text-xs whitespace-nowrap" :title="new Date(b.createdAt).toISOString()">{{ dateTime(b.createdAt) }}</td>
           <td v-if="showClient" class="px-3 py-2 whitespace-nowrap">
-            {{ b.codename }}<span v-if="!b.deploymentId" class="ml-1 text-xs text-fg-muted">(deleted)</span>
+            <template v-if="b.codename">{{ b.codename }}<span v-if="!b.deploymentId" class="ml-1 text-xs text-fg-muted">(deleted)</span></template>
+            <span v-else class="text-fg-muted" :title="`${b.databaseName}, which no client uses`">no client</span>
           </td>
           <td class="px-3 py-2 whitespace-nowrap">{{ trigger(b.reason) }}</td>
           <td class="min-w-48 px-3 py-2 break-words">{{ describe(b) ?? '—' }}</td>

@@ -1,11 +1,16 @@
 import {z} from 'zod'
-import {eq} from 'drizzle-orm'
+import {and, eq, ne, sql} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import pg from 'pg'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret, encryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
+import {startJob} from '../deploy/jobs.ts'
+import {backupTarget} from '../deploy/spaces.ts'
+import {BACKUP_AGENT_SINCE, DUMPABLE_DB_NAME, backupClusterDatabase} from '../deploy/backups.ts'
+import {cloudHelper} from '../deploy/dbmoves.ts'
+import {startClientBackup} from './backups.ts'
 
 const ClusterInput = z.object({
   name: z.string().min(1),
@@ -149,6 +154,24 @@ export const clustersRouter = router({
           .where(eq(schema.deployments.dbClusterId, input.id)),
       ])
       const byName = new Map(owners.filter((o) => o.databaseName).map((o) => [o.databaseName!, {deploymentId: o.deploymentId, codename: o.codename}]))
+      // How many backups each database has: recorded against this cluster, or its client's own from before that.
+      const counts = await db
+        .select({
+          database: schema.backups.databaseName,
+          deploymentId: schema.backups.deploymentId,
+          clusterId: schema.backups.dbClusterId,
+          n: sql<number>`count(*)::int`,
+          last: sql<string | null>`max(${schema.backups.createdAt})`,
+        })
+        .from(schema.backups)
+        .where(ne(schema.backups.status, 'failed'))
+        .groupBy(schema.backups.databaseName, schema.backups.deploymentId, schema.backups.dbClusterId)
+      const backupsOf = (name: string) => {
+        const owner = byName.get(name)
+        const mine = counts.filter((c) => c.database === name && (c.clusterId === input.id || (!!owner && c.deploymentId === owner.deploymentId)))
+        const last = mine.map((c) => c.last).filter(Boolean).sort().pop() ?? null
+        return {count: mine.reduce((n, c) => n + c.n, 0), last}
+      }
       return {
         version: version.rows[0]?.v ?? '',
         connections: slots,
@@ -158,10 +181,46 @@ export const clustersRouter = router({
           sizeBytes: Number(r.size),
           connections: Number(r.connections),
           client: byName.get(r.name) ?? null,
+          backups: backupsOf(r.name),
         })),
       }
     } finally {
       await client.end().catch(() => {})
     }
   }),
+
+  /**
+   * Backs up one of the cluster's databases now. A client's database is backed up as the client's (the same as from
+   * its page, listed there too); any other is dumped as the cluster's admin from a free cloud server.
+   */
+  backup: protectedProcedure
+    .input(z.object({id: z.string().uuid(), database: z.string().min(1).max(63), description: z.string().trim().min(3, 'Say why this backup is being made').max(500)}))
+    .mutation(async ({ctx, input}) => {
+      const [owner] = await db
+        .select({deploymentId: schema.deployments.id, codename: schema.clients.codename})
+        .from(schema.deployments)
+        .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+        .where(and(eq(schema.deployments.dbClusterId, input.id), eq(schema.deployments.databaseName, input.database)))
+      if (owner) return {...(await startClientBackup(ctx.user, ctx.ip ?? null, owner.deploymentId, input.description)), codename: owner.codename}
+
+      const [c] = await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, input.id))
+      if (!c) throw new TRPCError({code: 'NOT_FOUND', message: 'No such cluster'})
+      if (!(await backupTarget())) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket in Settings → Deploy → Backups first'})
+      if (!DUMPABLE_DB_NAME.test(input.database))
+        throw new TRPCError({code: 'BAD_REQUEST', message: `${input.database} isn't a name backups can handle (lower-case letters, digits and _ only)`})
+      const runner = await cloudHelper()
+      if (!runner)
+        throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: `No cloud server is free to run the backup: it needs a connected one with agent ${BACKUP_AGENT_SINCE} or later and nothing else running. Try again in a moment.`,
+        })
+      const r = await startJob(
+        {serverId: runner.id, deploymentId: null, kind: 'backup', args: {clusterBackup: {cluster: c.name, database: input.database}} as never, requestedBy: ctx.user.label},
+        async (job) => {
+          await backupClusterDatabase(job, input.id, input.database, ctx.user.label, input.description, runner)
+        },
+      )
+      await audit(ctx.user, 'cluster.backup', `cluster:${input.id}`, {database: input.database, task: r.taskId, description: input.description}, ctx.ip)
+      return {...r, codename: null}
+    }),
 })
