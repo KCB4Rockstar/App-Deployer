@@ -14,6 +14,12 @@ export const KNOWN_SHARED: {key: string; secret: boolean; about: string}[] = [
   {key: 'ACCESS_KEY_ID', secret: true, about: 'Spaces/S3 access key.'},
   {key: 'SECRET_ACCESS_KEY', secret: true, about: 'Spaces/S3 secret key.'},
   {key: 'OPENAI_API_KEY', secret: true, about: 'Used by AI features.'},
+  {key: 'ECOM_ENRICH_ENABLED', secret: false, about: 'Content Studio (AI product descriptions, photos and brand logos for the online store): "true" turns it on. Needs Node 18+ in the backend image.'},
+  {key: 'ANTHROPIC_API_KEY', secret: true, about: 'Claude API key Content Studio uses.'},
+  {key: 'ECOM_AI_MODEL', secret: false, about: 'Claude model Content Studio uses (the backend defaults to claude-opus-5-5).'},
+  {key: 'ECOM_AI_WEB_SEARCH_COST', secret: false, about: 'USD per web search, for Content Studio\'s spend against its monthly budget (the backend defaults to 0.01).'},
+  {key: 'ECOM_AI_PRICE_IN', secret: false, about: 'USD per million input tokens, for a model the backend has no price for.'},
+  {key: 'ECOM_AI_PRICE_OUT', secret: false, about: 'USD per million output tokens, for a model the backend has no price for.'},
 ]
 
 /** Keys the dashboard sets per deployment; a shared value can't override them. */
