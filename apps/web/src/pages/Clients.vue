@@ -56,6 +56,31 @@ const newOpen = ref(false)
 const errCounts = useQuery({queryKey: ['errors.byClient'], queryFn: () => trpc.errors.byClient.query(), refetchInterval: 60_000})
 const errs = computed(() => errCounts.data.value ?? {})
 const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'bad' : s === 'stopped' ? 'neutral' : 'warn')
+
+// The dashboard's clients, by server: a filter for one server, and a heading per server, each sorted by name.
+type Managed = NonNullable<typeof managed.data.value>[number]
+const NO_SERVER = '-'
+/** null = every server. */
+const managedServer = ref<string | null>(null)
+const byName = (a: {name: string}, b: {name: string}) => a.name.localeCompare(b.name, undefined, {sensitivity: 'base', numeric: true})
+const managedGroups = computed(() => {
+  const groups = new Map<string, {id: string; name: string; rows: Managed[]}>()
+  for (const m of managed.data.value ?? []) {
+    const id = m.serverId ?? NO_SERVER
+    const g = groups.get(id) ?? {id, name: m.serverName ?? 'No server', rows: []}
+    g.rows.push(m)
+    groups.set(id, g)
+  }
+  for (const g of groups.values()) g.rows.sort((a, b) => byName({name: a.displayName}, {name: b.displayName}))
+  return [...groups.values()].sort(byName)
+})
+const shownGroups = computed(() => managedGroups.value.filter((g) => !managedServer.value || g.id === managedServer.value))
+/** Where a client's database is: its cluster, or the local machine's own Postgres. */
+function dbPlace(m: Managed) {
+  if (m.clusterName) return {place: m.clusterName, database: m.databaseName}
+  if (m.serverKind === 'local' && m.databaseName) return {place: `${m.serverName ?? 'the machine'}'s own Postgres`, database: m.databaseName}
+  return null
+}
 </script>
 
 <template>
@@ -67,21 +92,54 @@ const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'ba
   <Card title="Deployed from the dashboard" class="mb-8" flush>
     <p v-if="managed.error.value" class="px-4 py-3 text-sm text-bad">{{ errorMessage(managed.error.value) }}</p>
     <p v-else-if="managed.data.value && !managed.data.value.length" class="px-4 py-3 text-sm text-fg-muted">None yet.</p>
-    <table v-else class="w-full text-sm">
-      <tbody>
-        <tr v-for="m in managed.data.value" :key="m.id" class="border-b border-border last:border-0 hover:bg-muted/60">
-          <td class="px-4 py-2.5">
-            <RouterLink :to="{name: 'client', params: {codename: m.codename}}" class="font-medium hover:underline">{{ m.displayName }}</RouterLink>
-            <span class="ml-2 font-mono text-xs text-fg-muted">{{ m.codename }}</span>
-          </td>
-          <td class="px-4 py-2.5"><Badge :tone="statusTone(m.status)">{{ m.status }}</Badge></td>
-          <td class="px-4 py-2.5 text-xs">
-            <span v-for="c in m.components" :key="c.key" class="mr-3">{{ c.name }} <span class="font-mono text-fg-muted">{{ c.version ?? '—' }}</span></span>
-          </td>
-          <td class="px-4 py-2.5 text-right text-xs text-fg-muted">{{ m.serverName }}</td>
-        </tr>
-      </tbody>
-    </table>
+    <template v-else-if="managed.data.value">
+      <div class="flex flex-wrap items-center gap-1.5 border-b border-border px-4 py-2.5">
+        <button type="button" :class="chip(!managedServer)" @click="managedServer = null">All servers</button>
+        <button v-for="g in managedGroups" :key="g.id" type="button" :class="chip(managedServer === g.id)" @click="managedServer = g.id">
+          {{ g.name }} <span class="opacity-70">{{ g.rows.length }}</span>
+        </button>
+        <span class="ml-auto text-xs text-fg-muted">{{ shownGroups.reduce((n, g) => n + g.rows.length, 0) }} of {{ managed.data.value.length }} clients</span>
+      </div>
+      <table class="w-full text-sm">
+        <thead class="text-left text-xs text-fg-muted">
+          <tr class="border-b border-border">
+            <th class="px-4 py-2 font-medium">Client</th>
+            <th class="px-4 py-2 font-medium">Status</th>
+            <th class="px-4 py-2 font-medium">Components</th>
+            <th class="px-4 py-2 font-medium">Server</th>
+            <th class="px-4 py-2 font-medium">Database</th>
+          </tr>
+        </thead>
+        <tbody v-for="g in shownGroups" :key="g.id">
+          <tr class="border-b border-border bg-muted/40">
+            <th colspan="5" class="px-4 py-1.5 text-left text-xs font-semibold">
+              {{ g.name }} <span class="font-normal text-fg-muted">· {{ g.rows.length }} {{ g.rows.length === 1 ? 'client' : 'clients' }}</span>
+            </th>
+          </tr>
+          <tr v-for="m in g.rows" :key="m.id" class="border-b border-border hover:bg-muted/60">
+            <td class="px-4 py-2.5">
+              <RouterLink :to="{name: 'client', params: {codename: m.codename}}" class="font-medium hover:underline">{{ m.displayName }}</RouterLink>
+              <span class="ml-2 font-mono text-xs text-fg-muted">{{ m.codename }}</span>
+            </td>
+            <td class="px-4 py-2.5"><Badge :tone="statusTone(m.status)">{{ m.status }}</Badge></td>
+            <td class="px-4 py-2.5 text-xs">
+              <span v-for="c in m.components" :key="c.key" class="mr-3">{{ c.name }} <span class="font-mono text-fg-muted">{{ c.version ?? '—' }}</span></span>
+            </td>
+            <td class="px-4 py-2.5 text-xs">
+              <RouterLink v-if="m.serverId" :to="{name: 'server', params: {id: m.serverId}}" class="hover:underline">{{ m.serverName }}</RouterLink>
+              <span v-else class="text-fg-muted">—</span>
+            </td>
+            <td class="px-4 py-2.5 text-xs">
+              <template v-if="dbPlace(m)">
+                {{ dbPlace(m)!.place }}
+                <div v-if="dbPlace(m)!.database" class="font-mono text-fg-muted">{{ dbPlace(m)!.database }}</div>
+              </template>
+              <span v-else class="text-fg-muted">—</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
   </Card>
 
   <PageHeader

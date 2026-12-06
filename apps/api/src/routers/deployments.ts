@@ -157,13 +157,19 @@ export const deploymentsRouter = router({
         displayName: schema.clients.displayName,
         serverId: schema.servers.id,
         serverName: schema.servers.name,
+        serverKind: schema.servers.kind,
         inventory: schema.servers.inventory,
+        // Where its database is: a cluster, or (no cluster, on a local server) that machine's own Postgres.
+        databaseName: schema.deployments.databaseName,
+        clusterId: schema.dbClusters.id,
+        clusterName: schema.dbClusters.name,
         createdAt: schema.deployments.createdAt,
       })
       .from(schema.deployments)
       .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
       .leftJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
-      .orderBy(schema.clients.codename)
+      .leftJoin(schema.dbClusters, eq(schema.dbClusters.id, schema.deployments.dbClusterId))
+      .orderBy(schema.clients.displayName)
     const comps = rows.length
       ? await db
           .select({
