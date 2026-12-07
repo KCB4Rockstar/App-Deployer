@@ -19,6 +19,7 @@ import Empty from '@/components/ui/Empty.vue'
 import Modal from '@/components/ui/Modal.vue'
 import Field from '@/components/ui/Field.vue'
 import Input from '@/components/ui/Input.vue'
+import ProviderAccountTabs from '@/components/ProviderAccountTabs.vue'
 
 const qc = useQueryClient()
 const clusters = useQuery({queryKey: ['clusters.list'], queryFn: () => trpc.clusters.list.query()})
@@ -37,7 +38,12 @@ const blank = () => ({name: '', host: '', port: 25060, database: 'defaultdb', ad
 const form = ref(blank())
 watch(adding, (v) => v && (form.value = blank()))
 const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query(), enabled: adding})
-const doProvider = computed(() => providers.data.value?.find((p) => p.kind === 'digitalocean' && p.hasToken))
+const accountId = ref('')
+const doProvider = computed(() => providers.data.value?.find((p) => p.id === accountId.value))
+// A cluster picked from one account isn't kept when another account is shown.
+watch(accountId, () => {
+  if (form.value.externalId) form.value = blank()
+})
 const doDbs = useQuery({
   queryKey: computed(() => ['providers.databases', doProvider.value?.id]),
   queryFn: () => trpc.providers.databases.query({id: doProvider.value!.id}),
@@ -257,6 +263,9 @@ const remove = useMutation({
 
   <Modal v-model:open="adding" title="Add a DB cluster" wide>
     <form class="space-y-4" @submit.prevent="create.mutate()">
+      <ProviderAccountTabs v-model="accountId" :providers="providers.data.value" />
+      <p v-if="doDbs.error.value" class="text-xs text-bad">{{ errorMessage(doDbs.error.value) }}</p>
+      <p v-else-if="doDbs.data.value && !doDbs.data.value.length" class="text-xs text-fg-muted">{{ doProvider?.name }} has no PostgreSQL clusters.</p>
       <div v-if="doDbs.data.value?.length" class="space-y-1.5">
         <p class="text-xs font-medium text-fg-muted">Pick a managed database from {{ doProvider?.name }}</p>
         <div class="rounded-md border border-border">

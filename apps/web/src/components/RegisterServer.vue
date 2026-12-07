@@ -8,12 +8,14 @@ import Input from '@/components/ui/Input.vue'
 import Field from '@/components/ui/Field.vue'
 import CopyBlock from '@/components/ui/CopyBlock.vue'
 import Badge from '@/components/ui/Badge.vue'
+import ProviderAccountTabs from '@/components/ProviderAccountTabs.vue'
 
 const open = defineModel<boolean>('open', {required: true})
 const emit = defineEmits<{registered: []}>()
 
 const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query(), enabled: open})
-const doProvider = computed(() => providers.data.value?.find((p) => p.kind === 'digitalocean' && p.hasToken))
+const accountId = ref('')
+const doProvider = computed(() => providers.data.value?.find((p) => p.id === accountId.value))
 const kind = ref<'droplet' | 'local'>('droplet')
 const droplets = useQuery({
   queryKey: computed(() => ['providers.droplets', doProvider.value?.id]),
@@ -35,6 +37,10 @@ watch(open, (v) => {
   }
 })
 
+// A droplet picked from one account isn't kept when another account is shown.
+watch(accountId, () => {
+  if (form.value.externalId) form.value = {...form.value, name: '', publicIp: '', externalId: '', region: ''}
+})
 function pick(d: {id: string; name: string; publicIp: string | null; region: string}) {
   form.value = {...form.value, name: d.name, publicIp: d.publicIp ?? '', externalId: d.id, region: d.region}
 }
@@ -106,6 +112,7 @@ const tab = 'rounded-md px-3 py-1.5 text-sm'
       </div>
 
       <template v-if="kind === 'droplet'">
+        <ProviderAccountTabs v-model="accountId" :providers="providers.data.value" />
         <div v-if="droplets.data.value?.length" class="space-y-1.5">
           <p class="text-xs font-medium text-fg-muted">Pick a droplet from {{ doProvider?.name }}</p>
           <div class="max-h-48 overflow-y-auto rounded-md border border-border">
@@ -130,6 +137,8 @@ const tab = 'rounded-md px-3 py-1.5 text-sm'
           </div>
         </div>
         <p v-else-if="droplets.isLoading.value" class="text-xs text-fg-muted">Loading droplets…</p>
+        <p v-else-if="droplets.error.value" class="text-xs text-bad">{{ errorMessage(droplets.error.value) }}</p>
+        <p v-else-if="droplets.data.value" class="text-xs text-fg-muted">{{ doProvider?.name }} has no droplets.</p>
       </template>
       <p v-else class="text-sm text-fg-muted">
         A machine at the client's premises, behind their router. It's reached only through the tunnel, so it needs no public IP or DNS records. Ubuntu or
