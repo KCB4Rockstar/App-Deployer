@@ -109,7 +109,7 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
 
     <Card
       title="GitHub token"
-      description="Optional. A GitHub token for the component repos. With read-only Contents access it lists the commits between two versions before a deploy or rollback. The Releases page also needs Contents: read and write, to commit the version bump and tag the release, and Actions: read, to show the image builds."
+      description="Optional. A GitHub token for the component repos. With read-only Contents access it lists the commits between two versions before a deploy or rollback. The Releases page also needs Contents: read and write, to tag the release and publish its notes, and Actions: read, to show the image builds."
     >
       <template v-if="q.data.value">
         <div v-if="q.data.value.releaseNotes.hasToken && !editingGh" class="flex flex-wrap items-center gap-3 text-sm">
