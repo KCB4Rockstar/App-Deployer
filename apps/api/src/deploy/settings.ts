@@ -45,6 +45,31 @@ export const MANAGED_KEYS = new Set([
 
 export const ENV_KEY = /^[A-Z][A-Z0-9_]{0,63}$/
 
+/**
+ * Why a region setting's value isn't one the backend can use (an IANA time zone, a locale, a currency code), or
+ * null when it's fine or the key isn't one of them. The backend would fall back to Trinidad's quietly otherwise.
+ */
+export function regionValueProblem(key: string, value: string): string | null {
+  const v = value.trim()
+  if (key === 'VEC_TIMEZONE') {
+    try {
+      new Intl.DateTimeFormat('en-US', {timeZone: v})
+      return v ? null : 'Pick a time zone'
+    } catch {
+      return `${value} isn't a time zone (use a name such as America/Port_of_Spain)`
+    }
+  }
+  if (key === 'VEC_LOCALE') {
+    try {
+      if (v && Intl.DateTimeFormat.supportedLocalesOf([v]).length) return null
+    } catch {}
+    return `${value} isn't a locale (use one such as en-TT)`
+  }
+  if (key === 'VEC_CURRENCY')
+    return Intl.supportedValuesOf('currency').includes(v) ? null : `${value} isn't a currency code (use one such as TTD)`
+  return null
+}
+
 export async function sharedEnv(): Promise<Record<string, string>> {
   const rows = await db.select().from(schema.sharedSettings).where(eq(schema.sharedSettings.scope, 'env'))
   return Object.fromEntries(rows.map((r) => [r.key, decryptSecret(r.valueEnc)]))

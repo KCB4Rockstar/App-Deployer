@@ -26,6 +26,8 @@ import DomainList from '@/components/DomainList.vue'
 import DnsPropagation from '@/components/DnsPropagation.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
+import SettingValueInput from '@/components/SettingValueInput.vue'
+import {isRegionKey, REGION_KEYS} from '@/lib/region'
 
 const props = defineProps<{codename: string}>()
 const route = useRoute()
@@ -183,7 +185,13 @@ const reveal = useMutation({
 })
 const editing = ref<{key: string; value: string; secret: boolean} | null>(null)
 const saveSetting = useMutation({
-  mutationFn: () => trpc.deployments.setSetting.mutate({id: d.data.value!.id, key: editing.value!.key.trim(), value: editing.value!.value, secret: editing.value!.secret}),
+  mutationFn: () =>
+    trpc.deployments.setSetting.mutate({
+      id: d.data.value!.id,
+      key: editing.value!.key.trim(),
+      value: editing.value!.value,
+      secret: isRegionKey(editing.value!.key) ? false : editing.value!.secret,
+    }),
   onSuccess: () => {
     delete revealed.value[editing.value!.key]
     editing.value = null
@@ -453,11 +461,14 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <table class="w-full min-w-[40rem] text-sm">
             <tbody>
               <tr v-if="editing" class="border-b border-border bg-muted/40">
-                <td class="px-4 py-2"><Input v-model="editing.key" placeholder="KEY_NAME" mono /></td>
-                <td class="px-4 py-2"><Input v-model="editing.value" :type="editing.secret ? 'password' : 'text'" autocomplete="new-password" mono /></td>
+                <td class="px-4 py-2">
+                  <Input v-model="editing.key" placeholder="KEY_NAME" mono list="region-setting-keys" />
+                  <datalist id="region-setting-keys"><option v-for="k in REGION_KEYS" :key="k" :value="k" /></datalist>
+                </td>
+                <td class="px-4 py-2"><SettingValueInput v-model="editing.value" :setting-key="editing.key" :secret="editing.secret" /></td>
                 <td class="space-x-1 px-4 py-2 text-right whitespace-nowrap">
-                  <label class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
-                  <Button size="sm" :disabled="!editing.key" :loading="saveSetting.isPending.value" @click="saveSetting.mutate()">Save</Button>
+                  <label v-if="!isRegionKey(editing.key)" class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
+                  <Button size="sm" :disabled="!editing.key || !editing.value" :loading="saveSetting.isPending.value" @click="saveSetting.mutate()">Save</Button>
                   <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
                 </td>
               </tr>

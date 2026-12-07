@@ -11,6 +11,8 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Field from '@/components/ui/Field.vue'
 import BackupSettings from '@/components/BackupSettings.vue'
+import SettingValueInput from '@/components/SettingValueInput.vue'
+import {isRegionKey} from '@/lib/region'
 
 const qc = useQueryClient()
 const q = useQuery({queryKey: ['deploySettings.get'], queryFn: () => trpc.deploySettings.get.query()})
@@ -52,7 +54,12 @@ const versions = useQuery({
 const editing = ref<{key: string; value: string; secret: boolean; isNew: boolean} | null>(null)
 const revealed = ref<Record<string, string>>({})
 const save = useMutation({
-  mutationFn: () => trpc.deploySettings.setShared.mutate({key: editing.value!.key.trim(), value: editing.value!.value, secret: editing.value!.secret}),
+  mutationFn: () =>
+    trpc.deploySettings.setShared.mutate({
+      key: editing.value!.key.trim(),
+      value: editing.value!.value,
+      secret: isRegionKey(editing.value!.key) ? false : editing.value!.secret,
+    }),
   onSuccess: () => {
     delete revealed.value[editing.value!.key]
     editing.value = null
@@ -145,9 +152,9 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
         <tbody>
           <tr v-if="editing?.isNew" class="border-b border-border">
             <td class="px-4 py-2"><Input v-model="editing.key" placeholder="KEY_NAME" mono /></td>
-            <td class="px-4 py-2"><Input v-model="editing.value" :type="editing.secret ? 'password' : 'text'" autocomplete="new-password" mono /></td>
+            <td class="px-4 py-2"><SettingValueInput v-model="editing.value" :setting-key="editing.key" :secret="editing.secret" /></td>
             <td class="space-x-1 px-4 py-2 text-right whitespace-nowrap">
-              <label class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
+              <label v-if="!isRegionKey(editing.key)" class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
               <Button size="sm" :loading="save.isPending.value" :disabled="!editing.key" @click="save.mutate()">Save</Button>
               <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
             </td>
@@ -158,9 +165,9 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
               <div v-if="row.about" class="mt-0.5 text-xs text-fg-muted">{{ row.about }}</div>
             </td>
             <template v-if="editing && !editing.isNew && editing.key === row.key">
-              <td class="px-4 py-2"><Input v-model="editing.value" :type="editing.secret ? 'password' : 'text'" autocomplete="new-password" mono /></td>
+              <td class="px-4 py-2"><SettingValueInput v-model="editing.value" :setting-key="editing.key" :secret="editing.secret" /></td>
               <td class="space-x-1 px-4 py-2 text-right whitespace-nowrap">
-                <label class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
+                <label v-if="!isRegionKey(editing.key)" class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
                 <Button size="sm" :loading="save.isPending.value" @click="save.mutate()">Save</Button>
                 <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
               </td>

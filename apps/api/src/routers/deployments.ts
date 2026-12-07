@@ -15,7 +15,7 @@ import {serverBusy} from '../agent/tasks.ts'
 import {moveBlocker, moveDeployment} from '../deploy/moves.ts'
 import {dbMoveBlocker, dbMovesOf, helperServers, moveDatabase, moveNeedsHelper, pickedHelper, placeName, type DbMoveTarget} from '../deploy/dbmoves.ts'
 import {switchBlocker, switchCandidates, switchDatabase} from '../deploy/clusterdbs.ts'
-import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, registryCredentials, sharedEnv} from '../deploy/settings.ts'
+import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, regionValueProblem, registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   addComponent,
   componentAction,
@@ -679,6 +679,8 @@ export const deploymentsRouter = router({
     .mutation(async ({ctx, input}) => {
       if (MANAGED_KEYS.has(input.key))
         throw new TRPCError({code: 'BAD_REQUEST', message: `${input.key} is managed by the dashboard`})
+      const problem = regionValueProblem(input.key, input.value)
+      if (problem) throw new TRPCError({code: 'BAD_REQUEST', message: problem})
       await setDeploymentSetting(input.id, input.key, input.value, input.secret, ctx.user.label)
       await audit(ctx.user, 'deployment.setting_set', `deployment:${input.id}`, {key: input.key, secret: input.secret}, ctx.ip)
     }),

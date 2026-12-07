@@ -8,7 +8,7 @@ import {audit} from '../audit.ts'
 import {BUCKET_NAME, KEY_PREFIX, SPACES_REGION, backupTarget, checkTarget} from '../deploy/spaces.ts'
 import {AUTO_KEEP_DEFAULT, AUTO_REASONS, autoKeep, automaticToPrune, nextDue, nightlyConfig, prune, pruneAutomatic, setAutoKeep, setNightlyConfig} from '../deploy/nightly.ts'
 import {github, versionChanges} from '../deploy/changes.ts'
-import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, listTags, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
+import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, listTags, regionValueProblem, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
 
 async function backendImage() {
   const [c] = await db.select({image: schema.components.image}).from(schema.components).where(eq(schema.components.key, 'backend'))
@@ -195,6 +195,8 @@ export const deploySettingsRouter = router({
     .mutation(async ({ctx, input}) => {
       if (MANAGED_KEYS.has(input.key))
         throw new TRPCError({code: 'BAD_REQUEST', message: `${input.key} is set per deployment by the dashboard`})
+      const problem = regionValueProblem(input.key, input.value)
+      if (problem) throw new TRPCError({code: 'BAD_REQUEST', message: problem})
       await setShared('env', input.key, input.value, input.secret, ctx.user.label)
       await audit(ctx.user, 'settings.shared_set', `setting:${input.key}`, {key: input.key, secret: input.secret}, ctx.ip)
     }),
