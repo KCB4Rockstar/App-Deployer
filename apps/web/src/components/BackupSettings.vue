@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // Settings → Deploy → Backups: the Spaces bucket database backups go to, and every backup (deleted clients too).
-import {computed, reactive, ref} from 'vue'
+import {computed, reactive, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {Lock} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
-import {ago} from '@/lib/format'
+import {ago, bytes} from '@/lib/format'
+import {backupTrigger} from '@/lib/backups'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
@@ -78,6 +79,36 @@ const saveNightly = useMutation({
     qc.invalidateQueries({queryKey: ['backups.list']})
   },
 })
+
+// ---- automatic backups (before updates, moves, restores...): the newest few per client are kept
+const autoEditing = ref(false)
+const autoKeepForm = ref(5)
+const autoKeepChecked = ref(5)
+let autoTimer: ReturnType<typeof setTimeout> | undefined
+watch(autoKeepForm, (v) => {
+  clearTimeout(autoTimer)
+  autoTimer = setTimeout(() => (autoKeepChecked.value = v), 300)
+})
+const autoValid = computed(() => Number.isInteger(autoKeepForm.value) && autoKeepForm.value >= 1 && autoKeepForm.value <= 100)
+const autoPreview = useQuery({
+  queryKey: computed(() => ['deploySettings.autoKeepPreview', autoKeepChecked.value]),
+  queryFn: () => trpc.deploySettings.autoKeepPreview.query({keep: autoKeepChecked.value}),
+  enabled: computed(() => autoEditing.value && Number.isInteger(autoKeepChecked.value) && autoKeepChecked.value >= 1 && autoKeepChecked.value <= 100),
+})
+const autoReasons = computed(() => (cfg.value?.autoReasons ?? []).map((r) => backupTrigger(r).toLowerCase()).join(', '))
+function editAuto() {
+  autoKeepForm.value = autoKeepChecked.value = cfg.value!.autoKeep ?? cfg.value!.autoKeepDefault
+  saveAuto.reset()
+  autoEditing.value = true
+}
+const saveAuto = useMutation({
+  mutationFn: () => trpc.deploySettings.setAutoKeep.mutate({keep: autoKeepForm.value}),
+  onSuccess: () => {
+    autoEditing.value = false
+    qc.invalidateQueries({queryKey: ['deploySettings.get']})
+    qc.invalidateQueries({queryKey: ['backups.list']})
+  },
+})
 </script>
 
 <template>
@@ -122,7 +153,7 @@ const saveNightly = useMutation({
   <Card
     v-if="q.data.value && configured"
     title="Nightly backups"
-    description="Every client with a database (unless its Nightly backups switch is off) and every database backed up on a local server (unless that server's Nightly switch is off) is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted; other backups are only deleted by hand."
+    description="Every client with a database (unless its Nightly backups switch is off) and every database on a local server (unless that server's Nightly switch is off) is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted."
   >
     <div v-if="!nightlyEditing" class="flex flex-wrap items-center gap-3 text-sm">
       <template v-if="cfg!.nightly.enabled">
@@ -137,27 +168,70 @@ const saveNightly = useMutation({
       </template>
       <Button size="sm" variant="secondary" class="ml-auto" @click="editNightly">Change</Button>
     </div>
-    <form v-else class="flex flex-wrap items-end gap-4 text-sm" @submit.prevent="saveNightly.mutate()">
-      <label class="flex items-center gap-2 pb-2"><input v-model="nightly.enabled" type="checkbox" />Back up every night</label>
-      <Field label="Starting at" :hint="zone">
-        <select v-model.number="nightly.hourLocal" class="h-9 rounded-md border border-border bg-panel px-2 text-sm" :disabled="!nightly.enabled">
-          <option v-for="h in 24" :key="h - 1" :value="h - 1">{{ hourLabel(h - 1) }}</option>
-        </select>
-      </Field>
-      <Field label="Keep for (days)">
-        <div class="w-24"><Input v-model.number="nightly.keepDays" type="number" min="1" max="365" :disabled="!nightly.enabled" /></div>
-      </Field>
-      <Field label="On local servers (days)" hint="dumps kept on the machine">
-        <div class="w-24"><Input v-model.number="nightly.localKeepDays" type="number" min="1" max="365" /></div>
-      </Field>
-      <div class="flex gap-2 pb-0.5">
+    <form v-else class="max-w-2xl space-y-4 text-sm" @submit.prevent="saveNightly.mutate()">
+      <label class="flex items-center gap-2 font-medium"><input v-model="nightly.enabled" type="checkbox" />Back up every night</label>
+      <div class="grid gap-4 sm:grid-cols-3">
+        <Field label="Starts at" :hint="zone">
+          <select v-model.number="nightly.hourLocal" class="h-9 w-full rounded-md border border-border bg-panel px-2 text-sm" :disabled="!nightly.enabled">
+            <option v-for="h in 24" :key="h - 1" :value="h - 1">{{ hourLabel(h - 1) }}</option>
+          </select>
+        </Field>
+        <Field label="Keep nightly backups" hint="days, in the bucket">
+          <Input v-model.number="nightly.keepDays" type="number" min="1" max="365" :disabled="!nightly.enabled" />
+        </Field>
+        <Field label="Keep dumps on local servers" hint="days, on the machine">
+          <Input v-model.number="nightly.localKeepDays" type="number" min="1" max="365" />
+        </Field>
+      </div>
+      <p class="text-xs text-fg-muted">
+        Backups start within six hours of this time; a client that fails is tried again the next night. Lowering the days deletes older nightly backups straight away.
+      </p>
+      <p v-if="saveNightly.error.value" class="text-sm text-bad">{{ errorMessage(saveNightly.error.value) }}</p>
+      <div class="flex gap-2">
         <Button type="submit" :loading="saveNightly.isPending.value" :disabled="!(nightly.keepDays >= 1) || !(nightly.localKeepDays >= 1)">Save</Button>
         <Button type="button" variant="ghost" @click="nightlyEditing = false">Cancel</Button>
       </div>
-      <p class="w-full text-xs text-fg-muted">
-        Backups start within six hours of this time; a client that fails is tried again the next night. Lowering the days deletes older nightly backups straight away.
-      </p>
-      <p v-if="saveNightly.error.value" class="w-full text-sm text-bad">{{ errorMessage(saveNightly.error.value) }}</p>
+    </form>
+  </Card>
+
+  <Card
+    v-if="q.data.value && configured"
+    title="Automatic backups"
+    :description="`The backups the dashboard makes on its own (${autoReasons}). Each client keeps its newest ones, all of these counted together; older ones are deleted. Nightly backups don't count towards this (they keep their own days), manual backups are only deleted by hand, and the copies taken for a migration's staging go when staging ends.`"
+  >
+    <div v-if="!autoEditing" class="flex flex-wrap items-center gap-3 text-sm">
+      <template v-if="cfg!.autoKeep">
+        <Badge tone="ok">on</Badge>
+        <span>Each client keeps its newest <strong>{{ cfg!.autoKeep }}</strong></span>
+      </template>
+      <template v-else>
+        <Badge tone="warn">no limit yet</Badge>
+        <span class="text-fg-muted">All automatic backups are kept until a limit is saved here; you'll see what it deletes first.</span>
+      </template>
+      <Button size="sm" :variant="cfg!.autoKeep ? 'secondary' : undefined" class="ml-auto" @click="editAuto">{{ cfg!.autoKeep ? 'Change' : 'Set a limit' }}</Button>
+    </div>
+    <form v-else class="max-w-2xl space-y-4 text-sm" @submit.prevent="saveAuto.mutate()">
+      <div class="grid gap-4 sm:grid-cols-3">
+        <Field label="Keep per client" hint="newest automatic backups">
+          <Input v-model.number="autoKeepForm" type="number" min="1" max="100" />
+        </Field>
+      </div>
+      <template v-if="autoValid">
+        <p v-if="autoPreview.isFetching.value && !autoPreview.data.value" class="text-xs text-fg-muted">Checking what this would delete…</p>
+        <p v-else-if="autoPreview.data.value?.count" class="rounded-md border border-bad/40 bg-bad/8 p-2 text-sm">
+          Saving deletes <strong>{{ autoPreview.data.value.count }}</strong> older automatic backup{{ autoPreview.data.value.count === 1 ? '' : 's' }}
+          ({{ bytes(autoPreview.data.value.bytes) }}) from the bucket for good, of {{ autoPreview.data.value.clients.join(', ') }}.
+        </p>
+        <p v-else-if="autoPreview.data.value" class="text-xs text-fg-muted">No client has more than this now, so nothing is deleted.</p>
+      </template>
+      <p v-else class="text-xs text-bad">Between 1 and 100.</p>
+      <p v-if="saveAuto.error.value" class="text-sm text-bad">{{ errorMessage(saveAuto.error.value) }}</p>
+      <div class="flex gap-2">
+        <Button type="submit" :variant="autoPreview.data.value?.count ? 'danger' : undefined" :loading="saveAuto.isPending.value" :disabled="!autoValid">
+          {{ autoPreview.data.value?.count ? `Save and delete ${autoPreview.data.value.count}` : 'Save' }}
+        </Button>
+        <Button type="button" variant="ghost" @click="autoEditing = false">Cancel</Button>
+      </div>
     </form>
   </Card>
 

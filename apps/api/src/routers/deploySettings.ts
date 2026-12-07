@@ -6,7 +6,7 @@ import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {BUCKET_NAME, KEY_PREFIX, SPACES_REGION, backupTarget, checkTarget} from '../deploy/spaces.ts'
-import {nextDue, nightlyConfig, prune, setNightlyConfig} from '../deploy/nightly.ts'
+import {AUTO_KEEP_DEFAULT, AUTO_REASONS, autoKeep, automaticToPrune, nextDue, nightlyConfig, prune, pruneAutomatic, setAutoKeep, setNightlyConfig} from '../deploy/nightly.ts'
 import {github, versionChanges} from '../deploy/changes.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, listTags, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
 
@@ -36,6 +36,10 @@ export const deploySettingsRouter = router({
         hasSecret: bk.some((r) => r.key === 'secretAccessKey'),
         updatedAt: bk.find((r) => r.key === 'secretAccessKey')?.updatedAt ?? null,
         nightly: await nightlyConfig().then((c) => ({...c, next: c.enabled ? nextDue(new Date(), c.hourUtc).toISOString() : null})),
+        /** Automatic backups (before an update, a move...) each client keeps; null until saved once. */
+        autoKeep: await autoKeep(),
+        autoKeepDefault: AUTO_KEEP_DEFAULT,
+        autoReasons: [...AUTO_REASONS],
       },
       registry: {
         username: (() => {
@@ -115,6 +119,22 @@ export const deploySettingsRouter = router({
       // A shorter keep applies straight away rather than at the next hourly check.
       if (input.enabled) await prune(input.keepDays)
     }),
+
+  /** What keeping `keep` automatic backups per client would delete now. */
+  autoKeepPreview: protectedProcedure.input(z.object({keep: z.number().int().min(1).max(100)})).query(async ({input}) => {
+    const rows = await automaticToPrune(input.keep)
+    const clients = new Set(rows.map((b) => b.codename ?? b.databaseName))
+    return {count: rows.length, bytes: rows.reduce((n, b) => n + (b.sizeBytes ?? 0), 0), clients: [...clients].sort()}
+  }),
+
+  /** Sets how many automatic backups each client keeps, and deletes the older ones straight away. */
+  setAutoKeep: protectedProcedure.input(z.object({keep: z.number().int().min(1).max(100)})).mutation(async ({ctx, input}) => {
+    if (!(await backupTarget())) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket first'})
+    await setAutoKeep(input.keep, ctx.user.label)
+    const r = await pruneAutomatic(input.keep)
+    await audit(ctx.user, 'settings.auto_backups', 'settings:backup', {keep: input.keep, deleted: r.deleted}, ctx.ip)
+    return r
+  }),
 
   /** Saves GHCR pull credentials after checking they can list the backend's tags. */
   setRegistry: protectedProcedure

@@ -1,6 +1,7 @@
 // Nightly backups: every client with a database is backed up once a day, after the hour set in Settings → Deploy →
-// Backups, and nightly backups older than the kept number of days are deleted. Other backups (manual, before an
-// update, before a delete...) are never deleted automatically.
+// Backups, and nightly backups older than the kept number of days are deleted. Automatic backups (before an update,
+// a move, a delete...) are kept to the newest few per client (pruneAutomatic below); manual ones are never deleted
+// automatically.
 //
 // A check runs every minute. Each server gets one backup at a time (servers run one task at a time anyway), so a
 // busy server just gets its turn a minute later. A client is tried once per night: a failure shows up in its
@@ -8,7 +9,7 @@
 //
 // Local servers' databases (localbackups.ts), on servers whose nightly backups are on, are done the same way. Their dumps on the
 // server are kept `localKeepDays`; their rows and off-site copies `keepDays`, like the clients' nightly backups.
-import {and, eq, gte, inArray, lt, sql} from 'drizzle-orm'
+import {and, desc, eq, gte, inArray, lt, sql} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {isConnected} from '../agent/hub.ts'
@@ -65,13 +66,19 @@ async function tick() {
   try {
     const cfg = await nightlyConfig()
     const target = await backupTarget()
-    if (!cfg.enabled || !target) return
+    if (!target) return
     const now = new Date()
     if (now.getTime() - lastPrune > 3600_000) {
       lastPrune = now.getTime()
-      await prune(cfg.keepDays)
-      await pruneLocal(Math.max(cfg.keepDays, cfg.localKeepDays))
+      // The limit on automatic backups applies whether nightly backups are on or not.
+      const keep = await autoKeep()
+      if (keep) await pruneAutomatic(keep)
+      if (cfg.enabled) {
+        await prune(cfg.keepDays)
+        await pruneLocal(Math.max(cfg.keepDays, cfg.localKeepDays))
+      }
     }
+    if (!cfg.enabled) return
     const due = lastDue(now, cfg.hourUtc)
     if (now.getTime() - due.getTime() > WINDOW_HOURS * 3600_000) return
 
@@ -150,6 +157,72 @@ export async function prune(keepDays: number) {
       console.error(`couldn't delete old nightly backup ${b.objectKey}:`, (e as Error).message)
     }
   }
+}
+
+// ---- automatic backups: the ones the dashboard makes before an update, a move, a restore, a cutover or a delete.
+// Each client keeps its newest `autoKeep` of them (all those reasons counted together); older ones are deleted, the
+// ones already there included. Nightly backups have their own days; manual ones are only deleted by hand; the copies
+// taken for a migration's staging are deleted when staging ends.
+
+export const AUTO_REASONS = ['pre-update', 'pre-move', 'pre-restore', 'pre-cutover', 'pre-delete'] as const
+export const AUTO_KEEP_DEFAULT = 5
+
+/** The saved limit, or null until it has been saved once: nothing is deleted before someone has seen what goes. */
+export async function autoKeep(): Promise<number | null> {
+  const [r] = await db
+    .select()
+    .from(schema.sharedSettings)
+    .where(and(eq(schema.sharedSettings.scope, 'backup'), eq(schema.sharedSettings.key, 'autoKeep')))
+  if (!r) return null
+  const n = Number(decryptSecret(r.valueEnc))
+  return Number.isInteger(n) && n >= 1 ? n : null
+}
+
+export async function setAutoKeep(n: number, by: string) {
+  await setShared('backup', 'autoKeep', String(n), false, by)
+}
+
+/**
+ * The automatic backups past the newest `keep` of each client: a client's backups are those of its deployment, or
+ * for a deleted client those with its codename and database name. A backup a running task names (being restored,
+ * say) is left alone.
+ */
+export async function automaticToPrune(keep: number) {
+  const rows = await db
+    .select()
+    .from(schema.backups)
+    .where(and(inArray(schema.backups.reason, [...AUTO_REASONS]), eq(schema.backups.status, 'succeeded')))
+    .orderBy(desc(schema.backups.createdAt))
+  const running = await db.select({args: schema.serverTasks.args}).from(schema.serverTasks).where(eq(schema.serverTasks.status, 'running'))
+  const inUse = JSON.stringify(running.map((t) => t.args))
+  const seen = new Map<string, number>()
+  const out: (typeof rows)[number][] = []
+  for (const b of rows) {
+    const key = b.deploymentId ?? `${b.codename ?? ''}|${b.databaseName}`
+    const n = (seen.get(key) ?? 0) + 1
+    seen.set(key, n)
+    if (n > keep && !inUse.includes(b.id)) out.push(b)
+  }
+  return out
+}
+
+/** Deletes the automatic backups past the newest `keep` of each client, from the bucket and the list. */
+export async function pruneAutomatic(keep: number) {
+  const target = await backupTarget()
+  if (!target || !(keep >= 1)) return {deleted: 0, bytes: 0}
+  let deleted = 0
+  let bytes = 0
+  for (const b of await automaticToPrune(keep)) {
+    try {
+      await deleteObject(target, b.bucket, b.objectKey)
+      await db.delete(schema.backups).where(eq(schema.backups.id, b.id))
+      deleted++
+      bytes += b.sizeBytes ?? 0
+    } catch (e) {
+      console.error(`couldn't delete old automatic backup ${b.objectKey}:`, (e as Error).message)
+    }
+  }
+  return {deleted, bytes}
 }
 
 /**
