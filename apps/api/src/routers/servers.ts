@@ -23,6 +23,8 @@ import {AGENT_CHANGES} from '../agent/changelog.ts'
 const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
 /** On local servers Docker waits until clients run there in containers, so it doesn't count as missing setup. */
 const LOCAL_AUTO_STEPS = new Set(['updates', 'swap', 'print'])
+/** Only for local servers (the agent reports them everywhere): a cloud server has its own Caddy and Meilisearch. */
+const LOCAL_ONLY_STEPS = new Set(['caddy-local', 'meilisearch-local', 'wsl-mirrored'])
 
 /**
  * The print service's libraries are for backends pm2 runs on the server itself (Linux's pm2: pm2 for Windows runs
@@ -36,7 +38,7 @@ function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet'
   if (!inventory?.setup) return null
   const print = printNeeded(inventory)
   return inventory.setup
-    .filter((c) => c.state === 'missing' && (kind === 'droplet' || LOCAL_AUTO_STEPS.has(c.step)) && (c.step !== 'print' || print))
+    .filter((c) => c.state === 'missing' && (kind === 'droplet' ? !LOCAL_ONLY_STEPS.has(c.step) : LOCAL_AUTO_STEPS.has(c.step)) && (c.step !== 'print' || print))
     .map((c) => c.step)
 }
 
@@ -219,6 +221,8 @@ export const serversRouter = router({
       const steps = input.steps ?? pendingSetup(row.inventory, row.kind)!
       if (row.kind === 'local' && steps.some((st) => !LOCAL_STEPS.has(st)))
         throw new TRPCError({code: 'BAD_REQUEST', message: "That's the cloud-server version; local servers get the local Caddy and Meilisearch"})
+      if (row.kind !== 'local' && steps.some((st) => LOCAL_ONLY_STEPS.has(st)))
+        throw new TRPCError({code: 'BAD_REQUEST', message: "That's the local-server version; cloud servers get Caddy and Meilisearch on their own"})
       if (!steps.length) throw new TRPCError({code: 'BAD_REQUEST', message: 'Nothing to set up'})
       for (const step of steps) {
         const c = checks.find((x) => x.step === step)

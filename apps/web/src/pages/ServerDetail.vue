@@ -101,7 +101,8 @@ const setupChecks = computed((): SetupCheck[] | undefined => {
   const withPrint = all.some((c) => c.step === 'print')
     ? all
     : [...all, {step: 'print' as const, state: 'blocked' as const, detail: 'Needs agent 0.17.0 or later. Update the agent first.'}]
-  if (s.value?.kind !== 'local') return withPrint
+  // The local-machine steps are reported everywhere, but a cloud server has its own Caddy and Meilisearch.
+  if (s.value?.kind !== 'local') return withPrint.filter((c) => !['caddy-local', 'meilisearch-local', 'wsl-mirrored'].includes(c.step))
   const checks = withPrint.filter((c) => LOCAL_STEPS.has(c.step))
   // Agents before 0.13.0 don't know the steps containers on a local machine need; show them waiting for the update.
   for (const step of ['caddy-local', 'meilisearch-local'] as const) {
