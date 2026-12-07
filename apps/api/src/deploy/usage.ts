@@ -141,6 +141,10 @@ export type ServerClientRow = ClientUsage & {
   pm2Name: string | null
   windows: boolean
   status: string
+  /** The database cluster its database is on; null for the server's own Postgres or when it isn't known. */
+  clusterId: string | null
+  /** Its database is the server's own Postgres. */
+  localDatabase: boolean
 }
 
 /** Every client on a server, the dashboard's and pm2's, with what each takes. */
@@ -162,6 +166,8 @@ export async function serverClients(server: Server): Promise<ServerClientRow[]> 
       pm2Name: null,
       windows: false,
       status: d.status,
+      clusterId: d.dbClusterId,
+      localDatabase: !d.dbClusterId && !!d.databaseName,
       memoryBytes: c.reported ? c.memoryBytes : null,
       diskBytes: c.diskBytes,
       databaseBytes: await databaseSize(server, d.dbClusterId, d.databaseName),
@@ -188,9 +194,11 @@ export async function serverClients(server: Server): Promise<ServerClientRow[]> 
     if (/^meil/i.test(p.name) || p.port === 7700 || /[\\/]pm2[\\/]lib[\\/]API[\\/]Serve\.js$/.test(p.script ?? '')) continue
     const dbInfo = inv?.databases?.find((d) => d.pm2Names.includes(p.name))
     let databaseBytes: number | null = null
+    let clusterId: string | null = null
     if (dbInfo?.onMachine) databaseBytes = dbInfo.sizeBytes
     else if (dbInfo) {
       const cluster = clusters.find((c) => c.host === dbInfo.host)
+      clusterId = cluster?.id ?? null
       if (cluster) databaseBytes = await databaseSize(server, cluster.id, dbInfo.database)
     }
     const m = migrations.find((x) => x.pm2Name === p.name)
@@ -201,6 +209,8 @@ export async function serverClients(server: Server): Promise<ServerClientRow[]> 
       kind: 'pm2',
       pm2Name: p.name,
       windows: !!p.windows,
+      clusterId,
+      localDatabase: !!dbInfo?.onMachine,
       status: m?.stage === 'live' ? `${p.status} · moved to containers` : p.status,
       memoryBytes: p.status === 'online' ? p.memoryBytes : 0,
       diskBytes: inv?.usage ? (inv.usage.pm2[p.name] ?? null) : null,

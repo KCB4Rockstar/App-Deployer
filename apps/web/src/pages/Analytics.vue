@@ -28,7 +28,7 @@ const serverGroups = computed(() => {
     <RangeSwitch v-model="hours" />
   </PageHeader>
 
-  <section class="mb-8" data-subsection="Clients">
+  <section class="mb-8">
     <ClientUsageTable :hours="hours" />
   </section>
 
