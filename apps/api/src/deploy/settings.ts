@@ -20,6 +20,9 @@ export const KNOWN_SHARED: {key: string; secret: boolean; about: string}[] = [
   {key: 'ECOM_AI_WEB_SEARCH_COST', secret: false, about: 'USD per web search, for Content Studio\'s spend against its monthly budget (the backend defaults to 0.01).'},
   {key: 'ECOM_AI_PRICE_IN', secret: false, about: 'USD per million input tokens, for a model the backend has no price for.'},
   {key: 'ECOM_AI_PRICE_OUT', secret: false, about: 'USD per million output tokens, for a model the backend has no price for.'},
+  {key: 'VEC_TIMEZONE', secret: false, about: "Time zone printouts, reports and receipts show times in (an IANA name: America/Port_of_Spain, America/Guyana). The backend defaults to America/Port_of_Spain. Set it on a client's own settings for one in another country."},
+  {key: 'VEC_LOCALE', secret: false, about: "How dates and money are written (en-TT: 07/12/2026; en-GY; en-US: 12/7/2026). The backend defaults to en-TT. Per client, like VEC_TIMEZONE."},
+  {key: 'VEC_CURRENCY', secret: false, about: "Currency amounts are formatted in (TTD, GYD, USD). The backend defaults to TTD. Per client, like VEC_TIMEZONE."},
 ]
 
 /** Keys the dashboard sets per deployment; a shared value can't override them. */
