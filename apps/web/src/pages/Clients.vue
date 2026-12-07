@@ -110,10 +110,14 @@ function dbPlace(m: Managed) {
             <th class="px-4 py-2 font-medium">Database</th>
           </tr>
         </thead>
-        <tbody v-for="g in shownGroups" :key="g.id">
-          <tr class="border-b border-border bg-muted/40">
-            <th colspan="5" class="px-4 py-1.5 text-left text-xs font-semibold">
-              {{ g.name }} <span class="font-normal text-fg-muted">· {{ g.rows.length }} {{ g.rows.length === 1 ? 'client' : 'clients' }}</span>
+        <tbody v-for="(g, gi) in shownGroups" :key="g.id">
+          <!-- Each server starts with a gap and a heading of its own, so where one server's clients end is plain. -->
+          <tr v-if="gi > 0" aria-hidden="true"><td colspan="5" class="h-5 border-b border-border bg-bg p-0"></td></tr>
+          <tr class="border-b border-border bg-muted">
+            <th colspan="5" class="px-4 py-2.5 text-left">
+              <RouterLink v-if="g.id !== NO_SERVER" :to="{name: 'server', params: {id: g.id}}" class="text-base font-semibold hover:underline">{{ g.name }}</RouterLink>
+              <span v-else class="text-base font-semibold">{{ g.name }}</span>
+              <span class="ml-2 text-xs font-normal text-fg-muted">{{ g.rows.length }} {{ g.rows.length === 1 ? 'client' : 'clients' }}</span>
             </th>
           </tr>
           <tr v-for="m in g.rows" :key="m.id" class="border-b border-border hover:bg-muted/60">
