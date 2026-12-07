@@ -127,25 +127,30 @@ const forbidden = (message: string) => (e: Error) => {
   throw / 403 /.test(e.message) ? new JobError(message) : e
 }
 
-export async function allowServerOnCluster(job: Job, clusterId: string, server: {externalId: string | null; publicIp: string | null; name: string}) {
+export async function allowServerOnCluster(
+  job: Job,
+  clusterId: string,
+  server: {externalId: string | null; publicIp: string | null; name: string; providerId?: string | null},
+) {
   const [cluster] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
   if (!cluster) throw new JobError('Cluster not found')
-  let providerId = cluster.providerId
-  if (!providerId) {
-    const [p] = await db.select().from(schema.providers).where(eq(schema.providers.kind, 'digitalocean'))
-    providerId = p?.id ?? null
-  }
-  if (!providerId) {
-    await job.log(`! No DigitalOcean account linked to ${cluster.name}; make sure ${server.name} is in its trusted sources`)
+  const found = await clusterAccount(cluster)
+  if (!found) {
+    await job.log(`! ${cluster.name} isn't in any DigitalOcean account linked here; make sure ${server.name} is in its trusted sources`)
     return
   }
-  const {token} = await providerToken(providerId)
-  const dbs = await digitalocean.databases(token)
-  const match = dbs.find((d) => d.connection.host === cluster.host || d.private_connection?.host === cluster.host)
-  if (!match) {
-    await job.log(`! ${cluster.name} isn't in the DigitalOcean account; make sure ${server.name} is in its trusted sources`)
-    return
+  const {token, match, providerId} = found
+  // A droplet can only be a trusted source of a cluster in its own DigitalOcean account; from another account it's
+  // added by its public IP.
+  let serverAccount = server.providerId
+  if (serverAccount === undefined && server.externalId) {
+    const [s] = await db.select({p: schema.servers.providerId}).from(schema.servers).where(eq(schema.servers.externalId, server.externalId))
+    serverAccount = s?.p ?? null
   }
+  // A droplet registered without an account: it's in the cluster's account if that account lists it.
+  const sameAccount =
+    !!server.externalId &&
+    (serverAccount ? serverAccount === providerId : (await digitalocean.droplets(token)).some((d) => String(d.id) === server.externalId))
   const rules = await digitaloceanWrite.firewall(token, match.id)
   if (rules.length === 0) {
     // An empty list means "open to all"; adding one rule would lock everyone else out.
@@ -159,16 +164,45 @@ export async function allowServerOnCluster(job: Job, clusterId: string, server: 
     await job.log(`${server.name} is already a trusted source of ${cluster.name}`)
     return
   }
-  const rule = server.externalId
-    ? ({type: 'droplet', value: server.externalId} as const)
+  const rule = sameAccount
+    ? ({type: 'droplet', value: server.externalId!} as const)
     : server.publicIp
       ? ({type: 'ip_addr', value: server.publicIp} as const)
       : null
-  if (!rule) throw new JobError(`${server.name} has neither a droplet id nor a public IP to add to ${cluster.name}'s trusted sources`)
+  if (!rule)
+    throw new JobError(
+      server.externalId
+        ? `${server.name} is in another DigitalOcean account than ${cluster.name} and has no public IP to add to its trusted sources`
+        : `${server.name} has neither a droplet id nor a public IP to add to ${cluster.name}'s trusted sources`,
+    )
   await digitaloceanWrite.setFirewall(token, match.id, [...rules, rule]).catch(forbidden(
     `The DigitalOcean token can only read, so it can't add ${server.name} to ${cluster.name}'s trusted sources. Either add it there yourself in DigitalOcean, or replace the token in Settings → Providers & DNS with one that has database write access. Then run setup again.`,
   ))
-  await job.log(`Added ${server.name} to ${cluster.name}'s trusted sources (${rules.length} → ${rules.length + 1} rules)`)
+  await job.log(
+    `Added ${server.name} to ${cluster.name}'s trusted sources${rule.type === 'ip_addr' && server.externalId ? ` by its IP ${rule.value} (it's in another DigitalOcean account)` : ''} (${rules.length} → ${rules.length + 1} rules)`,
+  )
+}
+
+/**
+ * The DigitalOcean account a cluster is in, with the account's token and the cluster as DigitalOcean lists it. A
+ * cluster added by hand has no account linked: every account is searched for its address, and the one that has it
+ * is linked to it from then on.
+ */
+export async function clusterAccount(cluster: typeof schema.dbClusters.$inferSelect) {
+  const same = (d: Awaited<ReturnType<typeof digitalocean.databases>>[number]) =>
+    (!!cluster.externalId && d.id === cluster.externalId) || d.connection.host === cluster.host || d.private_connection?.host === cluster.host
+  const candidates = cluster.providerId
+    ? [cluster.providerId]
+    : (await db.select({id: schema.providers.id}).from(schema.providers).where(eq(schema.providers.kind, 'digitalocean'))).map((p) => p.id)
+  for (const providerId of candidates) {
+    const {token} = await providerToken(providerId)
+    const match = (await digitalocean.databases(token)).find(same)
+    if (!match) continue
+    if (!cluster.providerId || !cluster.externalId)
+      await db.update(schema.dbClusters).set({providerId, externalId: cluster.externalId ?? match.id}).where(eq(schema.dbClusters.id, cluster.id))
+    return {token, match, providerId}
+  }
+  return null
 }
 
 export async function ensureDns(job: Job, hostnames: string[], ip: string) {

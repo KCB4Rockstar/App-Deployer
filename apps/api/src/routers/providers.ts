@@ -62,6 +62,16 @@ export const providersRouter = router({
       await audit(ctx.user, 'provider.set_token', `provider:${input.id}`, {name: p.name}, ctx.ip)
     }),
 
+  /** The name is only a label: everything refers to an account by its id. */
+  rename: protectedProcedure
+    .input(z.object({id: z.string().uuid(), name: z.string().trim().min(1).max(64)}))
+    .mutation(async ({ctx, input}) => {
+      const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, input.id))
+      if (!p) throw new TRPCError({code: 'NOT_FOUND'})
+      await db.update(schema.providers).set({name: input.name}).where(eq(schema.providers.id, input.id))
+      await audit(ctx.user, 'provider.rename', `provider:${input.id}`, {from: p.name, to: input.name}, ctx.ip)
+    }),
+
   /** What still points at an account, so the UI can say what moving or removing it affects. */
   usage: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
     const [zones, servers, clusters] = await Promise.all([

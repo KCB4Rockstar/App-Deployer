@@ -17,8 +17,30 @@ const zones = useQuery({queryKey: ['dns.zones'], queryFn: () => trpc.dns.zones.q
 
 // ---- providers
 const addingProvider = ref(false)
-const pForm = ref({name: 'DigitalOcean', token: ''})
-watch(addingProvider, (v) => v && (pForm.value = {name: 'DigitalOcean', token: ''}))
+const pForm = ref({name: '', token: ''})
+watch(addingProvider, (v) => v && (pForm.value = {name: providers.data.value?.length ? '' : 'DigitalOcean', token: ''}))
+/**
+ * The custom scopes a token needs (DigitalOcean → API → Generate New Token → Custom Scopes). DigitalOcean adds what
+ * each one depends on (regions, sizes and actions read for the database ones) when it's ticked.
+ */
+const SCOPES = [
+  {scope: 'account:read', for: "Test: shows which account the token is for"},
+  {scope: 'droplet:read', for: 'Lists the droplets to add as servers'},
+  {scope: 'database:read', for: 'Lists the database clusters and their storage'},
+  {scope: 'database:update', for: "Adds a server to a cluster's trusted sources"},
+  {scope: 'domain:read', for: 'Lists DNS zones and records'},
+  {scope: 'domain:create', for: "Creates a client's DNS records"},
+  {scope: 'domain:update', for: 'Points records at another server when a client moves'},
+  {scope: 'domain:delete', for: "Removes a deleted client's records"},
+]
+const renaming = ref<{id: string; name: string} | null>(null)
+const rename = useMutation({
+  mutationFn: () => trpc.providers.rename.mutate({id: renaming.value!.id, name: renaming.value!.name.trim()}),
+  onSuccess: () => {
+    renaming.value = null
+    for (const k of ['providers.list', 'dns.zones', 'clusters.list', 'servers.list']) qc.invalidateQueries({queryKey: [k]})
+  },
+})
 const createProvider = useMutation({
   mutationFn: () => trpc.providers.create.mutate({kind: 'digitalocean', name: pForm.value.name.trim(), token: pForm.value.token.trim()}),
   onSuccess: () => {
@@ -98,21 +120,38 @@ const removeZone = useMutation({
       description="API tokens are encrypted at rest. Creating clients needs a token that can also write: database (to add a server to a cluster's trusted sources) and domain (to create and delete DNS records)."
     >
       <template #actions><Button size="sm" @click="addingProvider = true"><Plus class="size-4" />Add DigitalOcean account</Button></template>
-      <Empty v-if="providers.data.value?.length === 0" title="No accounts yet" body="Create a DigitalOcean token with read access, plus database and domain write access." />
+      <Empty v-if="providers.data.value?.length === 0" title="No accounts yet" body="Add one with Add DigitalOcean account; it lists the token scopes to pick." />
       <ul v-else class="divide-y divide-border">
         <li v-for="p in providers.data.value" :key="p.id" class="flex items-center gap-3 py-2">
           <span class="font-medium">{{ p.name }}</span>
           <Badge>{{ p.kind }}</Badge>
           <span v-if="testResult[p.id]" class="text-xs text-fg-muted">{{ testResult[p.id] }}</span>
           <Button size="sm" variant="secondary" class="ml-auto" :loading="testProvider.isPending.value && testProvider.variables.value === p.id" @click="testProvider.mutate(p.id)">Test</Button>
-          <Button v-if="p.kind === 'digitalocean'" size="sm" variant="secondary" @click="replacing = {id: p.id, name: p.name, token: ''}">Replace token</Button>
+          <Button size="sm" variant="secondary" @click="(renaming = {id: p.id, name: p.name}), (replacing = null)">Rename</Button>
+          <Button v-if="p.kind === 'digitalocean'" size="sm" variant="secondary" @click="(replacing = {id: p.id, name: p.name, token: ''}), (renaming = null)">Replace token</Button>
           <Button size="sm" variant="ghost" @click="removingProvider = {id: p.id, name: p.name}">Remove</Button>
         </li>
       </ul>
+      <form v-if="renaming" class="mt-3 grid max-w-xl gap-3 border-t border-border pt-3" @submit.prevent="rename.mutate()">
+        <Field label="Name" hint="Only how it's shown here; nothing in DigitalOcean changes.">
+          <Input v-model="renaming.name" />
+        </Field>
+        <div class="flex gap-2">
+          <Button type="submit" :disabled="!renaming.name.trim()" :loading="rename.isPending.value">Rename</Button>
+          <Button variant="ghost" @click="renaming = null">Cancel</Button>
+        </div>
+        <p v-if="rename.error.value" class="text-sm text-bad">{{ errorMessage(rename.error.value) }}</p>
+      </form>
       <form v-if="replacing" class="mt-3 grid max-w-xl gap-3 border-t border-border pt-3" @submit.prevent="setToken.mutate()">
         <Field :label="`New API token for ${replacing.name}`" hint="Checked with DigitalOcean before it replaces the old one.">
           <Input v-model="replacing.token" type="password" autocomplete="new-password" mono />
         </Field>
+        <details class="text-xs text-fg-muted">
+          <summary class="cursor-pointer">Scopes the token needs</summary>
+          <ul class="mt-2 space-y-0.5">
+            <li v-for="s in SCOPES" :key="s.scope"><span class="font-mono text-fg">{{ s.scope }}</span> · {{ s.for }}</li>
+          </ul>
+        </details>
         <div class="flex gap-2">
           <Button type="submit" :disabled="!replacing.token" :loading="setToken.isPending.value">Replace</Button>
           <Button variant="ghost" @click="replacing = null">Cancel</Button>
@@ -138,14 +177,27 @@ const removeZone = useMutation({
     </Card>
   </div>
 
-  <Modal v-model:open="addingProvider" title="Add a DigitalOcean account">
+  <Modal v-model:open="addingProvider" title="Add a DigitalOcean account" wide>
     <form class="space-y-4" @submit.prevent="createProvider.mutate()">
-      <Field label="Name"><Input v-model="pForm.name" /></Field>
-      <Field label="API token" hint="DigitalOcean → API → Generate New Token. It's checked before saving."><Input v-model="pForm.token" type="password" mono autocomplete="off" /></Field>
+      <Field label="Name" hint="How it's shown here, such as the account's or team's name. It can be renamed later."><Input v-model="pForm.name" placeholder="Varion Guyana" /></Field>
+      <div class="rounded-md border border-border bg-muted/40 p-3 text-sm">
+        <p class="font-medium">Making the token</p>
+        <p class="mt-1 text-fg-muted">
+          In that DigitalOcean account (or team): API → Tokens → Generate New Token. Give it no expiry or a long one, pick
+          <b>Custom Scopes</b> and tick these. DigitalOcean adds the ones they depend on by itself.
+        </p>
+        <ul class="mt-2 space-y-0.5 text-xs">
+          <li v-for="s in SCOPES" :key="s.scope"><span class="font-mono">{{ s.scope }}</span> <span class="text-fg-muted">· {{ s.for }}</span></li>
+        </ul>
+        <p class="mt-2 text-xs text-fg-muted">
+          Only listing things? The read scopes are enough; the dashboard then says what to add by hand in DigitalOcean. Full Access works too, but gives the dashboard more than it uses.
+        </p>
+      </div>
+      <Field label="API token" hint="It's checked with DigitalOcean before saving, and encrypted at rest."><Input v-model="pForm.token" type="password" mono autocomplete="off" /></Field>
       <p v-if="createProvider.error.value" class="text-sm text-bad">{{ errorMessage(createProvider.error.value) }}</p>
       <div class="flex justify-end gap-2">
         <Button variant="secondary" @click="addingProvider = false">Cancel</Button>
-        <Button type="submit" :loading="createProvider.isPending.value">Save</Button>
+        <Button type="submit" :disabled="!pForm.name.trim() || !pForm.token.trim()" :loading="createProvider.isPending.value">Save</Button>
       </div>
     </form>
   </Modal>
