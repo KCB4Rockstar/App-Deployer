@@ -539,7 +539,17 @@ export async function removeDeployment(job: Job, deploymentId: string, by: strin
 
   if (deployment.dbClusterId && keepDatabase) {
     await job.log('\n### Database')
-    await dropDatabase(deployment.dbClusterId, migrating!.stagingDatabase, job.log)
+    if (migrating!.stagingMode === 'skip') {
+      await job.log(`Staging was skipped, so there's no ${migrating!.stagingDatabase} to drop`)
+    } else {
+      // Only a staging copy goes, so a cluster the dashboard can't reach (not yet a trusted source, say) doesn't hold
+      // up the cancel: the copy is left for removing by hand.
+      try {
+        await dropDatabase(deployment.dbClusterId, migrating!.stagingDatabase, job.log)
+      } catch (e) {
+        await job.log(`! Couldn't reach the cluster to drop ${migrating!.stagingDatabase} (${(e as Error).message}); drop it by hand if it was made`)
+      }
+    }
     await job.log(`${deployment.databaseName} is the live database the old backend uses, so it was kept`)
   } else if (deployment.dbClusterId && deployment.databaseName) {
     await job.log('\n### Database')

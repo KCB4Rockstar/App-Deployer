@@ -124,6 +124,16 @@ export const clustersRouter = router({
     }),
 
   remove: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    const using = await db
+      .select({codename: schema.clients.codename})
+      .from(schema.deployments)
+      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+      .where(eq(schema.deployments.dbClusterId, input.id))
+    if (using.length)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: `${using.map((u) => u.codename).join(', ')} ${using.length === 1 ? 'has its' : 'have their'} database on this cluster. Move ${using.length === 1 ? 'it' : 'them'} to another cluster, or delete or cancel the migration of ${using.length === 1 ? 'that client' : 'those clients'}, first.`,
+      })
     await db.delete(schema.dbClusters).where(eq(schema.dbClusters.id, input.id))
     await audit(ctx.user, 'cluster.remove', `cluster:${input.id}`, null, ctx.ip)
   }),
