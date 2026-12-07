@@ -15,7 +15,7 @@ import {serverBusy} from '../agent/tasks.ts'
 import {moveBlocker, moveDeployment} from '../deploy/moves.ts'
 import {dbMoveBlocker, dbMovesOf, helperServers, moveDatabase, moveNeedsHelper, pickedHelper, placeName, type DbMoveTarget} from '../deploy/dbmoves.ts'
 import {switchBlocker, switchCandidates, switchDatabase} from '../deploy/clusterdbs.ts'
-import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, regionValueProblem, registryCredentials, sharedEnv} from '../deploy/settings.ts'
+import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, REGION_DEFAULTS, regionValueProblem, registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   addComponent,
   componentAction,
@@ -646,7 +646,10 @@ export const deploymentsRouter = router({
       .limit(30)
   }),
 
-  /** This deployment's own values plus the shared ones it inherits. Secrets are masked. */
+  /**
+   * This deployment's own values plus the shared ones it inherits, and the region settings (time zone, locale,
+   * currency) set nowhere, with the value the backend uses then (source 'default'). Secrets are masked.
+   */
   settings: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
     const own = await db.select().from(schema.deploymentSettings).where(eq(schema.deploymentSettings.deploymentId, input.id))
     const shared = await db.select().from(schema.sharedSettings).where(eq(schema.sharedSettings.scope, 'env'))
@@ -656,9 +659,12 @@ export const deploymentsRouter = router({
         .filter((s) => !MANAGED_KEYS.has(s.key) && !own.some((o) => o.key === s.key))
         .map((r) => ({key: r.key, source: 'shared' as const, secret: r.secret, managed: false, valueEnc: r.valueEnc, updatedAt: r.updatedAt, updatedBy: r.updatedBy})),
     ]
-    return rows
-      .sort((a, b) => a.key.localeCompare(b.key))
-      .map(({valueEnc, ...r}) => ({...r, value: r.secret ? null : decryptSecret(valueEnc)}))
+    const defaults = Object.entries(REGION_DEFAULTS)
+      .filter(([k]) => !rows.some((r) => r.key === k))
+      .map(([key, value]) => ({key, source: 'default' as const, secret: false, managed: false, value, updatedAt: null, updatedBy: null}))
+    return [...rows.map(({valueEnc, ...r}) => ({...r, value: r.secret ? null : decryptSecret(valueEnc)})), ...defaults].sort((a, b) =>
+      a.key.localeCompare(b.key),
+    )
   }),
 
   revealSetting: protectedProcedure

@@ -476,10 +476,12 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 <td class="w-64 px-4 py-2 font-mono text-xs">
                   {{ s.key }}
                   <Badge v-if="s.source === 'shared'" class="ml-1">shared</Badge>
+                  <Badge v-else-if="s.source === 'default'" class="ml-1" title="Not set here or in Settings → Deploy; the backend uses this">backend default</Badge>
                   <Badge v-else-if="s.managed" class="ml-1">managed</Badge>
                 </td>
                 <td class="min-w-48 px-4 py-2 font-mono text-xs break-all">
-                  <template v-if="!s.secret">{{ s.value }}</template>
+                  <span v-if="s.source === 'default'" class="text-fg-muted">{{ s.value }}</span>
+                  <template v-else-if="!s.secret">{{ s.value }}</template>
                   <template v-else-if="revealed[s.key] !== undefined">{{ revealed[s.key] }}</template>
                   <span v-else class="text-fg-muted">••••••••</span>
                 </td>
@@ -494,7 +496,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                     <EyeOff v-if="revealed[s.key] !== undefined" class="size-4" /><Eye v-else class="size-4" />
                   </Button>
                   <Button v-if="!s.managed" size="sm" variant="ghost" @click="editing = {key: s.key, value: s.secret ? '' : (s.value ?? ''), secret: s.secret}">
-                    {{ s.source === 'shared' ? 'Override' : 'Change' }}
+                    {{ s.source === 'shared' ? 'Override' : s.source === 'default' ? 'Set' : 'Change' }}
                   </Button>
                   <Button v-if="s.source === 'deployment' && !s.managed" size="sm" variant="ghost" @click="removeSetting.mutate(s.key)">Remove</Button>
                 </td>

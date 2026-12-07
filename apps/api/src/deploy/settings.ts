@@ -43,6 +43,9 @@ export const MANAGED_KEYS = new Set([
   'NODE_ENV',
 ])
 
+/** What the backend uses for a region setting nobody has set (Trinidad's). */
+export const REGION_DEFAULTS: Record<string, string> = {VEC_TIMEZONE: 'America/Port_of_Spain', VEC_LOCALE: 'en-TT', VEC_CURRENCY: 'TTD'}
+
 export const ENV_KEY = /^[A-Z][A-Z0-9_]{0,63}$/
 
 /**
