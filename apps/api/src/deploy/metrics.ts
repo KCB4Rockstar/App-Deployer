@@ -1,9 +1,11 @@
 // Usage: what each server and database cluster uses now, and a light history of it for the graphs.
 //
 // Every 5 minutes (only while the dashboard runs) one row per server is taken from its latest heartbeat (no extra
-// work on the server) and one per cluster from a single small query. Rows older than KEEP_DAYS are deleted, so the
+// work on the server), one per client on it from the agent's inventory and the database sizes (as the server's
+// Clients card shows them), and one per cluster from a single small query. Rows older than KEEP_DAYS are deleted, so the
 // tables stay small: about 290 rows per server or cluster a day.
 import {and, eq, gte, lt} from 'drizzle-orm'
+import {serverClients} from './usage.ts'
 import {db, schema} from '../db/index.ts'
 import {connect, readSlots} from '../routers/clusters.ts'
 import {providerToken} from '../routers/providers.ts'
@@ -85,6 +87,27 @@ async function sampleServers(at: Date) {
   }
 }
 
+async function sampleClients(at: Date) {
+  for (const s of await db.select().from(schema.servers)) {
+    if (!s.lastSeenAt || at.getTime() - s.lastSeenAt.getTime() > FRESH_MS || !s.inventory) continue
+    try {
+      const rows = await serverClients(s)
+      const values = rows.map((r) => ({
+        serverId: s.id,
+        kind: r.kind,
+        name: (r.kind === 'pm2' ? r.pm2Name : r.codename) ?? r.displayName,
+        at,
+        memoryBytes: r.memoryBytes,
+        diskBytes: r.diskBytes,
+        databaseBytes: r.databaseBytes,
+      }))
+      if (values.length) await db.insert(schema.clientSamples).values(values).onConflictDoNothing()
+    } catch (e) {
+      console.error(`couldn't record what ${s.name}'s clients use:`, (e as Error).message)
+    }
+  }
+}
+
 async function sampleClusters(at: Date) {
   for (const c of await db.select({id: schema.dbClusters.id, name: schema.dbClusters.name}).from(schema.dbClusters)) {
     const v = await readClusterStats(c.id)
@@ -103,10 +126,12 @@ async function tick() {
   try {
     const at = new Date()
     await sampleServers(at)
+    await sampleClients(at)
     await sampleClusters(at)
     const cutoff = new Date(Date.now() - KEEP_DAYS * 86400_000)
     await db.delete(schema.serverSamples).where(lt(schema.serverSamples.at, cutoff))
     await db.delete(schema.clusterSamples).where(lt(schema.clusterSamples.at, cutoff))
+    await db.delete(schema.clientSamples).where(lt(schema.clientSamples.at, cutoff))
   } catch (e) {
     console.error('usage sample failed', e)
   } finally {
@@ -121,8 +146,8 @@ export function startMetrics() {
 
 /** At most this many points per graph; longer ranges keep every nth sample. */
 const MAX_POINTS = 300
-const thin = <T>(rows: T[]) => {
-  const step = Math.ceil(rows.length / MAX_POINTS)
+const thin = <T>(rows: T[], max = MAX_POINTS) => {
+  const step = Math.ceil(rows.length / max)
   return step <= 1 ? rows : rows.filter((_, i) => i % step === 0 || i === rows.length - 1)
 }
 
@@ -143,3 +168,23 @@ export const clusterHistory = async (clusterId: string, since: Date) =>
       .where(and(eq(schema.clusterSamples.clusterId, clusterId), gte(schema.clusterSamples.at, since)))
       .orderBy(schema.clusterSamples.at),
   )
+
+export type ClientPoint = {at: Date; memoryBytes: number | null; diskBytes: number | null; databaseBytes: number | null}
+
+/** Every client's samples since a time, by `${serverId}|${kind}|${name}`, at most `max` points each. */
+export async function clientHistories(since: Date, max = 150) {
+  const rows = await db
+    .select()
+    .from(schema.clientSamples)
+    .where(gte(schema.clientSamples.at, since))
+    .orderBy(schema.clientSamples.at)
+  const by = new Map<string, ClientPoint[]>()
+  for (const r of rows) {
+    const k = `${r.serverId}|${r.kind}|${r.name}`
+    let list = by.get(k)
+    if (!list) by.set(k, (list = []))
+    list.push({at: r.at, memoryBytes: r.memoryBytes, diskBytes: r.diskBytes, databaseBytes: r.databaseBytes})
+  }
+  for (const [k, list] of by) by.set(k, thin(list, max))
+  return by
+}

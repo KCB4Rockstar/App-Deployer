@@ -595,6 +595,27 @@ export const serverTraffic = pgTable(
   (t) => [primaryKey({columns: [t.serverId, t.bucket]})],
 )
 
+/**
+ * What each client on a server takes, every 5 minutes while the dashboard runs, for the Analytics page's Clients
+ * table. A client is its codename (containers) or its pm2 app's name (pm2) on that server; a client that moves to
+ * another server starts a new series there. Figures the agent doesn't report are null. Kept 30 days.
+ */
+export const clientSamples = pgTable(
+  'client_samples',
+  {
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'cascade'}),
+    kind: text('kind', {enum: ['containers', 'pm2']}).notNull(),
+    name: text('name').notNull(),
+    at: timestamp('at', {withTimezone: true}).notNull(),
+    memoryBytes: bigint('memory_bytes', {mode: 'number'}),
+    diskBytes: bigint('disk_bytes', {mode: 'number'}),
+    databaseBytes: bigint('database_bytes', {mode: 'number'}),
+  },
+  (t) => [primaryKey({columns: [t.serverId, t.kind, t.name, t.at]}), index('client_samples_at').on(t.at)],
+)
+
 /** A database cluster's size and connections, every 5 minutes while the dashboard runs. Kept 30 days. */
 export const clusterSamples = pgTable(
   'cluster_samples',

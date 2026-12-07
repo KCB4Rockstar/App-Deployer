@@ -2,7 +2,8 @@
 import {z} from 'zod'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
-import {clusterHistory, clusterStorage, serverHistory} from '../deploy/metrics.ts'
+import {clientHistories, clusterHistory, clusterStorage, serverHistory} from '../deploy/metrics.ts'
+import {serverClients} from '../deploy/usage.ts'
 import {requestReport} from '../deploy/requests.ts'
 
 const Hours = z.union([z.literal(6), z.literal(24), z.literal(168), z.literal(720)]).default(24)
@@ -20,6 +21,30 @@ export const metricsRouter = router({
   requests: protectedProcedure
     .input(z.object({hours: Hours, client: z.string().max(64).optional(), serverId: z.string().uuid().optional(), clusterId: z.string().uuid().optional(), serverKind: z.enum(['droplet', 'local']).optional()}))
     .query(({input}) => requestReport(input)),
+
+  /**
+   * Every client on every server with what it takes now (as each server's Clients card shows it) and its recorded
+   * history over the range, for the Analytics page's Clients table.
+   */
+  clients: protectedProcedure.input(z.object({hours: Hours})).query(async ({input}) => {
+    const histories = await clientHistories(since(input.hours))
+    const servers = await db.select().from(schema.servers).orderBy(schema.servers.name)
+    const out = []
+    for (const s of servers) {
+      if (!s.inventory) continue
+      for (const r of await serverClients(s)) {
+        const name = (r.kind === 'pm2' ? r.pm2Name : r.codename) ?? r.displayName
+        out.push({
+          ...r,
+          serverId: s.id,
+          serverName: s.name,
+          serverKind: s.kind,
+          history: histories.get(`${s.id}|${r.kind}|${name}`) ?? [],
+        })
+      }
+    }
+    return out
+  }),
 
   /** What the Analytics page lists: every server and cluster, by name. */
   resources: protectedProcedure.query(async () => ({
