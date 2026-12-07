@@ -16,6 +16,9 @@ import TaskModal from '@/components/TaskModal.vue'
 
 const qc = useQueryClient()
 const servers = useQuery({queryKey: ['servers.list'], queryFn: () => trpc.servers.list.query(), refetchInterval: 15_000})
+// Which DigitalOcean account a cloud server is in, by name.
+const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query()})
+const accountName = (id: string | null) => (id ? (providers.data.value?.find((p) => p.id === id)?.name ?? '—') : '—')
 const registering = ref(false)
 
 // Every 3 seconds while a bulk update runs, so its rows move along.
@@ -231,6 +234,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
               <th class="px-4 py-2 font-medium">Name</th>
               <th class="px-4 py-2 font-medium">Agent</th>
               <th class="px-4 py-2 font-medium">{{ g.kind === 'local' ? 'Location' : 'IP' }}</th>
+              <th v-if="g.kind !== 'local'" class="px-4 py-2 font-medium">Account</th>
               <th class="px-4 py-2 font-medium">OS</th>
               <th class="px-4 py-2 text-right font-medium">Memory</th>
               <th class="px-4 py-2 text-right font-medium">Disk /</th>
@@ -258,6 +262,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
                 <span v-if="g.kind === 'local'" class="font-sans text-fg-muted">{{ s.location ?? '—' }}</span>
                 <template v-else>{{ s.publicIp ?? '—' }}</template>
               </td>
+              <td v-if="g.kind !== 'local'" class="px-4 py-2.5 text-xs" :class="!s.providerId && 'text-fg-muted'">{{ accountName(s.providerId) }}</td>
               <td class="px-4 py-2.5 text-fg-muted">{{ s.facts?.os ?? '—' }}</td>
               <td class="tabular px-4 py-2.5 text-right">
                 <template v-if="s.heartbeat && s.facts">

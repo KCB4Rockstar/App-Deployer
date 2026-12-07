@@ -37,7 +37,9 @@ const adding = ref(false)
 const blank = () => ({name: '', host: '', port: 25060, database: 'defaultdb', adminUser: 'doadmin', password: '', externalId: ''})
 const form = ref(blank())
 watch(adding, (v) => v && (form.value = blank()))
-const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query(), enabled: adding})
+// Also names each cluster's DigitalOcean account in the list.
+const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query()})
+const accountName = (id: string | null) => (id ? (providers.data.value?.find((p) => p.id === id)?.name ?? null) : null)
 const accountId = ref('')
 const doProvider = computed(() => providers.data.value?.find((p) => p.id === accountId.value))
 // A cluster picked from one account isn't kept when another account is shown.
@@ -182,6 +184,8 @@ const remove = useMutation({
       <div class="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-muted/60" @click="expanded = expanded === c.id ? null : c.id">
         <ChevronRight :class="['size-4 text-fg-muted transition-transform', expanded === c.id && 'rotate-90']" />
         <span class="font-medium">{{ c.name }}</span>
+        <span v-if="accountName(c.providerId)" class="rounded-md bg-muted px-2 py-0.5 text-xs">{{ accountName(c.providerId) }}</span>
+        <span v-else class="text-xs text-fg-muted" title="Found again in whichever account has it the next time the dashboard needs it">no account linked</span>
         <span class="font-mono text-xs text-fg-muted">{{ c.adminUser }}@{{ c.host }}:{{ c.port }}</span>
         <Badge class="ml-auto">ssl {{ c.sslMode }}</Badge>
         <Button size="sm" variant="ghost" @click.stop="removing = c">Remove</Button>
