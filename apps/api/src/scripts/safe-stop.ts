@@ -31,10 +31,11 @@ if (busy.length) {
   process.exit(1)
 }
 
-// Windows: whatever listens on the port; elsewhere, fuser.
+// Windows: whatever listens on the port; elsewhere, fuser. Nothing listening is fine (Get-NetTCPConnection finding
+// nothing still exits 1, hence the exit 0).
 if (process.platform === 'win32') {
   execSync(
-    `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${PORT} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }"`,
+    `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${PORT} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }; exit 0"`,
     {stdio: 'inherit'},
   )
 } else execSync(`fuser -k ${PORT}/tcp || true`, {stdio: 'inherit'})
