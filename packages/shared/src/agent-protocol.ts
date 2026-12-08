@@ -252,6 +252,7 @@ export const CommandName = z.enum([
   'setLocalName',
   'serverCleanup',
   'moveDatabase',
+  'reportSeeds',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -296,6 +297,19 @@ export const ComponentAction = z.object({
   action: z.enum(['restart', 'stop', 'start']),
 })
 export type ComponentAction = z.infer<typeof ComponentAction>
+
+/**
+ * reportSeeds (agents from 0.22.0): the report builder's seeded reports in a client's live backend container. apply
+ * false only reads: answers {result: JSON {reports: [{key, name, status: missing | outdated | current | edited |
+ * user-owned | error, error?}]} or {unsupported: true} for a backend without them}, without taking the task slot.
+ * apply true runs the backend's `node server/rb/seeds/sync.js` as a task (creates missing ones, updates unedited ones).
+ */
+export const ReportSeeds = z.object({
+  code: Codename,
+  component: ComponentKey,
+  apply: z.boolean(),
+})
+export type ReportSeeds = z.infer<typeof ReportSeeds>
 
 /** Stops and removes a deployment's containers, Caddy routes and search key; deleteFiles also drops its index and folder. */
 export const RemoveDeployment = z.object({code: Codename, deleteFiles: z.boolean()})
@@ -583,6 +597,7 @@ export const CommandArgs = z.object({
   sha256: z.string().optional(),
   deploy: DeploySpec.optional(),
   componentAction: ComponentAction.optional(),
+  reportSeeds: ReportSeeds.optional(),
   removeDeployment: RemoveDeployment.optional(),
   backupDatabase: BackupDatabase.optional(),
   restoreDatabase: RestoreDatabase.optional(),

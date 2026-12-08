@@ -834,7 +834,8 @@
               "readTableSizes",
               "setLocalName",
               "serverCleanup",
-              "moveDatabase"
+              "moveDatabase",
+              "reportSeeds"
             ]
           },
           "args": {
@@ -1010,6 +1011,28 @@
                   "code",
                   "component",
                   "action"
+                ],
+                "additionalProperties": false
+              },
+              "reportSeeds": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "apply": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "code",
+                  "component",
+                  "apply"
                 ],
                 "additionalProperties": false
               },

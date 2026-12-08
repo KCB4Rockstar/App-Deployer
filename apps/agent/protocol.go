@@ -151,6 +151,7 @@ type commandArgs struct {
 
 	Deploy           *deploySpec            `json:"deploy"`
 	ComponentAction  *componentActionSpec   `json:"componentAction"`
+	ReportSeeds      *reportSeedsSpec       `json:"reportSeeds"`
 	RemoveDeployment *removeSpec            `json:"removeDeployment"`
 	BackupDatabase   *backupSpec            `json:"backupDatabase"`
 	RestoreDatabase  *restoreSpec           `json:"restoreDatabase"`

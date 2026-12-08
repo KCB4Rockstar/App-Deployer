@@ -29,7 +29,7 @@ export const tasksRouter = router({
     )
     .query(async ({input}) => {
       const PAGE = 50
-      const codeInArgs = sql`coalesce(${t.args}->'deploy'->>'code', ${t.args}->'componentAction'->>'code', ${t.args}->'removeDeployment'->>'code', ${t.args}->'nightly'->>'code', ${t.args}->'domain'->>'code', ${t.args}->'move'->>'code')`
+      const codeInArgs = sql`coalesce(${t.args}->'deploy'->>'code', ${t.args}->'componentAction'->>'code', ${t.args}->'reportSeeds'->>'code', ${t.args}->'removeDeployment'->>'code', ${t.args}->'nightly'->>'code', ${t.args}->'domain'->>'code', ${t.args}->'move'->>'code')`
       const rows = await db
         .select({
           id: t.id,

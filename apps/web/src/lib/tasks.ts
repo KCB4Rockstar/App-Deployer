@@ -15,6 +15,7 @@ const KIND_LABELS: Record<string, string> = {
   move: 'Move to another server',
   provision: 'New client',
   removeDeployment: 'Remove client',
+  reportSync: 'Sync reports',
   restore: 'Restore',
   setup: 'Server setup',
   tunnel: 'Tunnel',
@@ -40,6 +41,8 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       return `Deploy ${a.deploy?.component ?? ''} ${a.deploy?.version ?? ''}`.trim()
     case 'componentAction':
       return `${capitalize(a.componentAction?.action ?? 'action')} ${a.componentAction?.component ?? ''}`.trim()
+    case 'reportSync':
+      return 'Sync the seeded reports'
     case 'removeDeployment':
       return `Back up and remove ${a.removeDeployment?.code ?? 'deployment'}`
     case 'backup':
@@ -98,7 +101,7 @@ const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory', 'tunne
 export function taskClient(t: {kind: string; args: CommandArgs | null; client?: string | null}) {
   if (SERVER_KINDS.has(t.kind)) return null
   const a = t.args ?? {}
-  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code ?? (a as {domain?: {code: string}}).domain?.code ?? (a as {nightly?: {code: string}}).nightly?.code ?? (a as {move?: {code: string}}).move?.code ?? '(deleted client)'
+  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code ?? a.reportSeeds?.code ?? (a as {domain?: {code: string}}).domain?.code ?? (a as {nightly?: {code: string}}).nightly?.code ?? (a as {move?: {code: string}}).move?.code ?? '(deleted client)'
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

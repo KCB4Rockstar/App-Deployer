@@ -439,6 +439,24 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		spec := *m.Args.UploadLocal
 		log.Info("uploading local backup", "file", spec.File)
 		startTask(m.ID, log, func(out io.Writer) error { return uploadLocalBackup(ctx, spec, out) }, nil)
+	case "reportSeeds":
+		if m.Args.ReportSeeds == nil {
+			sendLive(result(m.ID, errors.New("reportSeeds without its arguments")))
+			return
+		}
+		spec := *m.Args.ReportSeeds
+		if !spec.Apply {
+			// Checking only reads, so it doesn't take the task slot.
+			go func() {
+				data, err := checkReportSeeds(ctx, spec)
+				r := result(m.ID, err)
+				r.Data = data
+				sendLive(r)
+			}()
+			return
+		}
+		log.Info("syncing report seeds", "code", spec.Code, "component", spec.Component)
+		startTask(m.ID, log, func(out io.Writer) error { return syncReportSeeds(ctx, spec, out) }, nil)
 	case "pm2Action":
 		if m.Args.Pm2Action == nil {
 			sendLive(result(m.ID, errors.New("pm2Action without its arguments")))

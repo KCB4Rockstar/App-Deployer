@@ -25,6 +25,7 @@ import LanAccessPanel from '@/components/LanAccessPanel.vue'
 import DomainList from '@/components/DomainList.vue'
 import DnsPropagation from '@/components/DnsPropagation.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
+import ReportSeeds from '@/components/ReportSeeds.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
 import SettingValueInput from '@/components/SettingValueInput.vue'
 import {isRegionKey, REGION_KEYS} from '@/lib/region'
@@ -90,6 +91,7 @@ function reload() {
   qc.invalidateQueries({queryKey: ['migrations.get']})
   qc.invalidateQueries({queryKey: ['lan.get']})
   qc.invalidateQueries({queryKey: ['domains.list']})
+  qc.invalidateQueries({queryKey: ['deployments.reportSeeds']})
 }
 
 // ---- tasks
@@ -436,6 +438,8 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <p v-if="actionError" class="px-4 pb-3 text-sm text-bad">{{ errorMessage(actionError) }}</p>
           <p v-else-if="d.data.value.server.notReady" class="px-4 pb-3 text-sm text-warn">{{ d.data.value.server.notReady }}</p>
         </Card>
+
+        <ReportSeeds :deployment-id="d.data.value.id" :busy="!!running || !d.data.value.server.online" @started="started" />
 
         <LanAccessPanel
           :deployment-id="d.data.value.id"
