@@ -12,7 +12,7 @@ import {audit} from '../audit.ts'
 import {isConnected} from '../agent/hub.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {serverBusy, startAgentTask} from '../agent/tasks.ts'
-import {checkReportSeeds, seedsTarget} from '../deploy/reportSeeds.ts'
+import {checkReportSeeds, overrideBlocked, seedsTarget} from '../deploy/reportSeeds.ts'
 import {moveBlocker, moveDeployment} from '../deploy/moves.ts'
 import {dbMoveBlocker, dbMovesOf, helperServers, moveDatabase, moveNeedsHelper, pickedHelper, placeName, type DbMoveTarget} from '../deploy/dbmoves.ts'
 import {switchBlocker, switchCandidates, switchDatabase} from '../deploy/clusterdbs.ts'
@@ -490,22 +490,30 @@ export const deploymentsRouter = router({
   /** Whether the client's seeded reports match its backend's (read only; runs in its backend container). */
   reportSeeds: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => checkReportSeeds(await deploymentOrThrow(input.id))),
 
-  /** Runs the backend's `node server/rb/seeds/sync.js`: creates missing seeded reports, updates ones nobody edited. */
-  syncReports: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
+  /**
+   * Runs the backend's `node server/rb/seeds/sync.js`: creates missing seeded reports, updates ones nobody edited.
+   * `force`: seeded reports edited in the builder to overwrite with the seed first (their edits stay in their history).
+   */
+  syncReports: protectedProcedure
+    .input(z.object({id: z.string().uuid(), force: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/)).max(500).optional()}))
+    .mutation(async ({ctx, input}) => {
     const d = await deploymentOrThrow(input.id)
     const target = seedsTarget(d)
     if ('reason' in target) throw new TRPCError({code: 'PRECONDITION_FAILED', message: target.reason})
+    const force = [...new Set(input.force ?? [])]
+    const blocked = force.length ? overrideBlocked(d) : null
+    if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
     const r = await startAgentTask({
       serverId: d.server.id,
       deploymentId: input.id,
       kind: 'reportSync',
       command: 'reportSeeds',
-      args: {reportSeeds: {code: d.client.codename, component: target.component, apply: true}},
+      args: {reportSeeds: {code: d.client.codename, component: target.component, apply: true, ...(force.length ? {force} : {})}},
       requestedBy: ctx.user.label,
     })
-    await audit(ctx.user, 'deployment.syncReports', `deployment:${input.id}`, {task: r.taskId}, ctx.ip)
+    await audit(ctx.user, 'deployment.syncReports', `deployment:${input.id}`, {task: r.taskId, ...(force.length ? {force} : {})}, ctx.ip)
     return r
-  }),
+    }),
 
   /** Deletes the deployment and its database for good. The codename must be typed to confirm. */
   /** The servers this deployment could move to, each with why it can't right now (null when it can). */

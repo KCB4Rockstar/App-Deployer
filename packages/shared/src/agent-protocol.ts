@@ -308,6 +308,8 @@ export const ReportSeeds = z.object({
   code: Codename,
   component: ComponentKey,
   apply: z.boolean(),
+  /** With apply (agent 0.25.0+): seeded reports edited in the builder to overwrite with the seed before the sync. */
+  force: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/)).max(500).optional(),
 })
 export type ReportSeeds = z.infer<typeof ReportSeeds>
 

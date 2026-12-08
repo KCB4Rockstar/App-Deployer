@@ -133,6 +133,9 @@ func pm2Action(ctx context.Context, s pm2ActionSpec, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("pm2 %s %s on Windows failed: %w", s.Action, s.Pm2Name, err)
 		}
+		if s.Action == "stop" {
+			return endWinListeners(ctx, p.winListeners, out)
+		}
 		return nil
 	}
 	user := "root"

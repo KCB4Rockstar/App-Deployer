@@ -8,6 +8,8 @@ import type {loadDeployment} from './deployments.ts'
 import type {Job} from './jobs.ts'
 
 export const REPORT_SEEDS_AGENT_SINCE = '0.22.0'
+/** From this agent version the check says what differs in reports edited in the builder, and a sync can overwrite them. */
+export const REPORT_SEEDS_OVERRIDE_SINCE = '0.25.0'
 
 /**
  * What the sync would do to each seeded report: create it (missing), update it (outdated), or nothing (current; edited:
@@ -15,12 +17,35 @@ export const REPORT_SEEDS_AGENT_SINCE = '0.22.0'
  * or outdated.
  */
 export type SeedStatus = 'missing' | 'outdated' | 'current' | 'edited' | 'user-owned' | 'error'
-export type SeedReport = {key: string; name: string | null; status: SeedStatus; error?: string}
+/** One difference between a report and its seed: a path in the template, and each side's value (null: not there). */
+export type SeedChange = {path: string; seed: string | null; current: string | null}
+export type SeedReport = {
+  key: string
+  name: string | null
+  status: SeedStatus
+  error?: string
+  /** For edited and taken-over reports (agent 0.25.0+): what differs from this backend's seed, ignoring arrangement. */
+  changes?: SeedChange[]
+  /** The seed itself changed since the report was last seeded, so the differences aren't all edits in the builder. */
+  seedChanged?: boolean
+  editedAt?: string
+  editedBy?: string | null
+  version?: number
+  diffError?: string
+}
 export type ReportSeedsCheck =
   | {state: 'unavailable'; reason: string}
   | {state: 'unsupported'}
   | {state: 'failed'; error: string}
-  | {state: 'checked'; synced: boolean; reports: SeedReport[]; counts: Record<SeedStatus, number>; checkedAt: string}
+  | {
+      state: 'checked'
+      synced: boolean
+      reports: SeedReport[]
+      counts: Record<SeedStatus, number>
+      checkedAt: string
+      /** Why edited reports can't be overwritten from here (an older agent), or null when they can. */
+      overrideBlocked: string | null
+    }
 
 type Deployment = Awaited<ReturnType<typeof loadDeployment>>
 
@@ -57,9 +82,27 @@ export async function checkReportSeeds(d: Deployment, opts: {justDeployed?: bool
   // Needing attention first, then by name.
   const rank: Record<SeedStatus, number> = {error: 0, missing: 1, outdated: 2, edited: 3, 'user-owned': 4, current: 5}
   const reports = parsed.reports
-    .map((x) => ({key: x.key, name: x.name ?? null, status: x.status, ...(x.error ? {error: x.error} : {})}))
+    .map((x) => ({...x, name: x.name ?? null}))
     .sort((a, b) => rank[a.status] - rank[b.status] || (a.name ?? a.key).localeCompare(b.name ?? b.key))
-  return {state: 'checked', synced: !counts.missing && !counts.outdated && !counts.error, reports, counts, checkedAt: new Date().toISOString()}
+  return {
+    state: 'checked',
+    synced: !counts.missing && !counts.outdated && !counts.error,
+    reports,
+    counts,
+    checkedAt: new Date().toISOString(),
+    overrideBlocked: overrideBlocked(d),
+  }
+}
+
+export function overrideBlocked(d: Deployment): string | null {
+  return compareVersions(d.server.agentVersion ?? '0', REPORT_SEEDS_OVERRIDE_SINCE) < 0
+    ? `Seeing what changed in edited reports and overwriting them needs agent ${REPORT_SEEDS_OVERRIDE_SINCE} or later on ${d.server.name} (it's on ${d.server.agentVersion ?? 'an unknown version'}).`
+    : null
+}
+
+/** "Name (key), …" for a log line. */
+function listed(reports: SeedReport[]) {
+  return reports.map((x) => (x.name ? `${x.name} (${x.key})` : x.key)).join(', ')
 }
 
 /**
@@ -71,12 +114,21 @@ export async function syncReportSeedsAfterDeploy(job: Job, d: Deployment) {
   if (check.state === 'unsupported') return
   if (check.state === 'unavailable') return job.log(`! Seeded reports not checked: ${check.reason}`)
   if (check.state === 'failed') return job.log(`! Couldn't check the seeded reports: ${check.error}. Check them under Reports on the client's page.`)
-  if (check.synced) return job.log(`Seeded reports already synced (${check.counts.current} current)`)
+  const edited = check.reports.filter((x) => x.status === 'edited')
+  const leftAlone = () =>
+    edited.length
+      ? job.log(`! ${edited.length} seeded report(s) left as they are because they were edited in the builder: ${listed(edited)}. The Reports card on the client's page shows what changed and can overwrite them with the seed.`)
+      : undefined
+  if (check.synced) {
+    await job.log(`Seeded reports already synced (${check.counts.current} current)`)
+    return leftAlone()
+  }
   await job.log(`
 ## Syncing seeded reports (${check.counts.missing} missing, ${check.counts.outdated} out of date)`)
   try {
     await job.agent('reportSeeds', {reportSeeds: {code: d.client.codename, component: (seedsTarget(d, {justDeployed: true}) as {component: string}).component, apply: true}}, 12 * 60_000)
     await job.log('✓ seeded reports synced')
+    await leftAlone()
   } catch (e) {
     await job.log(`! Syncing the seeded reports failed: ${(e as Error).message}. The deploy itself succeeded; run Sync reports on the client's page.`)
   }

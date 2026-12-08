@@ -57,6 +57,9 @@ type Pm2Process struct {
 	// Where pm2 writes the app's error output; for readErrorLogs, not sent in the inventory.
 	errLog string
 	outLog string
+	// winListeners: for a pm2 for Windows app, the Windows processes (its own or a child's) listening on a port, so
+	// a stop can end a child pm2 left running (from 0.24.0).
+	winListeners []int
 }
 
 type NginxSite struct {

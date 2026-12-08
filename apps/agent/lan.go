@@ -472,7 +472,13 @@ func canBind(port int) bool {
 // portHolders says what listens on the port, from ss (with the program's name), for an error message.
 func portHolders(port int) string {
 	who, _ := run(context.Background(), 5*time.Second, "ss", "-ltnpH", "sport = :"+strconv.Itoa(port))
-	if s := strings.TrimSpace(string(who)); s != "" {
+	s := strings.TrimSpace(string(who))
+	if onWSL() {
+		if w := winPortHolders(context.Background(), port); w != "" {
+			s = strings.TrimSpace(s + "\n" + w)
+		}
+	}
+	if s != "" {
 		return " Listening there now:\n" + s
 	}
 	return ""

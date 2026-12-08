@@ -25,11 +25,12 @@ import (
 // them out.
 
 const (
-	winCmd     = "/mnt/c/Windows/System32/cmd.exe"
-	winNetstat = "/mnt/c/Windows/System32/NETSTAT.EXE"
-	winTasks   = "/mnt/c/Windows/System32/tasklist.exe"
-	winWmic    = "/mnt/c/Windows/System32/wbem/WMIC.exe"
-	winTimeout = 20 * time.Second
+	winCmd      = "/mnt/c/Windows/System32/cmd.exe"
+	winNetstat  = "/mnt/c/Windows/System32/NETSTAT.EXE"
+	winTasks    = "/mnt/c/Windows/System32/tasklist.exe"
+	winWmic     = "/mnt/c/Windows/System32/wbem/WMIC.exe"
+	winTaskkill = "/mnt/c/Windows/System32/taskkill.exe"
+	winTimeout  = 20 * time.Second
 )
 
 // interopSocket is the socket WSL's interop runs Windows programs through. A service started by systemd doesn't
@@ -323,14 +324,17 @@ func collectWindowsPm2(ctx context.Context) ([]Pm2Process, *string) {
 		if e.PID > 0 {
 			if ps := ports[e.PID]; len(ps) > 0 {
 				p.Port = &ps[0]
+				p.winListeners = []int{e.PID}
 			} else {
 				if kids == nil {
 					kids = winChildren(ctx)
 				}
 				for _, pid := range descendants(e.PID, kids) {
 					if ps := ports[pid]; len(ps) > 0 {
-						p.Port = &ps[0]
-						break
+						if p.Port == nil {
+							p.Port = &ps[0]
+						}
+						p.winListeners = append(p.winListeners, pid)
 					}
 				}
 			}
@@ -421,6 +425,69 @@ func runCaptured(cmd *exec.Cmd, out io.Writer) (string, error) {
 		return "", err
 	}
 	return stdout.String(), nil
+}
+
+// endWinListeners ends the Windows processes that listened for a pm2 app and still listen after pm2 stopped it.
+// pm2 for Windows stops the process it started, but a server that process started (an admin served with `serve`
+// through npx, say) can keep running and keep the port. Only processes that were the app's own, or its children,
+// when the agent last listed them are ended, and only while they still listen.
+func endWinListeners(ctx context.Context, pids []int, out io.Writer) error {
+	if len(pids) == 0 {
+		return nil
+	}
+	var left []int
+	for i := 0; i < 10; i++ {
+		ports := winListening(ctx)
+		left = left[:0]
+		for _, pid := range pids {
+			if len(ports[pid]) > 0 {
+				left = append(left, pid)
+			}
+		}
+		if len(left) == 0 {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	ports := winListening(ctx)
+	for _, pid := range left {
+		fmt.Fprintf(out, "Windows process %d%s still listens on port %v after pm2 stopped the app; ending it\n", pid, winProcessName(ctx, pid), ports[pid])
+		res, err := winRun(ctx, winTaskkill, "/PID", strconv.Itoa(pid), "/T", "/F")
+		fmt.Fprint(out, strings.ReplaceAll(string(res), "\r", ""))
+		if err != nil {
+			return fmt.Errorf("couldn't end Windows process %d: %w", pid, err)
+		}
+	}
+	return nil
+}
+
+// winProcessName is " (name.exe)" for a Windows process id, or "".
+func winProcessName(ctx context.Context, pid int) string {
+	out, err := winRun(ctx, winTasks, "/NH", "/FO", "CSV", "/FI", fmt.Sprintf("PID eq %d", pid))
+	if err != nil {
+		return ""
+	}
+	f := strings.Split(strings.TrimSpace(string(out)), ",")
+	if len(f) < 2 || !strings.Contains(f[1], strconv.Itoa(pid)) {
+		return ""
+	}
+	return " (" + strings.Trim(f[0], `"`) + ")"
+}
+
+// winPortHolders names the Windows processes listening on a port, seen from WSL (mirrored networking shares
+// Windows' ports, which ss doesn't show).
+func winPortHolders(ctx context.Context, port int) string {
+	var who []string
+	for pid, ps := range winListening(ctx) {
+		for _, p := range ps {
+			if p == port {
+				who = append(who, fmt.Sprintf("Windows process %d%s", pid, winProcessName(ctx, pid)))
+				break
+			}
+		}
+	}
+	sort.Strings(who)
+	return strings.Join(who, "\n")
 }
 
 // winPm2 stops or starts a pm2 for Windows app and saves pm2's list, so it stays that way after Windows restarts.
