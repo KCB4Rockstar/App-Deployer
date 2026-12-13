@@ -1,3 +1,4 @@
+import {vecAppId} from '../apps.ts'
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {and, eq} from 'drizzle-orm'
@@ -194,7 +195,7 @@ export const migrationsRouter = router({
         const [client] = await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName}).returning({id: schema.clients.id})
         const [dep] = await tx
           .insert(schema.deployments)
-          .values({clientId: client!.id, serverId: target.id, dbClusterId: cluster!.id, databaseName: env.DB2_DATABASE!, status: 'legacy'})
+          .values({clientId: client!.id, appId: await vecAppId(), serverId: target.id, dbClusterId: cluster!.id, databaseName: env.DB2_DATABASE!, status: 'legacy'})
           .returning({id: schema.deployments.id})
         for (const p of parts)
           await tx.insert(schema.deploymentComponents).values({deploymentId: dep!.id, componentId: p.comp.id, hostnames: stagingHostnames[p.comp.key]!})
@@ -462,7 +463,7 @@ async function prepareLocal(ctx: Ctx, source: Server, input: {sourceServerId: st
     const [client] = await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName}).returning({id: schema.clients.id})
     const [dep] = await tx
       .insert(schema.deployments)
-      .values({clientId: client!.id, serverId: source.id, dbClusterId: null, databaseName: env.DB2_DATABASE!, status: 'legacy'})
+      .values({clientId: client!.id, appId: await vecAppId(), serverId: source.id, dbClusterId: null, databaseName: env.DB2_DATABASE!, status: 'legacy'})
       .returning({id: schema.deployments.id})
     for (const [key, hosts] of Object.entries(stagingHostnames)) {
       const comp = components.find((c) => c.key === key)!

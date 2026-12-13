@@ -333,7 +333,8 @@
                     "caddy-local",
                     "meilisearch",
                     "meilisearch-local",
-                    "wsl-mirrored"
+                    "wsl-mirrored",
+                    "postgres-local"
                   ]
                 },
                 "state": {
@@ -835,7 +836,8 @@
               "setLocalName",
               "serverCleanup",
               "moveDatabase",
-              "reportSeeds"
+              "reportSeeds",
+              "deleteLocalDump"
             ]
           },
           "args": {
@@ -854,7 +856,8 @@
                     "caddy-local",
                     "meilisearch",
                     "meilisearch-local",
-                    "wsl-mirrored"
+                    "wsl-mirrored",
+                    "postgres-local"
                   ]
                 }
               },
@@ -879,7 +882,9 @@
                     "type": "string",
                     "enum": [
                       "api",
-                      "spa"
+                      "spa",
+                      "service",
+                      "worker"
                     ]
                   },
                   "image": {
@@ -891,11 +896,37 @@
                     "pattern": "^[A-Za-z0-9._-]{1,64}$"
                   },
                   "hostnames": {
-                    "minItems": 1,
                     "type": "array",
                     "items": {
                       "type": "string",
                       "pattern": "^[a-z0-9.-]+$"
+                    }
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "healthPath": {
+                    "type": "string",
+                    "pattern": "^\\/[A-Za-z0-9._~\\/-]{0,200}$"
+                  },
+                  "volumes": {
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^\\/[A-Za-z0-9._\\/-]{1,200}$"
+                    }
+                  },
+                  "migrateCommand": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
                     }
                   },
                   "env": {
@@ -1053,6 +1084,14 @@
                   },
                   "deleteFiles": {
                     "type": "boolean"
+                  },
+                  "components": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                    }
                   }
                 },
                 "required": [
@@ -1727,6 +1766,10 @@
                       "disable"
                     ]
                   },
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}\\.[a-z][a-z0-9-]{1,20}$"
+                  },
                   "ports": {
                     "type": "object",
                     "propertyNames": {
@@ -1776,6 +1819,30 @@
                 "required": [
                   "pm2Name",
                   "database"
+                ],
+                "additionalProperties": false
+              },
+              "deleteLocalDump": {
+                "type": "object",
+                "properties": {
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "file": {
+                    "type": "string",
+                    "pattern": "^[a-z_][a-z0-9_]{0,62}-\\d{8}-\\d{6}-(nightly|manual|pre-restore)\\.dump$"
+                  }
+                },
+                "required": [
+                  "database",
+                  "port",
+                  "file"
                 ],
                 "additionalProperties": false
               },

@@ -30,6 +30,7 @@ const (
 	winTasks    = "/mnt/c/Windows/System32/tasklist.exe"
 	winWmic     = "/mnt/c/Windows/System32/wbem/WMIC.exe"
 	winTaskkill = "/mnt/c/Windows/System32/taskkill.exe"
+	winNetsh    = "/mnt/c/Windows/System32/netsh.exe"
 	winTimeout  = 20 * time.Second
 )
 
@@ -127,10 +128,10 @@ func winPm2Alive(ctx context.Context, pm2Home string) bool {
 	return err == nil && strings.Contains(string(out), fmt.Sprintf(`"%d"`, pid))
 }
 
-// winListening maps Windows process ids to the TCP ports they listen on, from netstat.
+// winListening maps Windows process ids to the TCP ports they listen on (IPv4 and IPv6), from netstat.
 func winListening(ctx context.Context) map[int][]int {
 	ports := map[int][]int{}
-	out, err := winRun(ctx, winNetstat, "-ano", "-p", "TCP")
+	out, err := winRun(ctx, winNetstat, "-ano")
 	if err != nil {
 		return ports
 	}
@@ -488,6 +489,113 @@ func winPortHolders(ctx context.Context, port int) string {
 	}
 	sort.Strings(who)
 	return strings.Join(who, "\n")
+}
+
+// winSocket is a Windows TCP socket on a port, in any state (netstat -ano).
+type winSocket struct {
+	Local, Remote, State string
+	Pid                  int
+}
+
+// winPortSockets lists Windows' TCP sockets whose own address is on the port: listeners, and connections to it
+// still open or closing (TIME_WAIT, owned by no process).
+func winPortSockets(ctx context.Context, port int) ([]winSocket, error) {
+	out, err := winRun(ctx, winNetstat, "-ano")
+	if err != nil {
+		return nil, err
+	}
+	var socks []winSocket
+	suffix := ":" + strconv.Itoa(port)
+	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 5 || f[0] != "TCP" || !strings.HasSuffix(f[1], suffix) {
+			continue
+		}
+		pid, err := strconv.Atoi(f[4])
+		if err != nil {
+			continue
+		}
+		socks = append(socks, winSocket{Local: f[1], Remote: f[2], State: f[3], Pid: pid})
+	}
+	return socks, nil
+}
+
+// freeWinPort makes a port Linux can bind inside WSL. With mirrored networking WSL refuses a port while Windows
+// has any socket on it, even connections closing after their server stopped (TIME_WAIT lasts about two minutes),
+// though Windows' own programs could bind it again. Processes holding the port are ended (taskkill /F); closing
+// connections are waited out, up to wait.
+func freeWinPort(ctx context.Context, port int, wait time.Duration, out io.Writer) error {
+	deadline := time.Now().Add(wait)
+	killed := map[int]bool{}
+	lastNote := time.Time{}
+	for {
+		err := canBind(port)
+		if err == nil {
+			return nil
+		}
+		socks, serr := winPortSockets(ctx, port)
+		if serr != nil {
+			fmt.Fprintf(out, "! Couldn't list Windows' sockets on port %d: %v\n", port, serr)
+		}
+		closing := 0
+		for _, s := range socks {
+			// 0 is the idle process (TIME_WAIT), 4 is Windows itself (http.sys): neither can be ended.
+			if s.Pid <= 4 {
+				closing++
+				continue
+			}
+			if killed[s.Pid] {
+				continue
+			}
+			killed[s.Pid] = true
+			fmt.Fprintf(out, "Windows process %d%s holds port %d (%s %s); ending it\n", s.Pid, winProcessName(ctx, s.Pid), port, s.State, s.Local)
+			res, kerr := winRun(ctx, winTaskkill, "/PID", strconv.Itoa(s.Pid), "/T", "/F")
+			fmt.Fprint(out, strings.ReplaceAll(string(res), "\r", ""))
+			if kerr != nil {
+				fmt.Fprintf(out, "! Couldn't end Windows process %d: %v\n", s.Pid, kerr)
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("port %d can't be taken over (%v).%s", port, err, portDiagnosis(port))
+		}
+		if time.Since(lastNote) > 20*time.Second {
+			if closing > 0 {
+				fmt.Fprintf(out, "Waiting for Windows to let go of port %d (%d connection(s) to it still closing)\n", port, closing)
+			} else {
+				fmt.Fprintf(out, "Waiting for port %d to be free (%v)\n", port, err)
+			}
+			lastNote = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// winExcludedRanges is the Windows reserved TCP port ranges (netsh's excludedportrange, IPv4 and IPv6) that hold
+// the port, as "1000-1099 (ipv4)", or "". Nothing on Windows listens on a reserved port, but nothing may bind it.
+func winExcludedRanges(ctx context.Context, port int) string {
+	var hits []string
+	for _, v := range []string{"ipv4", "ipv6"} {
+		out, err := winRun(ctx, winNetsh, "interface", v, "show", "excludedportrange", "protocol=tcp")
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 2 {
+				continue
+			}
+			lo, err1 := strconv.Atoi(f[0])
+			hi, err2 := strconv.Atoi(f[1])
+			if err1 == nil && err2 == nil && lo <= port && port <= hi {
+				hits = append(hits, fmt.Sprintf("%d-%d (%s)", lo, hi, v))
+			}
+		}
+	}
+	return strings.Join(hits, ", ")
 }
 
 // winPm2 stops or starts a pm2 for Windows app and saves pm2's list, so it stays that way after Windows restarts.

@@ -13,6 +13,8 @@ import Empty from '@/components/ui/Empty.vue'
 import Badge from '@/components/ui/Badge.vue'
 import RegisterServer from '@/components/RegisterServer.vue'
 import TaskModal from '@/components/TaskModal.vue'
+import SearchBox from '@/components/SearchBox.vue'
+import {matches, useSearchParam} from '@/lib/search'
 
 const qc = useQueryClient()
 const servers = useQuery({queryKey: ['servers.list'], queryFn: () => trpc.servers.list.query(), refetchInterval: 15_000})
@@ -111,7 +113,16 @@ const GROUPS = [
   {kind: 'droplet', title: 'Cloud servers', description: 'Droplets the dashboard deploys clients to.', empty: 'No cloud servers yet.'},
   {kind: 'local', title: 'Local servers', description: "Machines at a client's site, reached through the tunnel.", empty: 'No local servers yet. Register one with "Local" chosen.'},
 ] as const
-const groups = computed(() => GROUPS.map((g) => ({...g, rows: (servers.data.value ?? []).filter((s) => (s.kind ?? 'droplet') === g.kind)})))
+const search = useSearchParam()
+const groups = computed(() =>
+  GROUPS.map((g) => {
+    const all = (servers.data.value ?? []).filter((s) => (s.kind ?? 'droplet') === g.kind)
+    const rows = all.filter((s) =>
+      matches(search.value, s.name, s.publicIp, s.location, s.facts?.os, s.agentVersion, s.kind === 'local' ? 'local' : 'cloud droplet', accountName(s.providerId)),
+    )
+    return {...g, total: all.length, rows}
+  }),
+)
 const behindGroups = computed(() =>
   GROUPS.map((g) => ({title: g.title, rows: behind.value.filter((s) => (s.kind ?? 'droplet') === g.kind)})).filter((g) => g.rows.length),
 )
@@ -220,13 +231,14 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
     </Empty>
   </Card>
   <template v-else-if="servers.data.value">
+    <div class="mb-4"><SearchBox v-model="search" placeholder="Search by name, IP, location, account, OS" /></div>
     <section v-for="g in groups" :key="g.kind" class="mb-8">
       <div class="mb-3 flex items-baseline gap-2">
         <h2 class="text-sm font-semibold">{{ g.title }}</h2>
-        <span class="tabular text-xs text-fg-muted">{{ g.rows.length }}</span>
+        <span class="tabular text-xs text-fg-muted">{{ search && g.rows.length !== g.total ? `${g.rows.length} of ${g.total}` : g.total }}</span>
         <span class="text-xs text-fg-muted">· {{ g.description }}</span>
       </div>
-      <p v-if="!g.rows.length" class="text-sm text-fg-muted">{{ g.empty }}</p>
+      <p v-if="!g.rows.length" class="text-sm text-fg-muted">{{ g.total ? `No ${g.title.toLowerCase()} match "${search}".` : g.empty }}</p>
       <Card v-else flush>
         <table class="w-full text-sm">
           <thead class="border-b border-border text-left text-xs text-fg-muted">

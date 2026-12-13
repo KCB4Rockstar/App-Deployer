@@ -76,7 +76,7 @@ export const tasksRouter = router({
     const [task] = await db.select().from(t).where(eq(t.id, input.taskId))
     if (!task) throw new TRPCError({code: 'NOT_FOUND'})
     if (task.status !== 'failed') throw new TRPCError({code: 'BAD_REQUEST', message: 'Only a failed task can be retried'})
-    const a = (task.args ?? {}) as CommandArgs & {deploy?: {component: string; version: string}; componentAction?: {component: string; action: 'restart' | 'stop' | 'start'}}
+    const a = (task.args ?? {}) as CommandArgs & {deploy?: {component: string; version: string; many?: {component: string; version: string}[]}; componentAction?: {component: string; action: 'restart' | 'stop' | 'start'}}
     const caller = {deployments: deploymentsRouter.createCaller(ctx), servers: serversRouter.createCaller(ctx), backups: backupsRouter.createCaller(ctx), clusters: clustersRouter.createCaller(ctx)}
     const needsDeployment = () => {
       if (!task.deploymentId) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "This task's client no longer exists"})
@@ -86,6 +86,10 @@ export const tasksRouter = router({
     switch (task.kind) {
       case 'deploy':
         if (!a.deploy) break
+        if (a.deploy.many) {
+          r = await caller.deployments.deployMany({id: needsDeployment(), components: a.deploy.many})
+          break
+        }
         r = await caller.deployments.deploy({id: needsDeployment(), component: a.deploy.component, version: a.deploy.version})
         break
       case 'componentAction':

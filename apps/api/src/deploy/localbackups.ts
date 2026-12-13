@@ -28,7 +28,10 @@ export const isWindowsApp = (server: ServerLike, pm2Name: string) => !!server.in
 export function windowsNotReady(server: ServerLike) {
   if (compareVersions(server.agentVersion ?? '0', LOCAL_WINDOWS_MOVE_SINCE) < 0)
     return `Moving an app pm2 for Windows runs needs agent ${LOCAL_WINDOWS_MOVE_SINCE} or later. Update it on the server's page.`
-  if (server.inventory?.setup?.find((c) => c.step === 'wsl-mirrored')?.state !== 'done')
+  const mirrored = server.inventory?.setup?.find((c) => c.step === 'wsl-mirrored')
+  // From agent 0.28.0 a mirrored machine without hostAddressLoopback reports "missing" with a detail starting
+  // "Mirrored": containers still reach Windows' Postgres.
+  if (mirrored?.state !== 'done' && !mirrored?.detail?.startsWith('Mirrored'))
     return "WSL's mirrored networking is off, so containers couldn't reach Windows' Postgres. Turn it on in the server's setup (it restarts WSL; apps run by Windows keep running)."
   return null
 }
@@ -153,6 +156,8 @@ export async function uploadLocalBackup(job: Job, backupId: string) {
 }
 
 export const LOCAL_RESTORE_AGENT_SINCE = '0.14.0'
+/** Agents from this version delete a local backup's dump on the machine when it's deleted on the Backups page. */
+export const LOCAL_DELETE_DUMP_AGENT_SINCE = '0.30.0'
 
 /**
  * Restores one of a local database's backups, the same way as a client's on the cloud servers: the database as it is

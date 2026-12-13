@@ -531,6 +531,29 @@ func pruneDumps(dir, keep string, keepDays int, out io.Writer) {
 // uploadLocalBackup uploads a dump kept on this machine to the backup bucket, one part per pre-signed URL. A part
 // that's cut off is sent again (up to 10 times, waiting longer each time); a part only fails when nothing moves for
 // two minutes, however slow the link is.
+// deleteLocalDump (from 0.30.0) deletes one dump the agent made, when its backup is deleted from the dashboard's
+// Backups page. Only a file named as the agent names its dumps, in its own backup folder for that database. A dump
+// already gone counts as deleted; data says whether there was one ("deleted": "true" or "false").
+type deleteDumpSpec struct {
+	Database string `json:"database"`
+	Port     int    `json:"port"`
+	File     string `json:"file"`
+}
+
+func deleteLocalDump(s deleteDumpSpec) (map[string]string, error) {
+	if !reDBName.MatchString(s.Database) || s.Port < 1 || s.Port > 65535 || !reDumpFile.MatchString(s.File) {
+		return nil, errors.New("bad backup file")
+	}
+	path := filepath.Join(localBackupDir, fmt.Sprintf("%s-%d", s.Database, s.Port), s.File)
+	if err := os.Remove(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string]string{"deleted": "false"}, nil
+		}
+		return nil, err
+	}
+	return map[string]string{"deleted": "true"}, nil
+}
+
 func uploadLocalBackup(ctx context.Context, s uploadLocalSpec, out io.Writer) error {
 	switch {
 	case !reDBName.MatchString(s.Database), s.Port < 1, s.Port > 65535, !reDumpFile.MatchString(s.File):

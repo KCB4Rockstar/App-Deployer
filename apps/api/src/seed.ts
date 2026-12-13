@@ -1,5 +1,6 @@
 import {and, eq, isNull} from 'drizzle-orm'
 import {db, schema} from './db/index.ts'
+import {vecAppId} from './apps.ts'
 
 /** Default components. Inserted once; after that they're edited in Settings → Components and never overwritten. */
 const DEFAULT_COMPONENTS = [
@@ -9,7 +10,11 @@ const DEFAULT_COMPONENTS = [
 ] as const
 
 export async function seed() {
-  await db.insert(schema.components).values([...DEFAULT_COMPONENTS]).onConflictDoNothing({target: schema.components.key})
+  const appId = await vecAppId()
+  await db
+    .insert(schema.components)
+    .values(DEFAULT_COMPONENTS.map((c) => ({...c, appId})))
+    .onConflictDoNothing({target: schema.components.key})
   // Components that gained a release image after they were first inserted get it, unless one was set by hand.
   for (const c of DEFAULT_COMPONENTS)
     if ('image' in c)

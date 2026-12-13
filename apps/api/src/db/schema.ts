@@ -104,20 +104,64 @@ export const dnsZones = pgTable(
   (t) => [uniqueIndex('dns_zones_domain').on(t.domain)],
 )
 
-/** vec-core repos the dashboard can deploy. backend and admin are required; the rest are optional per deployment. */
-export const components = pgTable(
-  'components',
+/**
+ * A product the dashboard deploys for clients: VEC (key `vec`, which every feature built for vec-core belongs to) and
+ * other apps, such as the License Plate Reader. A client has at most one deployment of each app per name.
+ */
+export const apps = pgTable(
+  'apps',
   {
     id: id(),
     key: text('key').notNull(),
     name: text('name').notNull(),
+    notes: text('notes'),
+    sort: integer('sort').notNull().default(100),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('apps_key').on(t.key)],
+)
+
+/** The key of the VEC app, which the backups, moves, report seeds, migrations from pm2 and so on are built for. */
+export const VEC_APP_KEY = 'vec'
+
+/**
+ * Component kinds. api and spa are VEC's (the vec-core backend, with its migrations, search and report seeds, and its
+ * static frontends). service and worker are any other app's containers: a service answers HTTP on `port` (routed by
+ * hostname, health checked on `healthPath`), a worker has no port and runs next to them.
+ */
+export const COMPONENT_KINDS = ['api', 'spa', 'service', 'worker'] as const
+export type ComponentKind = (typeof COMPONENT_KINDS)[number]
+
+/** Repos the dashboard can deploy, each in one app. VEC's backend and admin are required; the rest are optional. */
+export const components = pgTable(
+  'components',
+  {
+    id: id(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, {onDelete: 'restrict'}),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
     repo: text('repo').notNull(),
-    kind: text('kind', {enum: ['api', 'spa']}).notNull(),
+    kind: text('kind', {enum: COMPONENT_KINDS}).notNull(),
     defaultPrefix: text('default_prefix').notNull(),
     /** Container image without the tag, for components that ship as one (the backend today). */
     image: text('image'),
     required: boolean('required').notNull().default(false),
     sort: integer('sort').notNull().default(100),
+    /** service: the port the container listens on (the platform sets PORT to it, or to a free port on site machines). */
+    port: integer('port'),
+    /** service: the health check path, answered with 200 once ready (JSON {version} or {commit} is checked if present). */
+    healthPath: text('health_path'),
+    /** service, worker: folders in the container that outlive it (kept under the deployment's folder). */
+    volumes: text('volumes')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** service: a command run in a one-off container of the new image before it starts, e.g. node src/migrate.js. */
+    migrateCommand: text('migrate_command').array(),
+    /** service, worker: gets DATABASE_URL for the deployment's Postgres database. */
+    needsDatabase: boolean('needs_database').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('components_key').on(t.key)],
@@ -154,6 +198,9 @@ export const deployments = pgTable(
     clientId: uuid('client_id')
       .notNull()
       .references(() => clients.id, {onDelete: 'cascade'}),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, {onDelete: 'restrict'}),
     name: text('name').notNull().default('prod'),
     serverId: uuid('server_id').references(() => servers.id, {onDelete: 'restrict'}),
     dbClusterId: uuid('db_cluster_id').references(() => dbClusters.id, {onDelete: 'restrict'}),
@@ -172,7 +219,7 @@ export const deployments = pgTable(
     lanAccess: jsonb('lan_access').$type<LanAccessSettings>(),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('deployments_client_name').on(t.clientId, t.name)],
+  (t) => [uniqueIndex('deployments_client_app_name').on(t.clientId, t.appId, t.name)],
 )
 
 export const deploymentComponents = pgTable(

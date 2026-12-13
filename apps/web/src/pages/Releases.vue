@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {ExternalLink, RefreshCw, Tag} from 'lucide-vue-next'
+import {ExternalLink, RefreshCw, Tag, Layers} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
@@ -13,6 +13,7 @@ import Modal from '@/components/ui/Modal.vue'
 import Field from '@/components/ui/Field.vue'
 import Input from '@/components/ui/Input.vue'
 import ImageBuild from '@/components/ImageBuild.vue'
+import ReleaseManyDialog from '@/components/ReleaseManyDialog.vue'
 
 type Bump = 'major' | 'minor' | 'patch'
 const qc = useQueryClient()
@@ -90,6 +91,29 @@ const create = useMutation({
   },
 })
 const done = computed(() => create.data.value)
+
+// ---- several releases at once (made on the dashboard, so they carry on when the page is left)
+const manyOpen = ref(false)
+const batch = useQuery({
+  queryKey: ['releases.batch'],
+  queryFn: () => trpc.releases.batch.query(),
+  refetchInterval: (query): number => (query.state.data?.running ? 4_000 : 60_000),
+})
+watch(
+  () => batch.data.value?.running,
+  (now, before) => {
+    if (before && !now) void reload()
+  },
+)
+function batchStarted() {
+  justReleased.value = Date.now()
+  void batch.refetch()
+}
+const clearBatch = useMutation({mutationFn: () => trpc.releases.batchClear.mutate(), onSuccess: () => batch.refetch()})
+const BATCH_TONE = {waiting: 'neutral', releasing: 'warn', building: 'warn', passed: 'ok', failed: 'bad', skipped: 'neutral'} as const
+const BATCH_LABEL = {waiting: 'waiting', releasing: 'tagging', building: 'building image', passed: 'released', failed: 'failed', skipped: 'not released'} as const
+/** The image build of a batch release, from the builds list (it shows the step it's on). */
+const batchBuild = (key: string, version: string) => buildsOf(key)?.builds.find((b) => b.ref === `v${version}`)
 /** The build of the release just made, once GitHub has started it. */
 const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(releasing.value.key)?.builds.find((b) => b.ref === `v${done.value!.version}`) : undefined))
 </script>
@@ -100,7 +124,32 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
     description="What has landed in each repo since its last release, and making the next one: the tag vX.Y.Z on the branch's latest commit, which the repo's image workflow builds, checks and publishes. Nothing is committed for a release. Rollouts then take it to clients."
   >
     <Button variant="secondary" :loading="q.isFetching.value" @click="reload"><RefreshCw class="size-4" />Check again</Button>
+    <Button v-if="q.data.value?.token" :disabled="!!batch.data.value?.running" :title="batch.data.value?.running ? 'Several releases are being made already' : undefined" @click="manyOpen = true">
+      <Layers class="size-4" />Release several…
+    </Button>
   </PageHeader>
+  <ReleaseManyDialog v-model:open="manyOpen" :repos="q.data.value?.repos ?? []" :backend-latest="backendLatest" @started="batchStarted" />
+
+  <Card v-if="batch.data.value" :title="batch.data.value.running ? 'Releasing several' : 'Several releases'" :description="`Started by ${batch.data.value.startedBy} ${ago(batch.data.value.startedAt)}`" class="mb-4" flush>
+    <template #actions>
+      <Button v-if="!batch.data.value.running" size="sm" variant="ghost" :loading="clearBatch.isPending.value" @click="clearBatch.mutate()">Dismiss</Button>
+    </template>
+    <ul class="divide-y divide-border">
+      <li v-for="it in batch.data.value.items" :key="it.component" class="space-y-1.5 px-4 py-2.5 text-sm">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-medium">{{ it.name }}</span>
+          <span class="font-mono text-xs">v{{ it.version }}</span>
+          <a v-if="it.url" :href="it.url" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs underline">release<ExternalLink class="size-3" /></a>
+          <a v-if="it.buildUrl" :href="it.buildUrl" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs underline">build<ExternalLink class="size-3" /></a>
+          <Badge class="ml-auto" :tone="BATCH_TONE[it.state]">{{ BATCH_LABEL[it.state] }}</Badge>
+        </div>
+        <div v-if="it.state === 'building' && batchBuild(it.component, it.version)" class="rounded border border-border">
+          <ImageBuild :build="batchBuild(it.component, it.version)!" />
+        </div>
+        <p v-if="it.error" class="text-xs" :class="it.state === 'failed' ? 'text-bad' : 'text-fg-muted'">{{ it.error }}</p>
+      </li>
+    </ul>
+  </Card>
 
   <p v-if="q.error.value" class="text-sm text-bad">{{ errorMessage(q.error.value) }}</p>
   <Card v-else-if="q.data.value && !q.data.value.token">

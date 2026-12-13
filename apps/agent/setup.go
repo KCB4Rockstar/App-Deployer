@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,7 +23,7 @@ var setupScripts embed.FS
 
 // setupOrder is the order steps run in when several are asked for at once.
 // caddy-local and meilisearch-local are the local-machine versions (see hostmode.go).
-var setupOrder = []string{"wsl-mirrored", "updates", "swap", "print", "docker", "caddy", "caddy-local", "meilisearch", "meilisearch-local"}
+var setupOrder = []string{"wsl-mirrored", "updates", "swap", "print", "docker", "caddy", "caddy-local", "meilisearch", "meilisearch-local", "postgres-local"}
 
 func isSetupStep(name string) bool {
 	for _, s := range setupOrder {
@@ -36,7 +37,7 @@ func isSetupStep(name string) bool {
 // ---- checks, reported with every inventory
 
 func collectSetup(ctx context.Context) []SetupCheck {
-	checks := []SetupCheck{checkUpdates(), checkSwap(), checkPrint(ctx), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "vec-caddy"), checkLocal(ctx, "meilisearch-local", "vec-meili")}
+	checks := []SetupCheck{checkUpdates(), checkSwap(), checkPrint(ctx), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "vec-caddy"), checkLocal(ctx, "meilisearch-local", "vec-meili"), checkPostgresLocal(ctx)}
 	if isWSL() {
 		checks = append(checks, checkMirrored(ctx))
 	}
@@ -47,6 +48,22 @@ func collectSetup(ctx context.Context) []SetupCheck {
 // reach what Windows itself serves on localhost (Postgres for a client moved from pm2 for Windows).
 func checkMirrored(ctx context.Context) SetupCheck {
 	if wslNetworkingMode(ctx) == "mirrored" {
+		// From 0.28.0 the step also sets hostAddressLoopback, so a browser on this machine opens local network
+		// access at the machine's own address. WSL doesn't report it, so .wslconfig says, and whether WSL started
+		// after it was saved. Both details start with "Mirrored": the dashboard counts that as mirrored for moving
+		// pm2 for Windows apps (only the loopback is missing).
+		env, err := winEcho(ctx, "USERPROFILE")
+		if err != nil || env["USERPROFILE"] == "" {
+			return check("wsl-mirrored", "done", "")
+		}
+		cfg := linuxPath(env["USERPROFILE"]) + "/.wslconfig"
+		b, err := os.ReadFile(cfg)
+		if err != nil || !reLoopbackSet.Match(b) {
+			return check("wsl-mirrored", "missing", "Mirrored, but a browser on this machine can't open what WSL serves at the machine's own network address (local network access) until hostAddressLoopback is set in .wslconfig.")
+		}
+		if st, err := os.Stat(cfg); err == nil && st.ModTime().After(wslStartedAt()) {
+			return check("wsl-mirrored", "missing", "Mirrored; hostAddressLoopback is set in .wslconfig and applies once WSL restarts.")
+		}
 		return check("wsl-mirrored", "done", "")
 	}
 	if _, err := os.Stat("/mnt/c/Program Files/Docker/Docker/Docker Desktop.exe"); err == nil {
@@ -61,6 +78,20 @@ func checkMirrored(ctx context.Context) SetupCheck {
 }
 
 var reMirroredSet = regexp.MustCompile(`(?im)^[ \t]*networkingMode[ \t]*=[ \t]*mirrored\b`)
+var reLoopbackSet = regexp.MustCompile(`(?im)^[ \t]*hostAddressLoopback[ \t]*=[ \t]*true\b`)
+
+// wslStartedAt is when WSL's virtual machine started (its kernel's uptime), which is when it last read .wslconfig.
+func wslStartedAt() time.Time {
+	f := strings.Fields(readFirstLine("/proc/uptime"))
+	if len(f) == 0 {
+		return time.Now()
+	}
+	up, err := strconv.ParseFloat(f[0], 64)
+	if err != nil {
+		return time.Now()
+	}
+	return time.Now().Add(-time.Duration(up * float64(time.Second)))
+}
 
 // wslNetworkingMode is "mirrored" or "nat" as WSL itself reports it (wslinfo, WSL 2.0.9 and later), or "".
 func wslNetworkingMode(ctx context.Context) string {
@@ -88,6 +119,25 @@ func checkLocal(ctx context.Context, step, container string) SetupCheck {
 		return check(step, "blocked", "This machine runs the cloud-server version.")
 	}
 	return check(step, "missing", "")
+}
+
+// checkPostgresLocal: a PostgreSQL of this machine's own (Ubuntu's package), for apps that keep their database here
+// (from 0.31.0). Not needed by VEC clients moved from pm2, which keep the Postgres they had.
+func checkPostgresLocal(ctx context.Context) SetupCheck {
+	out, err := run(ctx, 10*time.Second, "pg_lsclusters", "--no-header")
+	if err == nil {
+		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			f := strings.Fields(l)
+			if len(f) >= 4 && f[3] == "online" {
+				return check("postgres-local", "done", fmt.Sprintf("PostgreSQL %s on port %s.", f[0], f[2]))
+			}
+		}
+		return check("postgres-local", "missing", "Installed but stopped.")
+	}
+	if canConnect("127.0.0.1", 5432) {
+		return check("postgres-local", "blocked", "Another Postgres (Windows' own, say) already answers on port 5432.")
+	}
+	return check("postgres-local", "missing", "Only needed for apps that keep their database on this machine, such as the License Plate Reader.")
 }
 
 func checkMeili(ctx context.Context) SetupCheck {

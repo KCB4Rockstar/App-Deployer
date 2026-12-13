@@ -80,7 +80,7 @@ export type NginxSite = z.infer<typeof NginxSite>
  *   meilisearch  one Meilisearch container (vec-meili) shared by the server's deployments. Each deployment gets its
  *          own key that only reaches its own index. The master key is generated on the server and never leaves it.
  */
-export const SetupStep = z.enum(['updates', 'swap', 'print', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local', 'wsl-mirrored'])
+export const SetupStep = z.enum(['updates', 'swap', 'print', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
 export type SetupStep = z.infer<typeof SetupStep>
 
 export const SetupCheck = z.object({
@@ -253,6 +253,7 @@ export const CommandName = z.enum([
   'serverCleanup',
   'moveDatabase',
   'reportSeeds',
+  'deleteLocalDump',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -272,11 +273,26 @@ const ComponentKey = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
 export const DeploySpec = z.object({
   code: Codename,
   component: ComponentKey,
-  kind: z.enum(['api', 'spa']),
+  /**
+   * api and spa: VEC's backend and frontends. service and worker (agents from 0.31.0): any other app's containers, run
+   * as `port`, `healthPath`, `volumes` and `migrateCommand` say. A service is routed by its hostnames and also gets a
+   * fixed internal address (a Caddy listener that follows the live container), which other components' env values
+   * reach as {{internal:<component>}}. A worker has no port or route; on a deploy its old container stops first.
+   */
+  kind: z.enum(['api', 'spa', 'service', 'worker']),
   /** Image without the tag. Only Varion's GHCR images are accepted. */
   image: z.string().regex(/^ghcr\.io\/varion-technologies\/[a-z0-9._-]+$/),
   version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
-  hostnames: z.array(z.string().regex(/^[a-z0-9.-]+$/)).min(1),
+  /** At least one for api and spa; none for a worker; a service without any is reached only internally. */
+  hostnames: z.array(z.string().regex(/^[a-z0-9.-]+$/)),
+  /** service: the port it listens on (PORT is set to it; on site machines to a free port instead). */
+  port: z.number().int().min(1).max(65535).optional(),
+  /** service: answers 200 once ready; a JSON {version} or {commit} must then equal `version` when present. */
+  healthPath: z.string().regex(/^\/[A-Za-z0-9._~\/-]{0,200}$/).optional(),
+  /** service, worker: folders in the container kept across deploys (under the deployment's folder, owned by uid 1000). */
+  volumes: z.array(z.string().regex(/^\/[A-Za-z0-9._\/-]{1,200}$/)).max(10).optional(),
+  /** service: run in a one-off container of the new image (with the same env) before it starts; must exit 0. */
+  migrateCommand: z.array(z.string().min(1).max(200)).min(1).max(20).optional(),
   /** The container's environment. Values travel only over the agent's TLS connection and land in a 600 file. */
   env: z.record(z.string(), z.string()),
   /** Pull credentials, used for this pull only and not kept on the server. */
@@ -314,7 +330,15 @@ export const ReportSeeds = z.object({
 export type ReportSeeds = z.infer<typeof ReportSeeds>
 
 /** Stops and removes a deployment's containers, Caddy routes and search key; deleteFiles also drops its index and folder. */
-export const RemoveDeployment = z.object({code: Codename, deleteFiles: z.boolean()})
+export const RemoveDeployment = z.object({
+  code: Codename,
+  deleteFiles: z.boolean(),
+  /**
+   * Agents from 0.31.0: only these components (another app's deployment for the same client), leaving the rest of the
+   * client's containers, routes and folders. Without it, everything of the client goes.
+   */
+  components: z.array(ComponentKey).min(1).optional(),
+})
 export type RemoveDeployment = z.infer<typeof RemoveDeployment>
 
 /**
@@ -522,6 +546,17 @@ export const UploadLocalBackup = z.object({
 export type UploadLocalBackup = z.infer<typeof UploadLocalBackup>
 
 /**
+ * deleteLocalDump (agents from 0.30.0): deletes one dump localBackup made, when its backup is deleted on the Backups
+ * page. Answers {deleted: 'true' | 'false'} (false: it was already gone).
+ */
+export const DeleteLocalDump = z.object({
+  database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+  port: z.number().int().min(1).max(65535),
+  file: z.string().regex(/^[a-z_][a-z0-9_]{0,62}-\d{8}-\d{6}-(nightly|manual|pre-restore)\.dump$/),
+})
+export type DeleteLocalDump = z.infer<typeof DeleteLocalDump>
+
+/**
  * readLiveLog (agents from 0.12.0): what a pm2 app or a container the agent started wrote (output and errors) since
  * `cursor` (what the last call returned; empty the first time, which gives the last few hundred lines). Only reads.
  * The result's data has one key, `log`: a JSON LiveLog.
@@ -586,6 +621,8 @@ export const ReadTableSizes = z.object({
 export const LanAccess = z.object({
   code: Codename,
   action: z.enum(['enable', 'disable']),
+  /** From 0.31.0: another app's deployment of the client keeps its ports under <code>.<app>, apart from VEC's. */
+  key: z.string().regex(/^[a-z][a-z0-9-]{1,30}\.[a-z][a-z0-9-]{1,20}$/).optional(),
   ports: z.record(ComponentKey, z.number().int().min(1).max(65535)).optional(),
   siteConfig: z.record(z.string(), z.string()).optional(),
 })
@@ -651,6 +688,7 @@ export const CommandArgs = z.object({
   localDatabase: LocalDatabaseCmd.optional(),
   lanAccess: LanAccess.optional(),
   readTableSizes: ReadTableSizes.optional(),
+  deleteLocalDump: DeleteLocalDump.optional(),
   /**
    * setLocalName (agents from 0.19.0): renames the machine if the name differs and makes sure avahi answers
    * <name>.local on its network (installs it if needed, lets mDNS through ufw). Not on WSL: Windows' name counts there.

@@ -57,8 +57,13 @@ type deploySpec struct {
 	SearchIndex *string           `json:"searchIndex"`
 	Migrate     bool              `json:"migrate"`
 	DrainSecs   int               `json:"drainSeconds"`
-	Kind        string            `json:"kind"`       // api (default) | spa
+	Kind        string            `json:"kind"`       // api (default) | spa | service | worker
 	SiteConfig  map[string]string `json:"siteConfig"` // spa: written as config.json
+	// service and worker (see service.go)
+	Port           *int     `json:"port"`
+	HealthPath     string   `json:"healthPath"`
+	Volumes        []string `json:"volumes"`
+	MigrateCommand []string `json:"migrateCommand"`
 }
 
 type registryAuth struct {
@@ -74,8 +79,9 @@ type componentActionSpec struct {
 }
 
 type removeSpec struct {
-	Code        string `json:"code"`
-	DeleteFiles bool   `json:"deleteFiles"`
+	Code        string   `json:"code"`
+	DeleteFiles bool     `json:"deleteFiles"`
+	Components  []string `json:"components"` // only these (another app's deployment for the same client)
 }
 
 func (s *deploySpec) validate() error {
@@ -88,11 +94,11 @@ func (s *deploySpec) validate() error {
 		return fmt.Errorf("image %q isn't one of Varion's GHCR images", s.Image)
 	case !reVersion.MatchString(s.Version):
 		return fmt.Errorf("bad version %q", s.Version)
-	case len(s.Hostnames) == 0:
+	case len(s.Hostnames) == 0 && !isAppKind(s.Kind):
 		return errors.New("no hostnames")
 	case s.DrainSecs < 0 || s.DrainSecs > 600:
 		return errors.New("drain time out of range")
-	case s.Kind != "" && s.Kind != "api" && s.Kind != "spa":
+	case s.Kind != "" && s.Kind != "api" && s.Kind != "spa" && !isAppKind(s.Kind):
 		return fmt.Errorf("unknown kind %q", s.Kind)
 	case len(s.SiteConfig) > 50:
 		return errors.New("site config too large")
@@ -488,6 +494,9 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 	if s.Kind == "spa" {
 		return deploySPA(ctx, s, out)
 	}
+	if isAppKind(s.Kind) {
+		return deployApp(ctx, s, out)
+	}
 	ref := s.Image + ":" + s.Version
 	fmt.Fprintf(out, "Deploying %s %s for %s\n", s.Component, s.Version, s.Code)
 
@@ -757,7 +766,7 @@ func doComponentAction(ctx context.Context, a componentActionSpec, out io.Writer
 	if !reCode.MatchString(a.Code) || !reCode.MatchString(a.Component) {
 		return errors.New("bad deployment or component")
 	}
-	live := liveUpstreams(ctx)[routeID(a.Code, a.Component)]
+	live := actionTarget(ctx, a.Code, a.Component)
 	if live == "" {
 		return errors.New("no live container for this component; deploy it first")
 	}
@@ -781,6 +790,9 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 	if !reCode.MatchString(r.Code) {
 		return fmt.Errorf("bad deployment code %q", r.Code)
 	}
+	if len(r.Components) > 0 {
+		return removeAppComponents(ctx, r, out)
+	}
 	cs, err := managedContainers(ctx, r.Code, "")
 	if err != nil {
 		return err
@@ -802,6 +814,14 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 				return fmt.Errorf("removing Caddy route %s failed (%d): %v", id, status, err)
 			}
 			fmt.Fprintf(out, "Removed Caddy route %s\n", id)
+		}
+	}
+	for name := range internalServers(ctx) {
+		if strings.HasPrefix(name, "vecint-"+r.Code+"-") {
+			if _, status, err := caddy(ctx, http.MethodDelete, "/config/apps/http/servers/"+name, nil); err != nil || status >= 300 {
+				return fmt.Errorf("removing Caddy server %s failed (%d): %v", name, status, err)
+			}
+			fmt.Fprintf(out, "Removed Caddy server %s\n", name)
 		}
 	}
 
@@ -845,7 +865,7 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 
 func collectDeployments(ctx context.Context) []DeployedContainer {
 	cs, _ := managedContainers(ctx, "", "") // none when Docker isn't there; frontends are still listed
-	live := liveUpstreams(ctx)
+	live := liveContainers(ctx, cs)
 	var mem map[string]uint64
 	if len(cs) > 0 {
 		mem = containerMemory(ctx)
@@ -867,7 +887,7 @@ func collectDeployments(ctx context.Context) []DeployedContainer {
 			State:     c.State,
 			Health:    strPtr(c.Health),
 			StartedAt: strPtr(c.Started),
-			Live:      live[routeID(code, comp)] == c.Name,
+			Live:      live[code+"/"+comp] == c.Name,
 		})
 	}
 	return append(out, collectFrontends(ctx)...)

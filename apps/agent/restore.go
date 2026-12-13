@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -102,28 +100,17 @@ func restoreDatabase(ctx context.Context, s restoreSpec, out io.Writer) error {
 		return fmt.Errorf("pulling %s: %w", image, err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
-	if err != nil {
-		return errors.New("bad download link")
-	}
-	res, err := http.DefaultClient.Do(req)
-	// net/http errors quote the URL, and a pre-signed URL is a credential: keep only the cause.
-	var uerr *url.Error
-	if errors.As(err, &uerr) {
-		err = uerr.Err
-	}
-	if err != nil {
+	// pg_restore reads the download at its own pace, for as long as the restore takes, so a connection that's cut on
+	// the way is picked up where it stopped rather than ending the restore.
+	dl := newResumingBody(ctx, s.URL, out)
+	if err := dl.open(); err != nil {
 		return fmt.Errorf("downloading the backup: %w", err)
 	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-		return fmt.Errorf("downloading the backup: status %d: %s", res.StatusCode, bytes.TrimSpace(body))
+	defer dl.Close()
+	if dl.total > 0 {
+		fmt.Fprintf(out, "Backup size: %.1f MB\n", float64(dl.total)/1e6)
 	}
-	if res.ContentLength > 0 {
-		fmt.Fprintf(out, "Backup size: %.1f MB\n", float64(res.ContentLength)/1e6)
-	}
-	body := bufio.NewReaderSize(res.Body, 1<<20)
+	body := bufio.NewReaderSize(dl, 1<<20)
 	if head, err := body.Peek(5); err != nil || string(head) != "PGDMP" {
 		return errors.New("the backup isn't a custom-format pg_dump file")
 	}
@@ -158,6 +145,10 @@ func restoreDatabase(ctx context.Context, s restoreSpec, out io.Writer) error {
 	if ctx.Err() != nil {
 		_ = docker(context.Background(), io.Discard, "rm", "-f", name)
 		return ctx.Err()
+	}
+	// A download that ended early ends pg_restore's input, and pg_restore only says "end of file": name the cause.
+	if dl.err != nil {
+		return fmt.Errorf("downloading the backup: %w (pg_restore stopped when its input ended)", dl.err)
 	}
 	switch {
 	case len(errs.errs) > 0 && !onlyHarmlessErrors(errs.errs):

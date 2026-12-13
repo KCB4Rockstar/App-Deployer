@@ -18,7 +18,7 @@ const fail = (code: 'PRECONDITION_FAILED' | 'NOT_FOUND' | 'BAD_REQUEST', message
 
 /** SSH, and what the containers use on the machine. */
 function lanPortAllowed(p: number) {
-  return p !== 22 && p !== 7400 && p !== 7700 && p !== 7701 && p !== 8090 && !(p >= 3100 && p <= 3199)
+  return p !== 22 && p !== 7400 && p !== 7700 && p !== 7701 && p !== 8090 && !(p >= 3100 && p <= 3299)
 }
 
 /** The deployment and its move from pm2, if any. Before the switch-over, settings are only saved for it. */
@@ -75,7 +75,7 @@ export const lanRouter = router({
         if (!ports.length) fail('BAD_REQUEST', 'Give at least one port')
         if (new Set(ports).size !== ports.length) fail('BAD_REQUEST', 'Each component needs its own port')
         const bad = ports.find((p) => !lanPortAllowed(p))
-        if (bad) fail('BAD_REQUEST', `Port ${bad} can't be used (SSH, or what the containers use: 3100-3199, 7400, 7700, 7701, 8090)`)
+        if (bad) fail('BAD_REQUEST', `Port ${bad} can't be used (SSH, or what the containers use: 3100-3299, 7400, 7700, 7701, 8090)`)
         if (live) {
           const problem = lanAgentProblem(d)
           if (problem) fail('PRECONDITION_FAILED', problem)

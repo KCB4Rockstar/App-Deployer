@@ -3,7 +3,7 @@
 import {syncReportSeedsAfterDeploy} from './reportSeeds.ts'
 import {lanOn, lanOrigins} from './lan.ts'
 import {randomBytes} from 'node:crypto'
-import {and, eq} from 'drizzle-orm'
+import {and, eq, ne} from 'drizzle-orm'
 import type {CommandArgs, DeploySpec} from '@vec/shared'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret, encryptSecret} from '../crypto.ts'
@@ -16,6 +16,8 @@ import {backupDeployment} from './backups.ts'
 import {backupTarget} from './spaces.ts'
 import {MANAGED_KEYS, registryCredentials, sharedEnv} from './settings.ts'
 import {sameSiteApiHost} from './helpers.ts'
+import {addAppComponent, appSpec, backupBeforeAppUpdate, isAppKind, removeAppDeployment} from './appDeploy.ts'
+import {vecAppId} from '../apps.ts'
 
 /** Agents that know the deploy commands. */
 export const DEPLOY_AGENT_SINCE = '0.3.0'
@@ -100,7 +102,8 @@ export const LOCAL_CONTAINERS_SINCE = '0.13.0'
 type ReadinessServer = {agentVersion: string | null; kind?: 'droplet' | 'local'; inventory: typeof schema.servers.$inferSelect.inventory}
 
 /** Why a server can't take deploys yet, with a short form for lists ("needs setup"), or null when it can. */
-export function serverReadiness(server: ReadinessServer): {short: string; message: string} | null {
+/** `forApp`: for another app than VEC, which needs Docker and Caddy but not Meilisearch. */
+export function serverReadiness(server: ReadinessServer, forApp = false): {short: string; message: string} | null {
   const since = server.kind === 'local' ? LOCAL_CONTAINERS_SINCE : DEPLOY_AGENT_SINCE
   if (!server.agentVersion || compareVersions(server.agentVersion, since) < 0)
     return {
@@ -108,14 +111,16 @@ export function serverReadiness(server: ReadinessServer): {short: string; messag
       message: `The server's agent is ${server.agentVersion ?? 'unknown'}; deploying needs ${since} or later. Update it on the server's page.`,
     }
   const setup = server.inventory?.setup ?? []
-  const needs = server.kind === 'local' ? ['docker', 'caddy-local', 'meilisearch-local'] : ['docker', 'caddy', 'meilisearch']
+  const needs = (server.kind === 'local' ? ['docker', 'caddy-local', 'meilisearch-local'] : ['docker', 'caddy', 'meilisearch']).filter(
+    (s) => !forApp || !s.startsWith('meilisearch'),
+  )
   const missing = needs.filter((s) => setup.find((c) => c.step === s)?.state !== 'done')
   if (missing.length) return {short: 'needs setup', message: `The server still needs setup: ${missing.join(', ')}. Run it on the server's page.`}
   return null
 }
 
-export function serverNotReady(server: ReadinessServer) {
-  return serverReadiness(server)?.message ?? null
+export function serverNotReady(server: ReadinessServer, forApp = false) {
+  return serverReadiness(server, forApp)?.message ?? null
 }
 
 export const setStatus = (id: string, status: typeof schema.deployments.$inferSelect.status) =>
@@ -285,13 +290,15 @@ export async function deployComponent(
 
   const previous = c.link.version
   const isApi = c.component.kind === 'api'
+  const isApp = isAppKind(c.component.kind)
   await job.log(`\n## ${opts.rollback ? 'Rolling back' : 'Deploying'} ${c.component.name} ${version}${previous ? ` (was ${previous})` : ''}`)
   if (isApi && previous && previous !== version && !opts.rollback) await backupBeforeUpdate(job, d, c.component.name, previous, version, by)
+  if (isApp && previous && previous !== version && !opts.rollback) await backupBeforeAppUpdate(job, d, c, previous, version, by)
   await setStatus(deploymentId, 'deploying')
-  const env = await deploymentEnv(deploymentId)
-  if (!isApi && compareVersions(d.server.agentVersion ?? '0', SPA_AGENT_SINCE) < 0)
+  const env = isApp ? {} : await deploymentEnv(deploymentId)
+  if (!isApi && !isApp && compareVersions(d.server.agentVersion ?? '0', SPA_AGENT_SINCE) < 0)
     throw new JobError(`Deploying frontends needs agent ${SPA_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
-  const spec: DeploySpec = {
+  const spec: DeploySpec = isApp ? await appSpec(d, c, version, registry, !!opts.rollback) : {
     code: d.client.codename,
     component: c.component.key,
     kind: c.component.kind,
@@ -333,7 +340,7 @@ export async function deployComponent(
     })
     .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, c.component.id)))
   await setStatus(deploymentId, 'healthy')
-  await job.log(`✓ ${c.component.name} ${version} is live on https://${c.link.hostnames[0]}`)
+  await job.log(`✓ ${c.component.name} ${version} is ${c.link.hostnames[0] ? `live on https://${c.link.hostnames[0]}` : 'running'}`)
   if (isApi && !opts.rollback) await syncReportSeedsAfterDeploy(job, d)
 }
 
@@ -376,6 +383,7 @@ export async function addComponent(job: Job, deploymentId: string, componentKey:
   const d = await loadDeployment(deploymentId)
   const c = d.components.find((x) => x.component.key === componentKey)
   if (!c) throw new JobError(`${componentKey} isn't part of this deployment`)
+  if (isAppKind(c.component.kind)) return addAppComponent(job, d, c, version, by)
   if (!d.server.publicIp) throw new JobError(`${d.server.name} has no public IP`)
   await job.log(`## Adding ${c.component.name} to ${d.client.codename}`)
   await job.log('\n### DNS')
@@ -515,6 +523,13 @@ export async function removeComponent(job: Job, deploymentId: string, componentK
 export async function removeDeployment(job: Job, deploymentId: string, by: string) {
   const d = await loadDeployment(deploymentId)
   const {deployment, server, client} = d
+  if (deployment.appId !== (await vecAppId())) return removeAppDeployment(job, deploymentId, by)
+  // Removing VEC removes the client, and with it every container of the client on its server: other apps go first.
+  const others = await db
+    .select({id: schema.deployments.id})
+    .from(schema.deployments)
+    .where(and(eq(schema.deployments.clientId, client.id), ne(schema.deployments.id, deploymentId)))
+  if (others.length) throw new JobError(`${client.codename} also has ${others.length} other app deployment(s); remove those first`)
   await job.log(`## Removing ${client.codename} from ${server.name}`)
   // A client still being migrated shares its live database with the old pm2 backend: only staging goes.
   const [migrating] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))

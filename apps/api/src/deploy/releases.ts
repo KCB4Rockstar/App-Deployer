@@ -50,7 +50,7 @@ function ghError(what: string, status: number, body: unknown) {
 }
 
 /** The files that make a change "adds to the API" or "changes the API", per kind of component. */
-function suggestBump(kind: 'api' | 'spa', files: {filename: string; status: string}[]): {bump: Bump; why: string} {
+function suggestBump(kind: string, files: {filename: string; status: string}[]): {bump: Bump; why: string} {
   if (kind === 'api') {
     const api = files.filter((f) => /^server\/(routes|controllers)\//.test(f.filename))
     const gone = api.filter((f) => f.status === 'removed' || f.status === 'renamed')

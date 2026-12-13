@@ -93,7 +93,7 @@ const remove = useMutation({
 })
 
 /** Local servers don't get Caddy or the shared Meilisearch yet: they're reached through the tunnel, not ports 80/443. */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
+const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
 const setupChecks = computed((): SetupCheck[] | undefined => {
   const all = inv.value?.setup
   if (!all) return all
@@ -102,12 +102,14 @@ const setupChecks = computed((): SetupCheck[] | undefined => {
     ? all
     : [...all, {step: 'print' as const, state: 'blocked' as const, detail: 'Needs agent 0.17.0 or later. Update the agent first.'}]
   // The local-machine steps are reported everywhere, but a cloud server has its own Caddy and Meilisearch.
-  if (s.value?.kind !== 'local') return withPrint.filter((c) => !['caddy-local', 'meilisearch-local', 'wsl-mirrored'].includes(c.step))
+  if (s.value?.kind !== 'local') return withPrint.filter((c) => !['caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'].includes(c.step))
   const checks = withPrint.filter((c) => LOCAL_STEPS.has(c.step))
   // Agents before 0.13.0 don't know the steps containers on a local machine need; show them waiting for the update.
   for (const step of ['caddy-local', 'meilisearch-local'] as const) {
     if (!checks.some((c) => c.step === step)) checks.push({step, state: 'blocked', detail: 'Needs agent 0.13.0 or later. Update the agent first.'})
   }
+  if (!checks.some((c) => c.step === 'postgres-local'))
+    checks.push({step: 'postgres-local', state: 'blocked', detail: 'Needs agent 0.31.0 or later. Update the agent first.'})
   if (s.value.facts?.wsl && !checks.some((c) => c.step === 'wsl-mirrored'))
     checks.push({step: 'wsl-mirrored', state: 'blocked', detail: 'Needs agent 0.16.0 or later. Update the agent first.'})
   return checks

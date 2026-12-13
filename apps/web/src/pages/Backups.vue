@@ -182,8 +182,9 @@ const download = useMutation({
   },
 })
 
-// ---- delete: the bucket's backups and unrecorded files. A local machine's dumps are managed on its server page.
-const deletable = (i: Item) => i.status === 'succeeded' && i.source !== 'local'
+// ---- delete: the bucket's backups, unrecorded files, and local machines' backups (their dump on the machine, from
+// agent 0.30.0 while it's online, and their off-site copy). Not while a local backup is still uploading.
+const deletable = (i: Item) => i.status === 'succeeded' && !(i.source === 'local' && (i.offsite === 'waiting' || i.offsite === 'uploading'))
 const selected = ref(new Set<string>())
 const selectedRows = computed(() => items.value.filter((i) => selected.value.has(i.id)))
 const selectedSize = computed(() => selectedRows.value.reduce((n, i) => n + (i.sizeBytes ?? 0), 0))
@@ -208,20 +209,29 @@ const remove = useMutation({
   mutationFn: async () => {
     const ids = selectedRows.value.filter((i) => i.source === 'cloud').map((i) => i.id)
     const keys = selectedRows.value.filter((i) => i.source === 'file').map((i) => i.key!)
+    const locals = selectedRows.value.filter((i) => i.source === 'local').map((i) => i.id)
     const failed: string[] = []
+    const keptOnMachine: string[] = []
     for (let n = 0; n < ids.length; n += 200) failed.push(...(await trpc.backups.remove.mutate({ids: ids.slice(n, n + 200)})).failed)
     for (let n = 0; n < keys.length; n += 200) failed.push(...(await trpc.backups.removeFiles.mutate({keys: keys.slice(n, n + 200)})).failed)
-    return {failed}
+    for (let n = 0; n < locals.length; n += 200) {
+      const r = await trpc.localBackups.removeBackups.mutate({ids: locals.slice(n, n + 200)})
+      failed.push(...r.failed)
+      keptOnMachine.push(...r.keptOnMachine)
+    }
+    return {failed, keptOnMachine}
   },
   onSuccess: (r) => {
     selected.value = new Set()
-    if (!r.failed.length) deleteOpen.value = false
+    if (!r.failed.length && !r.keptOnMachine.length) deleteOpen.value = false
   },
   onSettled: () => {
     qc.invalidateQueries({queryKey: ['backups.everything']})
     qc.invalidateQueries({queryKey: ['backups.list']})
+    qc.invalidateQueries({queryKey: ['localBackups.server']})
   },
 })
+const selectedLocal = computed(() => selectedRows.value.filter((i) => i.source === 'local'))
 
 const chip = (active: boolean) => `rounded-md border px-2.5 py-1 text-xs ${active ? 'border-fg bg-fg text-bg' : 'border-border text-fg-muted hover:text-fg'}`
 const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm'
@@ -382,18 +392,23 @@ const WHERE = [
   </Card>
   <p v-if="download.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(download.error.value) }}</p>
   <p class="mt-3 text-xs text-fg-muted">
-    Restore here puts a backup into a new database, and nothing that exists changes; to put a client's own database back as it was, restore from the client's page. A local machine's dumps are restored and removed from its server page. Sizes are of the dump files.
+    Restore here puts a backup into a new database, and nothing that exists changes; to put a client's own database back as it was, restore from the client's page. A local machine's dumps are restored from its server page. Sizes are of the dump files.
   </p>
 
   <Modal v-model:open="deleteOpen" :title="`Delete ${selectedRows.length} backup${selectedRows.length === 1 ? '' : 's'}?`" wide>
     <p class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
       The files are deleted from the bucket for good ({{ bytes(selectedSize) }}). They can't be downloaded or restored afterwards.
+      <template v-if="selectedLocal.length">
+        Local machines' dumps ({{ selectedLocal.length }}) are deleted on the machine too, if it's online with agent 0.30.0 or later; otherwise a dump stays
+        there until it's older than the days the machine keeps them.
+      </template>
     </p>
     <ul class="mb-3 max-h-60 space-y-0.5 overflow-y-auto text-sm">
       <li v-for="i in selectedRows" :key="i.id">
         <span class="font-mono text-xs">{{ dateTime(i.createdAt) }}</span>
         <span class="ml-2">{{ i.client?.name ?? 'No client' }}</span>
         <span class="ml-2 font-mono text-xs text-fg-muted">{{ i.source === 'file' ? i.key : i.database }}</span>
+        <span v-if="i.source === 'local'" class="ml-2 text-xs text-fg-muted">on {{ i.place }}</span>
       </li>
     </ul>
     <div class="flex gap-2">
@@ -402,6 +417,10 @@ const WHERE = [
     </div>
     <p v-if="remove.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(remove.error.value) }}</p>
     <p v-else-if="remove.data.value?.failed.length" class="mt-2 text-sm text-bad">Some couldn't be deleted: {{ remove.data.value.failed.join('; ') }}</p>
+    <p v-if="remove.data.value?.keptOnMachine.length" class="mt-2 text-sm text-fg-muted">
+      Deleted, but these dumps stay on their machine (offline, or its agent is older than 0.30.0) until they age out:
+      {{ remove.data.value.keptOnMachine.join('; ') }}
+    </p>
   </Modal>
 
   <Modal v-model:open="restoreOpen" title="Restore into a new database" wide>

@@ -1,7 +1,7 @@
 // The frp tunnel for local servers. Each tunnel row is one published name: https://<name>.<domain> to the front end and
 // https://<name>api.<domain> to the backend, both on the local server. The server's agent runs one frpc (vec-tunnel)
 // with every tunnel of its server; applyTunnels sends it the full list each time anything changes.
-import {and, asc, eq} from 'drizzle-orm'
+import {and, asc, eq, ne} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import type {ApplyTunnel} from '@vec/shared'
 import {db, schema} from '../db/index.ts'
@@ -9,6 +9,7 @@ import {decryptSecret} from '../crypto.ts'
 import {startAgentTask} from '../agent/tasks.ts'
 import {compareVersions} from '../agent/release.ts'
 import type {Job} from './jobs.ts'
+import {vecAppId} from '../apps.ts'
 
 /** frp version agents install. Changing it reinstalls frpc on each local server at its next tunnel change. */
 export const FRP_VERSION = '0.72.0'
@@ -115,9 +116,24 @@ export async function applyTunnels(serverId: string, opts: {adopt?: string[]; re
   })
 }
 
-/** Everything a server's frpc should publish: each tunnel's front end and API, to its ports or to the local Caddy. */
+/**
+ * Hostnames of other apps' services on a server that sit right under the tunnel's domain (lpr-guesthouse.<domain>):
+ * the tunnel publishes each to the local Caddy, which routes it by hostname like VEC's.
+ */
+export async function appTunnelNames(serverId: string, domain: string) {
+  const rows = await db
+    .select({hostnames: schema.deploymentComponents.hostnames})
+    .from(schema.deploymentComponents)
+    .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
+    .where(and(eq(schema.deployments.serverId, serverId), ne(schema.deployments.appId, await vecAppId())))
+  const names = rows.flatMap((r) => r.hostnames).filter((h) => h.endsWith('.' + domain)).map((h) => h.slice(0, -(domain.length + 1)))
+  return [...new Set(names.filter((n) => /^[a-z0-9-]{1,63}$/.test(n)))].sort()
+}
+
+/** Everything a server's frpc should publish: each tunnel's front end and API, to its ports or to the local Caddy, and other apps' services. */
 export async function tunnelSpec(serverId: string, arch: string, settings: Awaited<ReturnType<typeof tunnelSettings>>, adopt: string[] = []): Promise<ApplyTunnel> {
   const rows = await db.select().from(schema.tunnels).where(eq(schema.tunnels.serverId, serverId)).orderBy(asc(schema.tunnels.name))
+  const apps = await appTunnelNames(serverId, settings.domain)
   return {
     frpcVersion: FRP_VERSION,
     sha256: await frpArchiveSha256(arch),
@@ -127,7 +143,7 @@ export async function tunnelSpec(serverId: string, arch: string, settings: Await
     proxies: rows.flatMap((t) => [
       {name: `${t.name}-web`, subdomain: t.name, localPort: t.viaCaddy ? LOCAL_CADDY_PORT : t.frontendPort},
       {name: `${t.name}-api`, subdomain: `${t.name}api`, localPort: t.viaCaddy ? LOCAL_CADDY_PORT : t.backendPort},
-    ]),
+    ]).concat(apps.map((n) => ({name: `${n}-app`, subdomain: n, localPort: LOCAL_CADDY_PORT}))),
     adopt,
   }
 }

@@ -8,6 +8,7 @@ import type {LanAccessSettings} from '../db/schema.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
 import {deploymentEnv, loadDeployment} from './deployments.ts'
+import {vecAppId} from '../apps.ts'
 
 export const LAN_AGENT_SINCE = '0.18.0'
 
@@ -72,6 +73,13 @@ export function lanAgentProblem(d: Pick<Deployment, 'server'>) {
   return null
 }
 
+/** Where the agent keeps a deployment's local access: the codename for VEC, <codename>.<app> for another app (agents from 0.31.0). */
+export async function lanKey(d: Pick<Deployment, 'client' | 'deployment'>) {
+  if (d.deployment.appId === (await vecAppId())) return undefined
+  const [app] = await db.select({key: schema.apps.key}).from(schema.apps).where(eq(schema.apps.id, d.deployment.appId))
+  return `${d.client.codename}.${app!.key}`
+}
+
 /** Serves the client on its local network ports, as its settings say (or turns that off when there are none). */
 export async function applyLan(job: Job, deploymentId: string) {
   const d = await loadDeployment(deploymentId)
@@ -81,8 +89,9 @@ export async function applyLan(job: Job, deploymentId: string) {
   const problem = lanAgentProblem(d)
   if (problem) throw new JobError(problem)
   const ports = lanPorts(d, s)
-  const env = await deploymentEnv(deploymentId)
-  await job.agent('lanAccess', {lanAccess: {code: d.client.codename, action: 'enable', ports, siteConfig: lanSiteConfig(d, env, s)}}, 3 * 60_000)
+  const key = await lanKey(d)
+  const siteConfig = key ? undefined : lanSiteConfig(d, await deploymentEnv(deploymentId), s)
+  await job.agent('lanAccess', {lanAccess: {code: d.client.codename, key, action: 'enable', ports, siteConfig}}, 10 * 60_000)
   for (const [key, port] of Object.entries(ports)) {
     const name = d.components.find((c) => c.component.key === key)?.component.name ?? key
     await job.log(`${name}: ${s.addresses.map((a) => `http://${a}:${port}`).join(', ') || `port ${port} on any of the machine's addresses`}`)
@@ -93,7 +102,7 @@ export async function applyLan(job: Job, deploymentId: string) {
 export async function disableLan(job: Job, deploymentId: string) {
   const d = await loadDeployment(deploymentId)
   if (lanAgentProblem(d)) return
-  await job.agent('lanAccess', {lanAccess: {code: d.client.codename, action: 'disable'}}, 3 * 60_000)
+  await job.agent('lanAccess', {lanAccess: {code: d.client.codename, key: await lanKey(d), action: 'disable'}}, 3 * 60_000)
 }
 
 /** Suggested settings for a local migration: the ports its tunnel published (nginx's admin port, pm2's backend port). */

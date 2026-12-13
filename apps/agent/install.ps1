@@ -30,6 +30,7 @@ $env:WSL_UTF8 = "1" # wsl.exe prints UTF-16 otherwise
 
 function Get-WslDistros([switch]$Running) {
   # Names of the WSL distros (or only the running ones). wsl.exe fails when there are none, which here means an empty list.
+  $ErrorActionPreference = "Continue" # see Test-Wsl
   $a = @("--list", "--quiet"); if ($Running) { $a += "--running" }
   $out = (& wsl.exe @a 2>$null | Out-String) -replace "`0", ""
   if ($LASTEXITCODE -ne 0) { return @() }
@@ -44,6 +45,21 @@ function Wsl {
   if ($LASTEXITCODE -ne 0) { throw "wsl $($args -join ' ') failed ($LASTEXITCODE): $($out.Trim())" }
   return ($out -replace "`0", "")
 }
+function Test-Wsl {
+  # Runs wsl.exe silently and returns its exit code. Its output is discarded here, not redirected under "Stop": Windows
+  # PowerShell 5.1 turns a redirected stderr line ("WSL is not installed") into an error that ends the script.
+  $ErrorActionPreference = "Continue"
+  & wsl.exe @args 2>&1 | Out-Null
+  return $LASTEXITCODE
+}
+function Get-WslFeatures {
+  # The two Windows features WSL 2 needs, with their state (Enabled, Disabled, EnablePending).
+  $r = [ordered]@{}
+  foreach ($f in @("VirtualMachinePlatform", "Microsoft-Windows-Subsystem-Linux")) {
+    $r[$f] = "$((Get-WindowsOptionalFeature -Online -FeatureName $f).State)"
+  }
+  return $r
+}
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { throw "Run PowerShell as Administrator (right-click, Run as administrator), then run this again." }
@@ -54,18 +70,47 @@ if ($build -lt 19041) { throw "WSL 2 needs Windows 10 version 2004 (build 19041)
 
 # ---- 1. WSL itself
 Step "Checking WSL"
-& wsl.exe --status *> $null
-if ($LASTEXITCODE -ne 0) {
-  Step "Turning on WSL (Windows features: Virtual Machine Platform and WSL)"
-  & wsl.exe --install --no-distribution
-  if ($LASTEXITCODE -ne 0) { throw "Turning on WSL failed. Check that virtualization is enabled in the BIOS, then run this again." }
-  Write-Host ""
-  Write-Host "WSL is on, but Windows needs a restart to finish. Restart this machine, then run the same command again." -ForegroundColor Yellow
-  exit 0
+if ((Test-Wsl --status) -ne 0) {
+  $features = Get-WslFeatures
+  $off = @($features.Keys | Where-Object { $features[$_] -notin @("Enabled", "EnablePending") })
+  $pending = @($features.Keys | Where-Object { $features[$_] -eq "EnablePending" })
+  if ($off.Count) {
+    Step "Turning on WSL (Windows features: Virtual Machine Platform and WSL)"
+    $ok = $false
+    try { & wsl.exe --install --no-distribution; $ok = ($LASTEXITCODE -eq 0) } catch { $ok = $false }
+    if (-not $ok) {
+      # Older Windows 10 builds have a wsl.exe without --install (or without --no-distribution): turn the features on directly.
+      Write-Host "wsl --install isn't available here; turning on the Windows features directly."
+      foreach ($f in $off) {
+        Step "Turning on the Windows feature $f"
+        Enable-WindowsOptionalFeature -Online -FeatureName $f -All -NoRestart | Out-Null
+      }
+    }
+    Write-Host ""
+    Write-Host "WSL is turned on, but Windows needs a restart to finish. Restart this machine, then run the same command again." -ForegroundColor Yellow
+    exit 0
+  }
+  if ($pending.Count) {
+    Write-Host ""
+    Write-Host "$($pending -join ' and ') finishes turning on when Windows restarts. Restart this machine, then run the same command again." -ForegroundColor Yellow
+    exit 0
+  }
+  # The features are on but WSL itself (its Linux kernel / the WSL app) isn't installed yet: install it.
+  Step "Installing WSL"
+  $ErrorActionPreference = "Continue"
+  & wsl.exe --update
+  if ((Test-Wsl --status) -ne 0) { & wsl.exe --update --web-download }
+  if ((Test-Wsl --status) -ne 0) { & wsl.exe --install --no-distribution --web-download }
+  $ErrorActionPreference = "Stop"
+  if ((Test-Wsl --status) -ne 0) {
+    throw "WSL couldn't be installed. Run: wsl --install --no-distribution, restart this machine, then run this again."
+  }
 }
 Step "Updating WSL (systemd support needs a recent WSL)"
+$ErrorActionPreference = "Continue"
 & wsl.exe --update
-& wsl.exe --set-default-version 2 *> $null
+$ErrorActionPreference = "Stop"
+Test-Wsl --set-default-version 2 | Out-Null
 
 # WSL 2 runs Ubuntu in a small virtual machine. That needs two Windows features (the wsl command can be installed
 # without them) and virtualization turned on in the BIOS/UEFI.
@@ -123,14 +168,28 @@ elseif ($Networking -ne "mirrored") { Write-Host "WSL keeps its default networki
 if ($MemoryGB -gt 0) {
   if (Get-WslSetting "memory") { Write-Host "Keeping the memory limit already set in $wslConfig." } else { $want["memory"] = "${MemoryGB}GB" }
 }
-if ($want.Count) {
-  Step "Setting $(($want.Keys | ForEach-Object { "$_=$($want[$_])" }) -join ', ') in $wslConfig"
-  $lines = [System.Collections.Generic.List[string]]($wslText -split "\r?\n")
-  if ($wslText) { Copy-Item $wslConfig "$wslConfig.bak-$(Get-Date -Format yyyyMMddHHmmss)" }
+# With mirrored networking, Windows itself (a browser on this machine) reaches what WSL serves at this machine's own
+# network address only with hostAddressLoopback, an [experimental] setting.
+$wantExp = [ordered]@{}
+if (($want["networkingMode"] -eq "mirrored" -or $current -eq "mirrored") -and -not (Get-WslSetting "hostAddressLoopback")) {
+  $wantExp["hostAddressLoopback"] = "true"
+}
+function Add-WslSettings($lines, $section, $settings) {
+  if (-not $settings.Count) { return }
+  $new = [string[]]@($settings.Keys | ForEach-Object { "$_=$($settings[$_])" })
   $at = -1
-  for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[wsl2\]\s*$') { $at = $i; break } }
-  $new = @($want.Keys | ForEach-Object { "$_=$($want[$_])" })
-  if ($at -ge 0) { $lines.InsertRange($at + 1, [string[]]$new) } else { if ($wslText.Trim()) { $lines.Add("") }; $lines.Add("[wsl2]"); $lines.AddRange([string[]]$new) }
+  for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match "^\s*\[$section\]\s*$") { $at = $i; break } }
+  if ($at -ge 0) { $lines.InsertRange($at + 1, $new) }
+  else { if ($lines.Count) { $lines.Add("") }; $lines.Add("[$section]"); $lines.AddRange($new) }
+}
+if ($want.Count -or $wantExp.Count) {
+  $all = @($want.Keys | ForEach-Object { "$_=$($want[$_])" }) + @($wantExp.Keys | ForEach-Object { "$_=$($wantExp[$_])" })
+  Step "Setting $($all -join ', ') in $wslConfig"
+  $lines = New-Object 'System.Collections.Generic.List[string]'
+  if ($wslText.Trim()) { $lines.AddRange([string[]]($wslText.TrimEnd() -split "\r?\n")) }
+  if ($wslText) { Copy-Item $wslConfig "$wslConfig.bak-$(Get-Date -Format yyyyMMddHHmmss)" }
+  Add-WslSettings $lines "wsl2" $want
+  Add-WslSettings $lines "experimental" $wantExp
   [System.IO.File]::WriteAllText($wslConfig, (($lines -join "`r`n").TrimEnd() + "`r`n"))
   # WSL reads .wslconfig when it starts. Restart it now only if nothing else runs in it.
   $running = Get-WslDistros -Running | Where-Object { $_ -ne $Distro }
@@ -220,7 +279,7 @@ if ($distros -notcontains $Distro) {
 
 Step "Turning on systemd in $Distro"
 Wsl -d $Distro -u root -- sh -c "printf '[boot]\nsystemd=true\n\n[user]\ndefault=root\n\n[interop]\nenabled=true\nappendWindowsPath=false\n' > /etc/wsl.conf" | Out-Null
-& wsl.exe --terminate $Distro *> $null
+Test-Wsl --terminate $Distro | Out-Null
 Start-Sleep -Seconds 2
 $state = (Wsl -d $Distro -u root -- sh -c "systemctl is-system-running --wait 2>/dev/null || true").Trim()
 if ($state -notmatch "running|degraded") { throw "systemd didn't start in $Distro (state: $state). Run: wsl --update, then this again." }

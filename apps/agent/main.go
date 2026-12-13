@@ -350,6 +350,18 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
+	case "deleteLocalDump":
+		// Deletes one file, so it doesn't take the task slot.
+		go func() {
+			if m.Args.DeleteLocalDump == nil {
+				sendLive(result(m.ID, errors.New("deleteLocalDump without its arguments")))
+				return
+			}
+			data, err := deleteLocalDump(*m.Args.DeleteLocalDump)
+			r := result(m.ID, err)
+			r.Data = data
+			sendLive(r)
+		}()
 	case "readLegacyEnv":
 		// Only reads one small file, so it doesn't take the task slot.
 		go func() {

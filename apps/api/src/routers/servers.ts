@@ -20,11 +20,11 @@ import {AGENT_CHANGES} from '../agent/changelog.ts'
  * Local servers are reached through the tunnel, so they get the local Caddy (127.0.0.1:8090, behind the tunnel) and
  * Meilisearch on the machine's own network instead of the cloud servers' Caddy on ports 80/443.
  */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
+const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
 /** On local servers Docker waits until clients run there in containers, so it doesn't count as missing setup. */
 const LOCAL_AUTO_STEPS = new Set(['updates', 'swap', 'print'])
 /** Only for local servers (the agent reports them everywhere): a cloud server has its own Caddy and Meilisearch. */
-const LOCAL_ONLY_STEPS = new Set(['caddy-local', 'meilisearch-local', 'wsl-mirrored'])
+const LOCAL_ONLY_STEPS = new Set(['caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
 
 /**
  * The print service's libraries are for backends pm2 runs on the server itself (Linux's pm2: pm2 for Windows runs

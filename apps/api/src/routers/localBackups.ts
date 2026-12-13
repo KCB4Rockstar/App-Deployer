@@ -1,16 +1,18 @@
 // Local servers' databases: the ones the agent found in the pm2 apps' .env files, which of them are backed up, and
 // their backups. See deploy/localbackups.ts.
+import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
-import {and, desc, eq} from 'drizzle-orm'
+import {and, desc, eq, inArray} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
-import {backupTarget, downloadUrl} from '../deploy/spaces.ts'
+import {backupTarget, deleteObject, downloadUrl} from '../deploy/spaces.ts'
+import {isConnected, runCommand} from '../agent/hub.ts'
 import {nightlyConfig} from '../deploy/nightly.ts'
 import {compareVersions} from '../agent/release.ts'
-import {LOCAL_BACKUP_AGENT_SINCE, LOCAL_RESTORE_AGENT_SINCE, backupLocalDatabase, restoreLocalBackup, uploadLocalBackup} from '../deploy/localbackups.ts'
+import {LOCAL_BACKUP_AGENT_SINCE, LOCAL_DELETE_DUMP_AGENT_SINCE, LOCAL_RESTORE_AGENT_SINCE, backupLocalDatabase, restoreLocalBackup, uploadLocalBackup} from '../deploy/localbackups.ts'
 
 const ld = schema.localDatabases
 const lb = schema.localBackups
@@ -205,5 +207,64 @@ export const localBackupsRouter = router({
     if (!target) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The backup bucket is not set up'})
     await audit(ctx.user, 'localdb.download', `server:${b.serverId}`, {database: b.databaseName, key: b.objectKey}, ctx.ip)
     return {url: await downloadUrl(target, b.bucket, b.objectKey)}
+  }),
+
+  /**
+   * Deletes local machines' backups (from the Backups page): the dump on the machine (agents from 0.30.0, while the
+   * machine is online), the off-site copy, then the record. A dump the machine can't delete now stays there and is
+   * removed by age like any other; keptOnMachine names those. Backups still running or uploading, and those of a
+   * server restoring a database right now, are left alone.
+   */
+  removeBackups: protectedProcedure.input(z.object({ids: z.array(z.string().uuid()).min(1).max(200)})).mutation(async ({ctx, input}) => {
+    const rows = await db.select().from(lb).where(inArray(lb.id, input.ids))
+    const servers = new Map((await db.select().from(schema.servers)).map((s) => [s.id, s]))
+    const restoring = new Set(
+      (await db.select({id: schema.serverTasks.serverId}).from(schema.serverTasks).where(and(eq(schema.serverTasks.status, 'running'), eq(schema.serverTasks.kind, 'restore')))).map((r) => r.id),
+    )
+    const target = await backupTarget()
+    let deleted = 0
+    let freed = 0
+    const failed: string[] = []
+    const keptOnMachine: string[] = []
+    for (const row of rows) {
+      const label = row.file ?? row.databaseName
+      if (row.status === 'running' || row.offsite === 'waiting' || row.offsite === 'uploading') {
+        failed.push(`${label}: still being made or uploaded`)
+        continue
+      }
+      if (row.serverId && restoring.has(row.serverId)) {
+        failed.push(`${label}: ${row.serverName} is restoring a database right now`)
+        continue
+      }
+      try {
+        // 1. The dump on the machine.
+        const server = row.serverId ? servers.get(row.serverId) : undefined
+        let machine: 'deleted' | 'gone' | 'kept' | 'none' = 'none'
+        if (row.file && row.status === 'succeeded') {
+          if (server && isConnected(server.id) && compareVersions(server.agentVersion ?? '0', LOCAL_DELETE_DUMP_AGENT_SINCE) >= 0) {
+            const r = await runCommand(server.id, randomUUID(), 'deleteLocalDump', {deleteLocalDump: {database: row.databaseName, port: row.port, file: row.file}}, 60_000)
+            if (!r.ok) throw new Error(`couldn't delete it on ${row.serverName}: ${r.error}`)
+            machine = r.data?.deleted === 'true' ? 'deleted' : 'gone'
+          } else {
+            machine = 'kept'
+          }
+        }
+        // 2. The off-site copy.
+        if (row.offsite === 'uploaded' && row.bucket && row.objectKey) {
+          if (!target) throw new Error("the backup bucket is not set up, so its off-site copy can't be deleted")
+          await deleteObject(target, row.bucket, row.objectKey)
+        }
+        // 3. The record.
+        await db.delete(lb).where(eq(lb.id, row.id))
+        await audit(ctx.user, 'localdb.backup.delete', `server:${row.serverId}`, {database: row.databaseName, file: row.file, key: row.objectKey, size: row.sizeBytes, machine}, ctx.ip)
+        if (machine === 'kept') keptOnMachine.push(`${row.file} (${row.serverName})`)
+        deleted++
+        freed += row.sizeBytes ?? 0
+      } catch (e) {
+        failed.push(`${label}: ${(e as Error).message}`)
+      }
+    }
+    if (failed.length && !deleted) throw new TRPCError({code: 'BAD_REQUEST', message: `Couldn't delete: ${failed[0]}`})
+    return {deleted, freed, failed, keptOnMachine}
   }),
 })

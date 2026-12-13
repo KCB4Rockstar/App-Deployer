@@ -178,6 +178,7 @@ type commandArgs struct {
 	SetLocalName     *localNameSpec         `json:"setLocalName"`
 	ServerCleanup    *serverCleanupSpec     `json:"serverCleanup"`
 	MoveDatabase     *moveDatabaseSpec      `json:"moveDatabase"`
+	DeleteLocalDump  *deleteDumpSpec        `json:"deleteLocalDump"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

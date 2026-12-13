@@ -9,8 +9,10 @@ import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Empty from '@/components/ui/Empty.vue'
-import Input from '@/components/ui/Input.vue'
+import SearchBox from '@/components/SearchBox.vue'
+import {matches, useSearchParam} from '@/lib/search'
 import NewClient from '@/components/NewClient.vue'
+import NewAppDeployment from '@/components/NewAppDeployment.vue'
 
 const qc = useQueryClient()
 const fresh = ref(false)
@@ -27,7 +29,7 @@ function reload() {
   qc.invalidateQueries({queryKey: ['dns.discovery']})
 }
 
-const filter = ref('')
+const search = useSearchParam()
 const onlyIssues = ref(false)
 /** null = every server. */
 const serverFilter = ref<string | null>(null)
@@ -37,7 +39,7 @@ const onServer = (id: string | null) => !serverFilter.value || id === serverFilt
 const clients = computed(() =>
   (data.value?.result?.clients ?? []).filter(
     (c) =>
-      c.codename.includes(filter.value.toLowerCase().trim()) &&
+      matches(search.value, c.codename, ...c.hostnames.map((h) => h.hostname)) &&
       (!onlyIssues.value || c.hostnames.some((h) => h.issues.length)) &&
       [...c.serverIds, ...c.oldServerIds].some(onServer),
   ),
@@ -53,6 +55,7 @@ const issueCount = computed(
 // Clients the dashboard deploys (as opposed to the pm2/nginx ones discovered below).
 const managed = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), refetchInterval: 30_000})
 const newOpen = ref(false)
+const newAppOpen = ref(false)
 const errCounts = useQuery({queryKey: ['errors.byClient'], queryFn: () => trpc.errors.byClient.query(), refetchInterval: 60_000})
 const errs = computed(() => errCounts.data.value ?? {})
 const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'bad' : s === 'stopped' ? 'neutral' : 'warn')
@@ -74,7 +77,15 @@ const managedGroups = computed(() => {
   for (const g of groups.values()) g.rows.sort((a, b) => byName({name: a.displayName}, {name: b.displayName}))
   return [...groups.values()].sort(byName)
 })
-const shownGroups = computed(() => managedGroups.value.filter((g) => !managedServer.value || g.id === managedServer.value))
+const matchesClient = (m: Managed) =>
+  matches(search.value, m.displayName, m.codename, m.appName, m.serverName, m.status, m.clusterName, m.databaseName, ...m.components.map((c) => c.name))
+// While searching, a server with no matching client is left out.
+const shownGroups = computed(() =>
+  managedGroups.value
+    .filter((g) => !managedServer.value || g.id === managedServer.value)
+    .map((g) => ({...g, rows: g.rows.filter(matchesClient)}))
+    .filter((g) => g.rows.length),
+)
 /** Where a client's database is: its cluster, or the local machine's own Postgres. */
 function dbPlace(m: Managed) {
   if (m.clusterName) return {place: m.clusterName, database: m.databaseName}
@@ -85,9 +96,12 @@ function dbPlace(m: Managed) {
 
 <template>
   <PageHeader title="Clients">
+    <Button variant="secondary" @click="newAppOpen = true"><Plus class="size-4" />Deploy another app</Button>
     <Button @click="newOpen = true"><Plus class="size-4" />New client</Button>
   </PageHeader>
   <NewClient v-model:open="newOpen" />
+  <NewAppDeployment v-model:open="newAppOpen" />
+  <div class="mb-4"><SearchBox v-model="search" placeholder="Search clients, servers, apps, databases" /></div>
 
   <Card title="Deployed from the dashboard" class="mb-8" flush>
     <p v-if="managed.error.value" class="px-4 py-3 text-sm text-bad">{{ errorMessage(managed.error.value) }}</p>
@@ -113,17 +127,25 @@ function dbPlace(m: Managed) {
         <tbody v-for="(g, gi) in shownGroups" :key="g.id">
           <!-- Each server starts with a gap and a heading of its own, so where one server's clients end is plain. -->
           <tr v-if="gi > 0" aria-hidden="true"><td colspan="5" class="h-5 border-b border-border bg-bg p-0"></td></tr>
-          <tr class="border-b border-border bg-muted">
+          <tr class="border-b border-border bg-muted" :data-subsection="g.name">
             <th colspan="5" class="px-4 py-2.5 text-left">
               <RouterLink v-if="g.id !== NO_SERVER" :to="{name: 'server', params: {id: g.id}}" class="text-base font-semibold hover:underline">{{ g.name }}</RouterLink>
               <span v-else class="text-base font-semibold">{{ g.name }}</span>
               <span class="ml-2 text-xs font-normal text-fg-muted">{{ g.rows.length }} {{ g.rows.length === 1 ? 'client' : 'clients' }}</span>
             </th>
           </tr>
-          <tr v-for="m in g.rows" :key="m.id" class="border-b border-border hover:bg-muted/60">
+          <tr
+            v-for="m in g.rows"
+            :key="m.id"
+            class="border-b border-border hover:bg-muted/60"
+            :data-subsection="m.vec ? m.displayName : `${m.displayName} · ${m.appName}`"
+            data-subsection-level="3"
+            :data-subsection-href="m.vec ? `/clients/${m.codename}` : `/clients/${m.codename}?app=${m.appKey}`"
+          >
             <td class="px-4 py-2.5">
-              <RouterLink :to="{name: 'client', params: {codename: m.codename}}" class="font-medium hover:underline">{{ m.displayName }}</RouterLink>
+              <RouterLink :to="{name: 'client', params: {codename: m.codename}, query: m.vec ? {} : {app: m.appKey}}" class="font-medium hover:underline">{{ m.displayName }}</RouterLink>
               <span class="ml-2 font-mono text-xs text-fg-muted">{{ m.codename }}</span>
+              <Badge v-if="!m.vec" class="ml-2">{{ m.appName }}</Badge>
             </td>
             <td class="px-4 py-2.5"><Badge :tone="statusTone(m.status)">{{ m.status }}</Badge></td>
             <td class="px-4 py-2.5 text-xs">
@@ -143,6 +165,7 @@ function dbPlace(m: Managed) {
           </tr>
         </tbody>
       </table>
+      <p v-if="!shownGroups.length" class="px-4 py-3 text-sm text-fg-muted">No client matches "{{ search }}".</p>
     </template>
   </Card>
 
@@ -163,7 +186,6 @@ function dbPlace(m: Managed) {
 
   <template v-else-if="data?.result">
     <div class="mb-4 flex flex-wrap items-center gap-3">
-      <div class="w-64"><Input v-model="filter" placeholder="Filter by codename" /></div>
       <div class="flex flex-wrap gap-1.5">
         <button type="button" :class="chip(!serverFilter)" @click="serverFilter = null">All servers</button>
         <button v-for="sv in data.servers" :key="sv.id" type="button" :class="chip(serverFilter === sv.id)" @click="serverFilter = sv.id">{{ sv.name }}</button>

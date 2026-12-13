@@ -27,6 +27,7 @@ import DnsPropagation from '@/components/DnsPropagation.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
 import ReportSeeds from '@/components/ReportSeeds.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
+import NewAppDeployment from '@/components/NewAppDeployment.vue'
 import SettingValueInput from '@/components/SettingValueInput.vue'
 import {isRegionKey, REGION_KEYS} from '@/lib/region'
 
@@ -55,9 +56,12 @@ function openRename(current: string) {
 const busy = ref(false) // a task is running; set from `tasks` below
 // Where to go once a task that removes this client finishes (a delete, or cancelling its migration).
 const removing = ref<string | null>(null)
+// Which of the client's apps this page shows (?app=lpr); VEC when left out.
+const appKey = computed(() => (typeof route.query.app === 'string' ? route.query.app : undefined))
+const appQuery = computed(() => (appKey.value ? {app: appKey.value} : {}))
 const d = useQuery({
-  queryKey: computed(() => ['deployments.get', props.codename]),
-  queryFn: () => trpc.deployments.get.query({codename: props.codename}),
+  queryKey: computed(() => ['deployments.get', props.codename, appKey.value]),
+  queryFn: () => trpc.deployments.get.query({codename: props.codename, app: appKey.value}),
   // Not while it's being removed: it disappears at the end of that task, and the page leaves once it's done.
   refetchInterval: (): number | false => (removing.value ? false : busy.value ? 3000 : 30_000),
   retry: false,
@@ -97,7 +101,7 @@ function reload() {
 // ---- tasks
 const openTaskId = ref<string | null>(typeof route.query.task === 'string' ? route.query.task : null)
 watch(openTaskId, (v) => {
-  if (!v && route.query.task) router.replace({query: {}})
+  if (!v && route.query.task) router.replace({query: appQuery.value})
 })
 function started(r: {taskId: string}) {
   openTaskId.value = r.taskId
@@ -166,10 +170,40 @@ const rollback = useMutation({
     started(r)
   },
 })
+// ---- update to latest: several components at once, in one task
+const latestOpen = ref(false)
+const latestPick = reactive<Record<string, boolean>>({})
+/** Deployed components the dashboard can deploy, each with the newest published version. */
+const latestRows = computed(() =>
+  (d.data.value?.components ?? [])
+    .filter((c) => c.deployable && c.version)
+    .map((c) => ({key: c.key, name: c.name, kind: c.kind, version: c.version!, latest: versionsOf(c.key)[0] ?? null, error: versions.data.value?.[c.key]?.error ?? null})),
+)
+const latestChosen = computed(() => latestRows.value.filter((r) => r.latest && r.latest !== r.version && latestPick[r.key]))
+function openLatest() {
+  for (const k of Object.keys(latestPick)) delete latestPick[k]
+  for (const r of latestRows.value) latestPick[r.key] = !!r.latest && r.latest !== r.version
+  updateLatest.reset()
+  latestOpen.value = true
+}
+const updateLatest = useMutation({
+  mutationFn: () =>
+    trpc.deployments.deployMany.mutate({id: d.data.value!.id, components: latestChosen.value.map((r) => ({component: r.key, version: r.latest!}))}),
+  onSuccess: (r) => {
+    latestOpen.value = false
+    started(r)
+  },
+})
+
 const actionError = computed(() => deploy.error.value ?? action.error.value ?? reprovision.error.value ?? add.error.value)
 const frontendHealth = (key: string) => health.data.value?.frontends.find((f) => f.key === key) ?? null
 const live = (key: string) => d.data.value?.containers.find((c) => c.component === key && c.live) ?? null
 const neverDeployed = computed(() => !!d.data.value && d.data.value.components.every((c) => !c.version))
+/** VEC's deployment (with its backups, migrations, report seeds and so on), or another app's. */
+const vec = computed(() => d.data.value?.app.vec ?? true)
+/** Containers the dashboard can restart, stop and start, and show the live log of. */
+const isContainer = (kind: string) => kind === 'api' || kind === 'service' || kind === 'worker'
+const addAppOpen = ref(false)
 
 const statusTone = (s: string) =>
   s === 'healthy' ? 'ok' : s === 'failed' ? 'bad' : s === 'stopped' ? 'neutral' : 'warn'
@@ -318,6 +352,17 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
     <PageHeader :title="d.data.value.client.displayName" :description="`${d.data.value.client.codename} · created ${ago(d.data.value.createdAt)}`">
       <template #crumbs><RouterLink to="/clients" class="text-xs text-fg-muted hover:text-fg">Clients /</RouterLink></template>
       <Badge :tone="statusTone(d.data.value.status)">{{ d.data.value.status }}</Badge>
+      <Button
+        v-if="!neverDeployed"
+        variant="secondary"
+        size="sm"
+        title="Update several components to their newest versions at once"
+        :disabled="!!running || !d.data.value.server.online"
+        @click="openLatest"
+      >
+        <Rocket class="size-3.5" />Update to latest
+      </Button>
+      <Button variant="secondary" size="sm" title="Deploy another app for this client" @click="addAppOpen = true">Add app</Button>
       <Button variant="secondary" size="icon" aria-label="Rename" title="Rename" @click="openRename(d.data.value.client.displayName)"><Pencil class="size-4" /></Button>
     </PageHeader>
     <Modal v-model:open="renaming" title="Rename client" :description="`The display name only. The codename ${d.data.value.client.codename} stays, with its addresses, containers and databases.`">
@@ -331,10 +376,51 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       </form>
     </Modal>
 
+    <Modal v-model:open="latestOpen" title="Update to latest" :description="`${d.data.value.client.codename}'s ${d.data.value.app.name} components. The ones you tick deploy one after another in one task; if one fails, the ones after it aren't touched.`">
+      <p v-if="versions.isLoading.value" class="text-sm text-fg-muted">Looking up the newest versions…</p>
+      <ul v-else class="divide-y divide-border rounded-md border border-border">
+        <li v-for="r in latestRows" :key="r.key">
+          <label class="flex items-center gap-3 px-3 py-2 text-sm" :class="!r.latest || r.latest === r.version ? 'text-fg-muted' : 'cursor-pointer'">
+            <input v-model="latestPick[r.key]" type="checkbox" class="size-4" :disabled="!r.latest || r.latest === r.version" />
+            <span class="font-medium">{{ r.name }}</span>
+            <span class="ml-auto font-mono text-xs">
+              <template v-if="r.error"><span class="text-bad">can't list versions</span></template>
+              <template v-else-if="!r.latest">no release</template>
+              <template v-else-if="r.latest === r.version">{{ r.version }} · up to date</template>
+              <template v-else>{{ r.version }} → {{ r.latest }}</template>
+            </span>
+          </label>
+        </li>
+        <li v-if="!latestRows.length" class="px-3 py-2 text-sm text-fg-muted">Nothing here can be deployed from the dashboard.</li>
+      </ul>
+      <p v-if="latestChosen.some((r) => r.kind === 'api')" class="mt-3 text-xs text-fg-muted">The backend's database is backed up before its update, and its migrations run.</p>      <p v-if="updateLatest.error.value" class="mt-3 text-sm text-bad">{{ errorMessage(updateLatest.error.value) }}</p>
+      <div class="mt-4 flex justify-end gap-2">
+        <Button variant="ghost" @click="latestOpen = false">Cancel</Button>
+        <Button :disabled="!latestChosen.length || !!running" :loading="updateLatest.isPending.value" @click="updateLatest.mutate()">
+          <Rocket class="size-4" />Deploy {{ latestChosen.length || '' }}
+        </Button>
+      </div>
+    </Modal>
+
+    <NewAppDeployment v-model:open="addAppOpen" :codename="d.data.value.client.codename" />
+    <nav v-if="d.data.value.apps.length > 1 || !vec" class="mb-4 flex flex-wrap gap-1.5" aria-label="This client's apps">
+      <RouterLink
+        v-for="a in d.data.value.apps"
+        :key="a.key"
+        :to="{name: 'client', params: {codename: d.data.value.client.codename}, query: a.key === 'vec' ? {} : {app: a.key}}"
+        :class="[
+          'rounded-md border px-2.5 py-1 text-xs',
+          a.key === d.data.value.app.key ? 'border-fg bg-fg text-bg' : 'border-border text-fg-muted hover:text-fg',
+        ]"
+      >
+        {{ a.name }}
+      </RouterLink>
+    </nav>
+
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
       <div class="min-w-0 space-y-6 lg:col-span-2" data-section-group="main">
         <MigrationPanel
-          v-if="!migrationDismissed"
+          v-if="vec && !migrationDismissed"
           :deployment-id="d.data.value.id"
           :codename="d.data.value.client.codename"
           :components="d.data.value.components"
@@ -362,11 +448,11 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 </template>
                 <span v-if="c.deployedAt" class="text-xs text-fg-muted">deployed {{ ago(c.deployedAt) }}</span>
                 <span class="ml-auto flex items-center gap-1">
-                  <Button v-if="c.kind === 'api'" size="sm" variant="ghost" title="Open the live log in its own window" @click="openLog({deploymentId: d.data.value.id, component: c.key})">
+                  <Button v-if="isContainer(c.kind)" size="sm" variant="ghost" title="Open the live log in its own window" @click="openLog({deploymentId: d.data.value.id, component: c.key})">
                     <ScrollText class="size-3.5" />Log
                   </Button>
                   <Button
-                    v-if="!c.required && c.kind !== 'api'"
+                    v-if="!c.required && c.kind === 'spa'"
                     size="sm"
                     variant="ghost"
                     :disabled="!!running || !d.data.value.server.online"
@@ -400,7 +486,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 >
                   <Undo2 class="size-3.5" />Roll back to {{ c.previousVersion }}
                 </Button>
-                <template v-if="c.kind === 'api' && live(c.key)">
+                <template v-if="isContainer(c.kind) && live(c.key)">
                   <Button size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'restart'})"><RotateCw class="size-3.5" />Restart</Button>
                   <Button v-if="live(c.key)!.state === 'running'" size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'stop'})"><Square class="size-3.5" />Stop</Button>
                   <Button v-else size="sm" variant="secondary" :disabled="!!running" @click="action.mutate({key: c.key, action: 'start'})"><Play class="size-3.5" />Start</Button>
@@ -439,9 +525,10 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <p v-else-if="d.data.value.server.notReady" class="px-4 pb-3 text-sm text-warn">{{ d.data.value.server.notReady }}</p>
         </Card>
 
-        <ReportSeeds :deployment-id="d.data.value.id" :busy="!!running || !d.data.value.server.online" @started="started" />
+        <ReportSeeds v-if="vec" :deployment-id="d.data.value.id" :busy="!!running || !d.data.value.server.online" @started="started" />
 
         <LanAccessPanel
+          :vec="vec"
           :deployment-id="d.data.value.id"
           :components="d.data.value.components"
           :busy="!!running || !d.data.value.server.online"
@@ -449,6 +536,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         />
 
         <DomainList
+          v-if="vec"
           :deployment-id="d.data.value.id"
           :components="d.data.value.components"
           :busy="!!running || !d.data.value.server.online"
@@ -510,14 +598,14 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <p v-if="saveSetting.error.value || reveal.error.value" class="px-4 pb-3 text-sm text-bad">{{ errorMessage(saveSetting.error.value ?? reveal.error.value) }}</p>
         </Card>
         <LocalDatabases
-          v-if="d.data.value.localDatabase"
+          v-if="vec && d.data.value.localDatabase"
           :server-id="d.data.value.server.id"
           :online="d.data.value.server.online"
           :database="d.data.value.databaseName!"
           title="Backups"
           :description="`This client's database is ${d.data.value.server.name}'s own Postgres, so its backups are kept on the machine (/var/backups/vec-agent) and uploaded to the backup bucket when Off-site is on for the server. Nightly and Off-site are the server's switches. Backups before updates and deletes still happen.`"
         />
-        <Card v-else title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush scroll>
+        <Card v-else-if="vec || d.data.value.clusterName" title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush scroll>
           <template #actions>
             <label
               class="flex items-center gap-2 text-xs text-fg-muted"
@@ -545,7 +633,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
         <!-- A finished migration that was dismissed: kept here at the bottom (switching back is still in it). -->
         <MigrationPanel
-          v-if="migrationDismissed"
+          v-if="vec && migrationDismissed"
           :deployment-id="d.data.value.id"
           :codename="d.data.value.client.codename"
           :components="d.data.value.components"
@@ -556,7 +644,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       </div>
 
       <div class="min-w-0 space-y-6" data-section-group="side">
-        <Card title="Health">
+        <Card v-if="vec" title="Health">
           <template v-if="health.data.value">
             <div v-if="health.data.value.api" class="mb-2 flex items-center gap-2">
               <Badge :tone="health.data.value.ok ? 'ok' : 'bad'">{{ health.data.value.ok ? 'ready' : health.data.value.status || 'unreachable' }}</Badge>
@@ -641,7 +729,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </ul>
         </Card>
 
-        <Card title="Move to another server">
+        <Card v-if="vec" title="Move to another server">
           <p class="mb-3 text-sm text-fg-muted">
             Moves the apps, the client's files and its DNS to another server, at the versions it runs now. The database stays on its cluster (moving it is
             separate, below). The client is
@@ -650,9 +738,21 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <Button variant="secondary" :disabled="!!running" @click="openMove"><Truck class="size-4" />Move {{ d.data.value.client.codename }}</Button>
         </Card>
 
-        <DatabaseMove :deployment-id="d.data.value.id" :codename="d.data.value.client.codename" :busy="!!running" @started="started" @open-task="(id) => (openTaskId = id)" />
+        <DatabaseMove v-if="vec" :deployment-id="d.data.value.id" :codename="d.data.value.client.codename" :busy="!!running" @started="started" @open-task="(id) => (openTaskId = id)" />
 
-        <Card title="Delete client">
+        <Card v-if="!vec" :title="`Remove ${d.data.value.app.name}`">
+          <p class="mb-3 text-sm text-fg-muted">
+            Removes {{ d.data.value.app.name }} from this client: {{ d.data.value.components.map((c) => c.name).join(', ') }}, their containers and folders on
+            {{ d.data.value.server.name }}, and their DNS records.
+            <template v-if="d.data.value.databaseName">
+              Its database {{ d.data.value.databaseName }} is backed up first
+              {{ d.data.value.clusterName ? 'and then dropped' : `and kept on ${d.data.value.server.name}'s Postgres` }}.
+            </template>
+            The client's other apps stay.
+          </p>
+          <Button variant="danger" :disabled="!!running" @click="(deleteOpen = true), (confirmText = '')"><Trash2 class="size-4" />Remove {{ d.data.value.app.name }}</Button>
+        </Card>
+        <Card v-else title="Delete client">
           <p class="mb-3 text-sm text-fg-muted">
             Deletes <strong class="text-fg">every app of this client</strong> ({{ d.data.value.components.map((c) => c.name).join(', ') }})
             <strong class="text-fg">and its database</strong>. The database is backed up first; nothing is deleted if that backup fails.
@@ -752,7 +852,19 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       </div>
     </Modal>
 
-    <Modal v-model:open="deleteOpen" :title="`Delete ${d.data.value.client.displayName} (${d.data.value.client.codename})?`">
+    <Modal v-if="!vec" v-model:open="deleteOpen" :title="`Remove ${d.data.value.app.name} from ${d.data.value.client.displayName}?`">
+      <p class="mb-3 text-sm text-fg-muted">
+        Its containers, folders and DNS records go{{ d.data.value.databaseName ? `, after a backup of ${d.data.value.databaseName}` : '' }}.
+      </p>
+      <p class="mb-2 text-sm">Type <span class="font-mono font-medium">{{ d.data.value.client.codename }}</span> to confirm.</p>
+      <Input v-model="confirmText" mono autocomplete="off" />
+      <div class="mt-3 flex gap-2">
+        <Button variant="danger" :disabled="confirmText !== d.data.value.client.codename" :loading="remove.isPending.value" @click="remove.mutate()">Remove {{ d.data.value.app.name }}</Button>
+        <Button variant="ghost" @click="deleteOpen = false">Cancel</Button>
+      </div>
+      <p v-if="remove.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(remove.error.value) }}</p>
+    </Modal>
+    <Modal v-else v-model:open="deleteOpen" :title="`Delete ${d.data.value.client.displayName} (${d.data.value.client.codename})?`">
       <div class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
         <p class="mb-1 font-medium text-bad">This deletes the client's apps AND its database.</p>
         <ul class="list-disc space-y-0.5 pl-5">

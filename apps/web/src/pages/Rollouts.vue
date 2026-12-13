@@ -82,13 +82,23 @@ const plan = useQuery({
   queryFn: () => trpc.rollouts.plan.query({component: form.component, version: form.version}),
   enabled: computed(() => !!form.component && !!form.version),
 })
-// deployment id -> wave (0 = leave out)
+// deployment id -> wave, and whether it's in the rollout. Both outlast a change of component or version, so a
+// hand-picked set of clients stays picked; a client seen for the first time starts included.
 const waveOf = reactive<Record<string, number>>({})
+const picked = reactive<Record<string, boolean>>({})
 watch(() => plan.data.value, (p) => {
-  for (const k of Object.keys(waveOf)) delete waveOf[k]
-  for (const c of p ?? []) waveOf[c.deploymentId] = c.excluded ? 0 : c.wave
+  for (const c of p ?? []) {
+    if (!(c.deploymentId in waveOf)) waveOf[c.deploymentId] = c.wave
+    if (!(c.deploymentId in picked)) picked[c.deploymentId] = true
+  }
 }, {immediate: true})
-const chosen = computed(() => (plan.data.value ?? []).filter((c) => !c.excluded && waveOf[c.deploymentId]! > 0))
+const selectable = computed(() => (plan.data.value ?? []).filter((c) => !c.excluded))
+const chosen = computed(() => selectable.value.filter((c) => picked[c.deploymentId]))
+const allPicked = computed(() => selectable.value.length > 0 && chosen.value.length === selectable.value.length)
+const somePicked = computed(() => chosen.value.length > 0 && !allPicked.value)
+const pickAll = (on: boolean) => {
+  for (const c of selectable.value) picked[c.deploymentId] = on
+}
 const chosenWaves = computed(() => [...new Set(chosen.value.map((c) => waveOf[c.deploymentId]!))].sort())
 
 const confirmOpen = ref(false)
@@ -172,17 +182,45 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
       <Empty v-else-if="plan.data.value && !plan.data.value.length" title="No client runs this component yet" />
       <table v-else-if="plan.data.value" class="w-full text-sm">
         <thead class="border-b border-border text-left text-xs text-fg-muted">
-          <tr><th class="px-4 py-2 font-medium">Client</th><th class="px-4 py-2 font-medium">Server</th><th class="px-4 py-2 font-medium">Running</th><th class="px-4 py-2 font-medium">Wave</th></tr>
+          <tr>
+            <th class="w-8 py-2 pl-4">
+              <input
+                type="checkbox"
+                class="size-4 align-middle"
+                :title="allPicked ? 'Leave every client out' : 'Include every client'"
+                :checked="allPicked"
+                :indeterminate="somePicked"
+                :disabled="!selectable.length"
+                @change="pickAll(!allPicked)"
+              />
+            </th>
+            <th class="px-4 py-2 font-medium">Client <span class="font-normal">({{ chosen.length }} of {{ selectable.length }})</span></th>
+            <th class="px-4 py-2 font-medium">Server</th><th class="px-4 py-2 font-medium">Running</th><th class="px-4 py-2 font-medium">Wave</th>
+          </tr>
         </thead>
         <tbody>
-          <tr v-for="c in plan.data.value" :key="c.deploymentId" class="border-b border-border last:border-0" :class="c.excluded ? 'text-fg-muted' : ''">
+          <tr
+            v-for="c in plan.data.value"
+            :key="c.deploymentId"
+            class="border-b border-border last:border-0"
+            :class="c.excluded || !picked[c.deploymentId] ? 'text-fg-muted' : ''"
+          >
+            <td class="py-2 pl-4">
+              <input
+                v-if="!c.excluded"
+                v-model="picked[c.deploymentId]"
+                type="checkbox"
+                class="size-4 align-middle"
+                :aria-label="`Include ${c.codename}`"
+              />
+            </td>
             <td class="px-4 py-2"><RouterLink :to="`/clients/${c.codename}`" class="font-mono hover:underline">{{ c.codename }}</RouterLink></td>
             <td class="px-4 py-2 text-xs">{{ c.serverName }}</td>
             <td class="px-4 py-2 font-mono text-xs">{{ c.version ?? '—' }}</td>
             <td class="px-4 py-2">
               <span v-if="c.excluded" class="text-xs">{{ c.excluded }}</span>
+              <span v-else-if="!picked[c.deploymentId]" class="text-xs">left out</span>
               <select v-else v-model.number="waveOf[c.deploymentId]" class="h-7 rounded-md border border-border bg-panel px-2 text-xs">
-                <option :value="0">leave out</option>
                 <option v-for="w in 3" :key="w" :value="w">wave {{ w }}</option>
               </select>
             </td>

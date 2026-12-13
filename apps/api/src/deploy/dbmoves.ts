@@ -59,7 +59,7 @@ export async function placeOf(d: Deployment): Promise<DatabasePlace | null> {
 }
 
 /** The port of the machine's own Postgres: the one its databases are on (most of them), or the usual 5432. */
-function localPort(server: Server) {
+export function localPort(server: Server) {
   const ports = (server.inventory?.databases ?? []).filter((x) => x.onMachine && !x.windows).map((x) => x.port)
   const count = new Map<number, number>()
   for (const p of ports) count.set(p, (count.get(p) ?? 0) + 1)

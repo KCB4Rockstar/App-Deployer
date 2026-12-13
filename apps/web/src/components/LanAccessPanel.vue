@@ -15,6 +15,8 @@ const props = defineProps<{
   deploymentId: string
   components: {key: string; name: string; kind: string}[]
   busy: boolean
+  /** VEC (the admin, the backend's CORS); otherwise another app, whose services get ports (workers have none). */
+  vec?: boolean
 }>()
 const emit = defineEmits<{started: [r: {taskId: string}]}>()
 
@@ -31,7 +33,11 @@ const on = ref(false)
 const addresses = ref('')
 const ports = reactive<Record<string, string>>({})
 // Every component can have a local port; one left empty stays off the site's network. The backend first.
-const portable = computed(() => [...props.components].sort((a, b) => Number(b.kind === 'api') - Number(a.kind === 'api')))
+const portable = computed(() =>
+  props.vec === false
+    ? props.components.filter((c) => c.kind === 'service')
+    : [...props.components].sort((a, b) => Number(b.kind === 'api') - Number(a.kind === 'api')),
+)
 
 const hasPorts = (s: Settings | null | undefined) => !!s && Object.keys(s.ports).length > 0
 // What's in effect: the saved settings, or (never saved) the suggested ones.
@@ -91,12 +97,12 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
         </template>
       </template>
       <template v-else>
-        Off: the client is only reachable through its tunnel addresses.
+        Off: {{ vec === false ? "it's" : 'the client is' }} only reachable through its tunnel addresses.
         {{ live ? '' : "After the switch-over, nginx's local site would still show the old admin, and its calls to pm2's backend port would fail." }}
       </template>
     </p>
     <div v-if="on" class="mt-2 grid max-w-xl gap-2 sm:grid-cols-3">
-      <label class="text-xs text-fg-muted sm:col-span-3">
+      <label v-if="vec !== false" class="text-xs text-fg-muted sm:col-span-3">
         Addresses people use (optional){{ lan.addresses.length ? `: it reports ${lan.addresses.join(', ')}` : '' }}
         <Input v-model="addresses" mono class="mt-1" placeholder="192.168.2.100, varion-vec.local" />
         <span class="mt-1 block">
@@ -104,10 +110,12 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
           .local name), so this is only needed for older ones. A .local name is set on the server's page.
         </span>
       </label>
-      <p class="text-xs text-fg-muted sm:col-span-3">Any component can have its own port; one left empty stays off the site's network.</p>
+      <p class="text-xs text-fg-muted sm:col-span-3">
+        {{ vec === false ? 'Each service' : 'Any component' }} can have its own port; one left empty stays off the site's network.
+      </p>
       <label v-for="c in portable" :key="c.key" class="text-xs text-fg-muted">
         {{ c.name }} port
-        <Input v-model="ports[c.key]" mono inputmode="numeric" class="mt-1" :placeholder="c.kind === 'api' ? '3015' : c.key === 'admin' ? '1000' : 'off'" />
+        <Input v-model="ports[c.key]" mono inputmode="numeric" class="mt-1" :placeholder="c.kind === 'api' ? '3015' : c.key === 'admin' ? '1000' : vec === false ? '8080' : 'off'" />
       </label>
     </div>
     <p v-if="on && !lan.agentReady" class="mt-2 text-xs text-warn">
@@ -117,10 +125,10 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
       <Button size="sm" :disabled="busy" :loading="save.isPending.value" @click="save.mutate()">
         {{ live ? (on ? 'Save and apply now' : 'Turn off now') : 'Save for the switch-over' }}
       </Button>
-      <span v-if="live && on" class="text-xs text-fg-muted">The backend is redeployed at its version so it accepts the local addresses.</span>
+      <span v-if="live && on && vec !== false" class="text-xs text-fg-muted">The backend is redeployed at its version so it accepts the local addresses.</span>
     </div>
     <div v-else-if="live && currentOn" class="mt-2">
-      <Button size="sm" variant="secondary" :disabled="busy" :loading="save.isPending.value" title="Redeploys the backend at its version and takes the ports again" @click="save.mutate()">
+      <Button size="sm" variant="secondary" :disabled="busy" :loading="save.isPending.value" :title="vec === false ? 'Takes the ports again' : 'Redeploys the backend at its version and takes the ports again'" @click="save.mutate()">
         Apply again
       </Button>
     </div>

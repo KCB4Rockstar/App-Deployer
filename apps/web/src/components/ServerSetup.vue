@@ -63,13 +63,17 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
     label: 'Meilisearch for containers',
     about: "Search engine for this machine's containers, on 127.0.0.1:7701. A Meilisearch already run by pm2 is left alone.",
   },
+  'postgres-local': {
+    label: 'Postgres for apps',
+    about: "PostgreSQL (Ubuntu's package) on 127.0.0.1:5432, for apps that keep their database on this machine, such as the License Plate Reader. VEC clients moved from pm2 keep the Postgres they had. Skipped if another Postgres already answers on 5432.",
+  },
   'wsl-mirrored': {
     label: "WSL's mirrored networking",
-    about: "Lets containers here reach what Windows itself serves on localhost, such as its Postgres: needed to move an app pm2 for Windows runs into containers. Sets networkingMode=mirrored in .wslconfig (backed up first) and restarts WSL.",
+    about: "Lets containers here reach what Windows itself serves on localhost, such as its Postgres: needed to move an app pm2 for Windows runs into containers. Also lets a browser on this machine open local network access at the machine's own address. Sets networkingMode=mirrored and hostAddressLoopback=true in .wslconfig (backed up first) and restarts WSL.",
   },
 }
 /** On a local server these wait until a client moves to containers there, so "Set up everything" leaves them out. */
-const LOCAL_ON_REQUEST = new Set<SetupStep>(['docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored'])
+const LOCAL_ON_REQUEST = new Set<SetupStep>(['docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
 
 const qc = useQueryClient()
 const tasks = useQuery({

@@ -36,6 +36,9 @@ const lanDir = "/opt/vec/lan"
 type lanAccessSpec struct {
 	Code   string `json:"code"`
 	Action string `json:"action"` // enable | disable
+	// From 0.31.0: the name its state is kept under, for another app's deployment of the client (<code>.<app>), so it
+	// doesn't replace the client's VEC ports. Empty: the code.
+	Key    string `json:"key"`
 	// component key -> port on the machine's network, e.g. {"admin": 1000, "api": 3015}.
 	Ports map[string]int `json:"ports"`
 	// config.json the admin gets when it's opened on the local network: the backend's local addresses.
@@ -70,15 +73,28 @@ func lanPortAllowed(p int) bool {
 	switch {
 	case p < 1 || p > 65535, p == 22, p == localCaddyPort, p == localMeiliPort, p == 7700, p == frpcAdminPort:
 		return false
-	case p >= localPortFirst && p <= localPortLast:
+	case p >= localPortFirst && p <= localPortLast, p >= internalPortFirst && p <= internalPortLast:
 		return false
 	}
 	return true
 }
 
+var reLanKey = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}(\.[a-z][a-z0-9-]{1,20})?$`)
+
+// stateKey is the name a deployment's local access is kept under: the code, or <code>.<app> for another app.
+func (s lanAccessSpec) stateKey() string {
+	if s.Key == "" {
+		return s.Code
+	}
+	return s.Key
+}
+
 func (s lanAccessSpec) validate() error {
 	if !reCode.MatchString(s.Code) {
 		return errors.New("bad code")
+	}
+	if s.Key != "" && (!reLanKey.MatchString(s.Key) || !strings.HasPrefix(s.Key, s.Code+".")) {
+		return errors.New("bad key")
 	}
 	switch s.Action {
 	case "disable":
@@ -146,7 +162,7 @@ func lanAccess(ctx context.Context, s lanAccessSpec, out io.Writer) error {
 		return err
 	}
 	if s.Action == "disable" {
-		return lanDisable(ctx, s.Code, out)
+		return lanDisable(ctx, s.stateKey(), out)
 	}
 	return lanEnable(ctx, s, out)
 }
@@ -155,7 +171,8 @@ func lanEnable(ctx context.Context, s lanAccessSpec, out io.Writer) error {
 	if !hostNet() {
 		return errors.New("local network access is only for machines at a client's site (the local Caddy setup step)")
 	}
-	prev, err := loadLanState(s.Code)
+	key := s.stateKey()
+	prev, err := loadLanState(key)
 	if err != nil {
 		return err
 	}
@@ -168,7 +185,7 @@ func lanEnable(ctx context.Context, s lanAccessSpec, out io.Writer) error {
 	if others, _ := filepath.Glob(filepath.Join(lanDir, "*.json")); len(others) > 0 {
 		for _, f := range others {
 			code := strings.TrimSuffix(filepath.Base(f), ".json")
-			if code == s.Code {
+			if code == key {
 				continue
 			}
 			if o, _ := loadLanState(code); o != nil {
@@ -230,7 +247,13 @@ func lanEnable(ctx context.Context, s lanAccessSpec, out io.Writer) error {
 		if lanServerExists(ctx, p) {
 			continue
 		}
-		if err := waitPortFree(p, 10*time.Second); err != nil {
+		var err error
+		if onWSL() {
+			err = freeWinPort(ctx, p, 4*time.Minute, out)
+		} else {
+			err = waitPortFree(p, 10*time.Second)
+		}
+		if err != nil {
 			undo()
 			return err
 		}
@@ -244,7 +267,12 @@ func lanEnable(ctx context.Context, s lanAccessSpec, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "Port %d on this machine's network now serves %s\n", s.Ports[comp], comp)
 	}
-	if err := saveLanState(s.Code, state); err != nil {
+	// 4. In WSL, Windows' firewall lets the site's network through to them (it's a rule per port, kept until the
+	// port is given up). A refusal only means a person opens it.
+	for _, comp := range comps {
+		openWinFirewall(ctx, s.Ports[comp], out)
+	}
+	if err := saveLanState(key, state); err != nil {
 		undo()
 		return err
 	}
@@ -263,8 +291,9 @@ func containsPort(m map[string]int, p int) bool {
 	return false
 }
 
-func lanDisable(ctx context.Context, code string, out io.Writer) error {
-	state, err := loadLanState(code)
+// lanDisable gives up the ports kept under key (a client's code, or <code>.<app> for another app's deployment).
+func lanDisable(ctx context.Context, key string, out io.Writer) error {
+	state, err := loadLanState(key)
 	if err != nil {
 		return err
 	}
@@ -281,7 +310,7 @@ func lanDisable(ctx context.Context, code string, out io.Writer) error {
 		}
 	}
 	startKeptPm2(ctx, state.Pm2, out)
-	if err := os.Remove(lanStatePath(code)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(lanStatePath(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -290,11 +319,28 @@ func lanDisable(ctx context.Context, code string, out io.Writer) error {
 // lanSync points the local-network port of a component at what its main route now serves. Deploys call it after
 // moving the main route, so local access follows every release.
 func lanSync(ctx context.Context, code, component string, out io.Writer) error {
-	state, err := loadLanState(code)
-	if err != nil || state == nil {
-		return err
+	// The client's own state, then its other apps' (<code>.<app>).
+	keys := []string{code}
+	if more, _ := filepath.Glob(filepath.Join(lanDir, code+".*.json")); len(more) > 0 {
+		for _, f := range more {
+			keys = append(keys, strings.TrimSuffix(filepath.Base(f), ".json"))
+		}
 	}
-	p, ok := state.Ports[component]
+	var state *lanState
+	p, ok := 0, false
+	for _, k := range keys {
+		st, err := loadLanState(k)
+		if err != nil {
+			return err
+		}
+		if st == nil {
+			continue
+		}
+		if p, ok = st.Ports[component]; ok {
+			state = st
+			break
+		}
+	}
 	if !ok {
 		return nil
 	}
@@ -311,6 +357,13 @@ func putLanServer(ctx context.Context, code, component string, port int, state *
 	b, status, err := caddy(ctx, http.MethodGet, "/id/"+routeID(code, component), nil)
 	if err != nil {
 		return fmt.Errorf("caddy admin API: %w", err)
+	}
+	if status != http.StatusOK {
+		// Another app's service without hostnames: its internal server's route (the live container) instead.
+		b, status, err = caddy(ctx, http.MethodGet, "/config/apps/http/servers/"+internalServer(code, component)+"/routes/0", nil)
+		if err != nil {
+			return fmt.Errorf("caddy admin API: %w", err)
+		}
 	}
 	if status != http.StatusOK {
 		return fmt.Errorf("%s isn't deployed on this machine yet, so there's nothing to serve on port %d", component, port)
@@ -444,6 +497,7 @@ func removeLanServer(ctx context.Context, port int, out io.Writer) {
 		return
 	}
 	fmt.Fprintf(out, "Caddy no longer listens on port %d\n", port)
+	closeWinFirewall(ctx, port, out)
 }
 
 // waitPortFree waits for whatever listened on the port to let go (nginx's old workers after a reload). It tries to
@@ -451,22 +505,68 @@ func removeLanServer(ctx context.Context, port int, out io.Writer) {
 // IPv6 side only (nginx's `listen [::]:1000` is IPv6-only) or on one address of the machine.
 func waitPortFree(port int, wait time.Duration) error {
 	deadline := time.Now().Add(wait)
-	for !canBind(port) {
+	for {
+		err := canBind(port)
+		if err == nil {
+			return nil
+		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("port %d is still in use, so Caddy can't take it over.%s", port, portHolders(port))
+			return fmt.Errorf("port %d can't be taken over (%v).%s", port, err, portDiagnosis(port))
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// canBind binds the port on every address (IPv4 and IPv6), as Caddy will; the error says why not.
+func canBind(port int) error {
+	l, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+	if err != nil {
+		return err
+	}
+	l.Close()
 	return nil
 }
 
-func canBind(port int) bool {
-	l, err := net.Listen("tcp", ":"+strconv.Itoa(port))
-	if err != nil {
-		return false
+// portDiagnosis says what holds the port, for an error message: listeners in Linux (ss, with the program's name),
+// IPv4 and IPv6 tried apart, and in WSL Windows' listeners (IPv4 and IPv6) and reserved port ranges.
+func portDiagnosis(port int) string {
+	ps := strconv.Itoa(port)
+	var lines []string
+	who, _ := run(context.Background(), 5*time.Second, "ss", "-ltnpH", "sport = :"+ps)
+	if s := strings.TrimSpace(string(who)); s != "" {
+		lines = append(lines, "Listening in Linux:\n"+s)
 	}
-	l.Close()
-	return true
+	for _, try := range [][2]string{{"tcp4", "0.0.0.0:" + ps}, {"tcp6", "[::]:" + ps}} {
+		res := "free"
+		if l, err := net.Listen(try[0], try[1]); err != nil {
+			res = err.Error()
+		} else {
+			l.Close()
+		}
+		lines = append(lines, fmt.Sprintf("Binding %s: %s", try[1], res))
+	}
+	if onWSL() {
+		ctx := context.Background()
+		if socks, err := winPortSockets(ctx, port); err != nil {
+			lines = append(lines, "Windows' sockets couldn't be listed: "+err.Error())
+		} else if len(socks) == 0 {
+			lines = append(lines, "Windows has no socket on it")
+		} else {
+			w := []string{}
+			for i, s := range socks {
+				if i == 20 {
+					w = append(w, fmt.Sprintf("… and %d more", len(socks)-20))
+					break
+				}
+				w = append(w, fmt.Sprintf("%s %s → %s (process %d%s)", s.State, s.Local, s.Remote, s.Pid, winProcessName(ctx, s.Pid)))
+			}
+			lines = append(lines, "On Windows:\n"+strings.Join(w, "\n"))
+		}
+		if r := winExcludedRanges(ctx, port); r != "" {
+			lines = append(lines, "Windows reserves it: "+r)
+		}
+	}
+	return "\n" + strings.Join(lines, "\n")
 }
 
 // portHolders says what listens on the port, from ss (with the program's name), for an error message.

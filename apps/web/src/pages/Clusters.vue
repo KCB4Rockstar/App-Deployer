@@ -20,10 +20,31 @@ import Modal from '@/components/ui/Modal.vue'
 import Field from '@/components/ui/Field.vue'
 import Input from '@/components/ui/Input.vue'
 import ProviderAccountTabs from '@/components/ProviderAccountTabs.vue'
+import SearchBox from '@/components/SearchBox.vue'
+import {matches, useSearchParam} from '@/lib/search'
 
 const qc = useQueryClient()
 const clusters = useQuery({queryKey: ['clusters.list'], queryFn: () => trpc.clusters.list.query()})
 const expanded = ref<string | null>(null)
+// The search matches a cluster itself, or a client whose database is on it; inside an open cluster it also narrows
+// the databases (unless it matched the cluster itself).
+const search = useSearchParam()
+const deployments = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query()})
+const clusterSelf = (c: {name: string; host: string; adminUser: string; providerId: string | null}) =>
+  matches(search.value, c.name, c.host, c.adminUser, accountName(c.providerId))
+const shownClusters = computed(() =>
+  (clusters.data.value ?? []).filter(
+    (c) =>
+      clusterSelf(c) ||
+      (deployments.data.value ?? []).some((d) => d.clusterName === c.name && matches(search.value, d.codename, d.displayName, d.databaseName)),
+  ),
+)
+const shownDbs = computed(() => {
+  const all = inspect.data.value?.databases ?? []
+  const c = clusters.data.value?.find((x) => x.id === expanded.value)
+  if (!c || clusterSelf(c)) return all
+  return all.filter((d) => matches(search.value, d.name, d.owner, d.client?.codename))
+})
 const usageHours = ref<6 | 24 | 168 | 720>(24)
 const inspect = useQuery({
   queryKey: computed(() => ['clusters.inspect', expanded.value]),
@@ -125,7 +146,7 @@ const backupNow = useMutation({
 // ---- several databases backed up one after the other, from a cloud server picked here
 const picked = ref(new Set<string>())
 watch(expanded, () => (picked.value = new Set()))
-const pickable = computed(() => (inspect.data.value?.databases ?? []).map((d) => d.name))
+const pickable = computed(() => shownDbs.value.map((d) => d.name))
 const allPicked = computed(() => pickable.value.length > 0 && pickable.value.every((n) => picked.value.has(n)))
 const pickedDbs = computed(() => (inspect.data.value?.databases ?? []).filter((d) => picked.value.has(d.name)))
 const pickedSize = computed(() => pickedDbs.value.reduce((n, d) => n + (d.sizeBytes ?? 0), 0))
@@ -178,9 +199,11 @@ const remove = useMutation({
     <Button @click="adding = true"><Plus class="size-4" />Add cluster</Button>
   </PageHeader>
 
+  <div v-if="clusters.data.value?.length" class="mb-4"><SearchBox v-model="search" placeholder="Search clusters, clients, databases" /></div>
   <Card flush>
+    <p v-if="clusters.data.value?.length && !shownClusters.length" class="px-4 py-3 text-sm text-fg-muted">No cluster matches "{{ search }}".</p>
     <Empty v-if="clusters.data.value?.length === 0" title="No clusters yet" body="Add Realm 1 and Realm 2. The admin password is encrypted and only used for read-only inspection in this phase." />
-    <div v-for="c in clusters.data.value" :key="c.id" class="border-b border-border last:border-0">
+    <div v-for="c in shownClusters" :key="c.id" class="border-b border-border last:border-0">
       <div class="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-muted/60" @click="expanded = expanded === c.id ? null : c.id">
         <ChevronRight :class="['size-4 text-fg-muted transition-transform', expanded === c.id && 'rotate-90']" />
         <span class="font-medium">{{ c.name }}</span>
@@ -232,7 +255,7 @@ const remove = useMutation({
               </tr>
             </thead>
             <tbody>
-              <tr v-for="d in inspect.data.value.databases" :key="d.name" class="border-t border-border">
+              <tr v-for="d in shownDbs" :key="d.name" class="border-t border-border">
                 <td class="py-1.5"><input type="checkbox" :checked="picked.has(d.name)" @change="togglePick(d.name)" /></td>
                 <td class="py-1.5 font-mono text-xs">{{ d.name }}</td>
                 <td class="py-1.5 text-xs text-fg-muted">{{ d.owner }}</td>
