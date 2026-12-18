@@ -25,11 +25,25 @@ function startAdding(kind: TokenKind) {
   pForm.value = {kind, name: taken ? '' : KIND_LABEL[kind]!, token: ''}
   addingProvider.value = true
 }
-/** What a Cloudflare token needs (My Profile → API Tokens → Create Token → Custom token). Tunnel and R2 come later. */
-const CF_PERMISSIONS = [
-  {perm: 'Zone → Zone → Read', for: 'Lists your zones and finds each one by name'},
-  {perm: 'Zone → DNS → Edit', for: 'Lists, creates and removes DNS records'},
-  {perm: 'Account → Cloudflare Tunnel → Edit', for: 'Creates and configures a tunnel for each local server'},
+/**
+ * What a Cloudflare token needs (My Profile → API Tokens → Create Token → Custom token), as Cloudflare's token page
+ * groups it: zone permissions in one policy, account permissions (Cloudflare Tunnel) in a second one, since a policy
+ * covers either zones or an account. R2 comes later.
+ */
+const CF_POLICIES = [
+  {
+    title: 'Policy 1, for your domain',
+    resource: 'Resources: your zone (e.g. fellaguy.in), or all zones of the account',
+    perms: [
+      {group: 'DNS & Zones', perm: 'Zone', level: 'Read', for: 'lists your zones and finds each one by name'},
+      {group: 'DNS & Zones', perm: 'DNS', level: 'Edit', for: 'lists, creates and removes DNS records'},
+    ],
+  },
+  {
+    title: 'Policy 2, for your account (Add new policy)',
+    resource: 'Resources: your account. Search "Tunnel" if it isn’t under that group',
+    perms: [{group: 'Cloudflare One / Zero Trust', perm: 'Cloudflare Tunnel', level: 'Edit', for: 'creates and configures a tunnel for each local server'}],
+  },
 ]
 /**
  * The custom scopes a token needs (DigitalOcean → API → Generate New Token → Custom Scopes). DigitalOcean adds what
@@ -180,9 +194,17 @@ const removeZone = useMutation({
         </Field>
         <details class="text-xs text-fg-muted">
           <summary class="cursor-pointer">{{ replacing.kind === 'cloudflare' ? 'Permissions' : 'Scopes' }} the token needs</summary>
-          <ul v-if="replacing.kind === 'cloudflare'" class="mt-2 space-y-0.5">
-            <li v-for="s in CF_PERMISSIONS" :key="s.perm"><span class="font-mono text-fg">{{ s.perm }}</span> · {{ s.for }}</li>
-          </ul>
+          <template v-if="replacing.kind === 'cloudflare'">
+          <div v-for="pol in CF_POLICIES" :key="pol.title" class="mt-2">
+            <p class="font-medium text-fg">{{ pol.title }}</p>
+            <p>{{ pol.resource }}</p>
+            <ul class="mt-0.5 space-y-0.5">
+              <li v-for="x in pol.perms" :key="x.perm">
+                <span class="font-mono text-fg">{{ x.group }} → {{ x.perm }} → {{ x.level }}</span> · {{ x.for }}
+              </li>
+            </ul>
+          </div>
+          </template>
           <ul v-else class="mt-2 space-y-0.5">
             <li v-for="s in SCOPES" :key="s.scope"><span class="font-mono text-fg">{{ s.scope }}</span> · {{ s.for }}</li>
           </ul>
@@ -218,14 +240,22 @@ const removeZone = useMutation({
       <div v-if="pForm.kind === 'cloudflare'" class="rounded-md border border-border bg-muted/40 p-3 text-sm">
         <p class="font-medium">Making the token</p>
         <p class="mt-1 text-fg-muted">
-          In Cloudflare: My Profile → API Tokens → Create Token → <b>Create Custom Token</b>. Give it these permissions, and under
-          Zone Resources pick <b>Include → Specific zone →</b> your domain (or all zones of the account), and under Account
-          Resources your account (for the tunnel permission).
+          In Cloudflare: My Profile → API Tokens → Create Token → <b>Create Custom Token</b>. A policy covers either zones or
+          the account, so the token needs two: the zone permissions in the first, then <b>Add new policy</b> for the tunnel
+          permission, which belongs to the account.
         </p>
-        <ul class="mt-2 space-y-0.5 text-xs">
-          <li v-for="s in CF_PERMISSIONS" :key="s.perm"><span class="font-mono">{{ s.perm }}</span> <span class="text-fg-muted">· {{ s.for }}</span></li>
-        </ul>
-        <p class="mt-2 text-xs text-fg-muted">Tunnels and R2 backups will need a few more permissions later; the token can be replaced then.</p>
+        <div class="text-xs text-fg-muted">
+          <div v-for="pol in CF_POLICIES" :key="pol.title" class="mt-2">
+            <p class="font-medium text-fg">{{ pol.title }}</p>
+            <p>{{ pol.resource }}</p>
+            <ul class="mt-0.5 space-y-0.5">
+              <li v-for="x in pol.perms" :key="x.perm">
+                <span class="font-mono text-fg">{{ x.group }} → {{ x.perm }} → {{ x.level }}</span> · {{ x.for }}
+              </li>
+            </ul>
+          </div>
+        </div>
+        <p class="mt-2 text-xs text-fg-muted">R2 backups will need another permission later; the token can be replaced then.</p>
       </div>
       <div v-else class="rounded-md border border-border bg-muted/40 p-3 text-sm">
         <p class="font-medium">Making the token</p>
