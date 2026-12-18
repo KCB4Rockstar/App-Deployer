@@ -145,13 +145,21 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
 ### 4. Ubuntu server end to end
 Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`, `winfirewall.go`,
 `hostmode.go`). Check and fix the native Linux path:
-- [ ] `install.sh` on Ubuntu, agent as a systemd service, connects to the dashboard.
+- [ ] `install.sh` on Ubuntu, agent as a systemd service, connects to the dashboard. For now the dashboard runs on my
+      Windows PC and the agent reaches it over the LAN (`AGENT_PUBLIC_URL=ws://192.168.0.20:4101/agent/ws`; Node is
+      allowed on private networks in Windows Firewall). `install.sh` itself needs nothing for native Ubuntu
+      (systemd, amd64/arm64, checksum-checked download).
 - [ ] Setup steps on a local Linux server: `docker.sh`, `caddy-local.sh`, `postgres-local.sh`, `updates.sh`
       (`swap.sh` assumes a droplet; check whether it should run on a local server).
 - [ ] Deploy one real app: image pulled, Caddy route, local Postgres database, tunnel hostname and DNS record on my
       domain, working over HTTPS.
 - [ ] Local backup, restore, and upload to the off-site bucket (R2).
 - [ ] Heartbeat, metrics, logs and alerts all show for it.
+
+- [ ] **Later (after the first app runs): the dashboard on the Ubuntu server, updating itself.** The same server
+      hosts the dashboard and my apps (droplets only for some other things). It should update the way my apps do,
+      e.g. released as an image and rolled out from the dashboard itself, with its agent on `ws://127.0.0.1:4101`
+      and the dashboard's web and agent hostnames on the server's Cloudflare Tunnel (step 3's open item).
 
 ### 5. DigitalOcean optional, not removed
 DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers.ts`, `dns.ts`, `metrics.ts`,
@@ -210,6 +218,8 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
   proxied, and the free certificate only covers `*.fellaguy.in`, one level (no paying for Advanced Certificate
   Manager). The base zone is `fellaguy.in`. A base zone can still be a subdomain of a Cloudflare zone if ever needed.
 - 2026-12-18: The dev ports 5190 / 4100 / 4101 are this app's defaults from now on.
+- 2026-12-18 (decision 2): **The dashboard will run on the Ubuntu server** with my apps, and must be able to update
+  itself like them. Until everything else works, it runs on my Windows PC and the server's agent connects over the LAN.
 - 2026-12-17: No tunnel takeover: none of my machines have hand-installed tunnels.
 - 2026-12-17: Names: package scope `@deployer/*`, agent `deployer-agent`, its frp unit `deployer-tunnel`, dashboard
   unit `app-deployer`, everything the agent puts on a server `deployer` (`/opt/deployer`, containers, network).

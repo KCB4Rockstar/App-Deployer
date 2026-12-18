@@ -141,14 +141,14 @@ const tab = 'rounded-md px-3 py-1.5 text-sm'
         <p v-else-if="droplets.data.value" class="text-xs text-fg-muted">{{ doProvider?.name }} has no droplets.</p>
       </template>
       <p v-else class="text-sm text-fg-muted">
-        A machine at the client's premises, behind their router. It's reached only through the tunnel, so it needs no public IP or DNS records. Ubuntu or
-        Windows.
+        A machine behind a router, such as a home server. Its apps are reached only through the tunnel, so it needs no public IP or open ports.
+        Ubuntu or Windows.
       </p>
 
-      <Field label="Name" :hint="kind === 'local' ? 'Shown everywhere in the dashboard, e.g. ACME-Store-PC.' : 'Shown everywhere in the dashboard, e.g. VEC-Realm-1.'">
+      <Field label="Name" :hint="kind === 'local' ? 'Shown everywhere in the dashboard, e.g. home-server.' : 'Shown everywhere in the dashboard, e.g. droplet-1.'">
         <Input v-model="form.name" />
       </Field>
-      <Field v-if="kind === 'local'" label="Location" hint="Optional. Where the machine is, e.g. the client and branch.">
+      <Field v-if="kind === 'local'" label="Location" hint="Optional. Where the machine is, e.g. home.">
         <Input v-model="form.location" />
       </Field>
       <Field v-else label="Public IP" hint="Optional. The agent reports it when it connects. Used to match DNS records to this server.">
