@@ -26,6 +26,7 @@ import RequestUsage from '@/components/RequestUsage.vue'
 import RequestBreakdown from '@/components/RequestBreakdown.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
 import TunnelPanel from '@/components/TunnelPanel.vue'
+import CloudflareTunnelPanel from '@/components/CloudflareTunnelPanel.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
 import ServerClients from '@/components/ServerClients.vue'
 import ServerCleanup from '@/components/ServerCleanup.vue'
@@ -46,6 +47,13 @@ const server = useQuery({
   refetchInterval: 10_000,
 })
 const s = computed(() => server.data.value)
+// Local servers publish through Cloudflare Tunnel when the base zone is on Cloudflare; frp's panel shows otherwise, or
+// while frp is still installed on the machine.
+const cfTunnel = useQuery({
+  queryKey: computed(() => ['tunnels.cloudflare', props.id]),
+  queryFn: () => trpc.tunnels.cloudflare.query({serverId: props.id}),
+  enabled: computed(() => s.value?.kind === 'local'),
+})
 const inv = computed(() => s.value?.inventory ?? null)
 
 const refresh = useMutation({
@@ -195,7 +203,10 @@ const sortedSites = computed(() =>
       :manual-update-command="s.manualUpdateCommand"
     />
 
-    <div v-if="s.kind === 'local' || inv?.tunnel" class="mb-6">
+    <div v-if="s.kind === 'local'" class="mb-6">
+      <CloudflareTunnelPanel :server-id="s.id" :online="s.connected" />
+    </div>
+    <div v-if="inv?.tunnel || (s.kind === 'local' && cfTunnel.data.value && !cfTunnel.data.value.enabled)" class="mb-6">
       <TunnelPanel :server-id="s.id" :online="s.connected" />
     </div>
 

@@ -1,7 +1,8 @@
-// Minimal Cloudflare API client: only what the dashboard uses (zones and DNS records for now; tunnels and R2 come
-// later). Every call takes the decrypted API token explicitly, so tokens never live in module state.
+// Minimal Cloudflare API client: only what the dashboard uses (zones, DNS records and tunnels; R2 comes later).
+// Every call takes the decrypted API token explicitly, so tokens never live in module state.
 //
-// The token needs Zone → DNS → Edit (and Zone → Zone → Read) on the zones the dashboard manages.
+// The token needs Zone → DNS → Edit (and Zone → Zone → Read) on the zones the dashboard manages, and Account →
+// Cloudflare Tunnel → Edit for local servers' tunnels.
 import {createHash} from 'node:crypto'
 
 const API = 'https://api.cloudflare.com/client/v4'
@@ -51,8 +52,16 @@ export type CfZone = {id: string; name: string; status: string; account: {id: st
 export type CfRecord = {id: string; type: string; name: string; content: string; ttl: number; proxied: boolean; comment?: string | null}
 export type CfRecordInput = {type: 'A' | 'AAAA' | 'CNAME' | 'TXT'; name: string; content: string; ttl: number; proxied?: boolean; comment?: string}
 
-// Zone ids by token (hashed) and name: zones are looked up by name on every record call otherwise.
-const zoneIds = new Map<string, string>()
+// Zones by token (hashed) and name: zones are looked up by name on every record call otherwise.
+const zoneCache = new Map<string, CfZone>()
+
+/**
+ * A remotely managed tunnel (config_src "cloudflare": its ingress rules live at Cloudflare, set through the API).
+ * `status`: inactive (never connected), healthy, degraded or down.
+ */
+export type CfTunnel = {id: string; name: string; status: string; connections?: {colo_name: string; is_pending_reconnect: boolean}[]}
+/** One ingress rule: a hostname to a service (http://127.0.0.1:8090), or a last rule with no hostname. */
+export type CfIngress = {hostname?: string; service: string}
 
 export const cloudflare = {
   /** Checks a token works and returns its zones (the token must be able to read them). */
@@ -66,21 +75,31 @@ export const cloudflare = {
    * The id of the zone `domain` is in: the zone itself, or the closest one above it. A dashboard zone can be a
    * subdomain such as apps.fellaguy.in, whose records live in Cloudflare's fellaguy.in zone.
    */
-  zoneId: async (token: string, domain: string) => {
+  zoneId: async (token: string, domain: string) => (await cloudflare.zone(token, domain)).id,
+  /** The zone `domain` is in (see zoneId), with its account. */
+  zone: async (token: string, domain: string) => {
     const key = `${createHash('sha256').update(token).digest('hex').slice(0, 16)}:${domain}`
-    const hit = zoneIds.get(key)
+    const hit = zoneCache.get(key)
     if (hit) return hit
     const labels = domain.split('.')
     for (let i = 0; i < labels.length - 1; i++) {
       const name = labels.slice(i).join('.')
       const z = (await call<CfZone[]>(token, `/zones?name=${encodeURIComponent(name)}`)).result.find((z) => z.name === name)
       if (z) {
-        zoneIds.set(key, z.id)
-        return z.id
+        zoneCache.set(key, z)
+        return z
       }
     }
     throw new CloudflareError(`${domain} isn't a zone this Cloudflare token can see, or under one`, 404)
   },
+  /** The account's live tunnel of this name, if any. */
+  findTunnel: async (token: string, accountId: string, name: string) =>
+    (await call<CfTunnel[]>(token, `/accounts/${accountId}/cfd_tunnel?is_deleted=false&name=${encodeURIComponent(name)}`)).result.find((t) => t.name === name) ?? null,
+  tunnel: async (token: string, accountId: string, id: string) =>
+    (await call<CfTunnel>(token, `/accounts/${accountId}/cfd_tunnel/${encodeURIComponent(id)}`)).result,
+  /** The token cloudflared runs the tunnel with. A secret: encrypt it before storing. */
+  tunnelToken: async (token: string, accountId: string, id: string) =>
+    (await call<string>(token, `/accounts/${accountId}/cfd_tunnel/${encodeURIComponent(id)}/token`)).result,
   /** Records at `domain` and below it (all of the zone's when `domain` is the zone itself). */
   records: async (token: string, domain: string) =>
     (await all<CfRecord>(token, `/zones/${await cloudflare.zoneId(token, domain)}/dns_records`, 500)).filter(
@@ -101,5 +120,14 @@ export const cloudflareWrite = {
     ).result,
   deleteRecord: async (token: string, domain: string, id: string) => {
     await call<{id: string}>(token, `/zones/${await cloudflare.zoneId(token, domain)}/dns_records/${encodeURIComponent(id)}`, {method: 'DELETE'})
+  },
+  createTunnel: async (token: string, accountId: string, name: string) =>
+    (await call<CfTunnel>(token, `/accounts/${accountId}/cfd_tunnel`, {method: 'POST', body: JSON.stringify({name, config_src: 'cloudflare'})})).result,
+  /** Replaces the tunnel's ingress rules. The last rule must have no hostname. */
+  setTunnelIngress: async (token: string, accountId: string, id: string, ingress: CfIngress[]) => {
+    await call<unknown>(token, `/accounts/${accountId}/cfd_tunnel/${encodeURIComponent(id)}/configurations`, {
+      method: 'PUT',
+      body: JSON.stringify({config: {ingress}}),
+    })
   },
 }

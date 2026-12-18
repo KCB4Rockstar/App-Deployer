@@ -10,6 +10,10 @@ import {audit} from '../audit.ts'
 import {isConnected} from '../agent/hub.ts'
 import {removeShared, setShared} from '../deploy/settings.ts'
 import {compareVersions} from '../agent/release.ts'
+import {decryptSecret} from '../crypto.ts'
+import {cloudflare} from '../providers/cloudflare.ts'
+import {startJob} from '../deploy/jobs.ts'
+import {CF_TUNNEL_AGENT_SINCE, applyCloudflareTunnel, cloudflareBaseZone, cloudflareTunnelOf} from '../deploy/cftunnel.ts'
 import {
   FRP_VERSION,
   TUNNEL_AGENT_SINCE,
@@ -147,6 +151,53 @@ export const tunnelsRouter = router({
   republish: protectedProcedure.input(z.object({serverId: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const r = await applyTunnels(input.serverId, {requestedBy: ctx.user.label})
     await audit(ctx.user, 'tunnel.apply', `server:${input.serverId}`, null, ctx.ip)
+    return r
+  }),
+
+  /**
+   * A local server's Cloudflare Tunnel: whether local servers use it (the base zone is on Cloudflare), the tunnel the
+   * dashboard made, what Cloudflare says about it, and cloudflared on the machine.
+   */
+  cloudflare: protectedProcedure.input(z.object({serverId: z.string().uuid()})).query(async ({input}) => {
+    const zone = await cloudflareBaseZone()
+    const [server] = await db
+      .select({kind: schema.servers.kind, agentVersion: schema.servers.agentVersion, inventory: schema.servers.inventory})
+      .from(schema.servers)
+      .where(eq(schema.servers.id, input.serverId))
+    if (!server) throw new TRPCError({code: 'NOT_FOUND'})
+    const tunnel = await cloudflareTunnelOf(input.serverId)
+    let edge: {status: string; connections: number} | null = null
+    let edgeError: string | null = null
+    if (tunnel) {
+      try {
+        const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, tunnel.providerId))
+        const t = await cloudflare.tunnel(decryptSecret(p!.credentialsEnc!), tunnel.accountId, tunnel.tunnelId)
+        edge = {status: t.status, connections: t.connections?.length ?? 0}
+      } catch (e) {
+        edgeError = (e as Error).message
+      }
+    }
+    return {
+      enabled: !!zone,
+      zone: zone?.domain ?? null,
+      agentOk: !!server.agentVersion && compareVersions(server.agentVersion, CF_TUNNEL_AGENT_SINCE) >= 0,
+      agentSince: CF_TUNNEL_AGENT_SINCE,
+      tunnel: tunnel && {name: tunnel.name, tunnelId: tunnel.tunnelId, hostnames: tunnel.hostnames, appliedAt: tunnel.appliedAt},
+      edge,
+      edgeError,
+      cloudflared: server.inventory?.cloudflared ?? null,
+    }
+  }),
+
+  /** Publishes the server's app hostnames through its Cloudflare Tunnel again (creating the tunnel the first time). */
+  applyCloudflare: protectedProcedure.input(z.object({serverId: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    if (!(await cloudflareBaseZone()))
+      throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Cloudflare Tunnel needs the base zone on a Cloudflare account (Settings → Providers)'})
+    const r = await startJob(
+      {serverId: input.serverId, deploymentId: null, kind: 'cfTunnel', args: {}, requestedBy: ctx.user.label},
+      (job) => applyCloudflareTunnel(job, input.serverId),
+    )
+    await audit(ctx.user, 'tunnel.cloudflare_apply', `server:${input.serverId}`, {task: r.taskId}, ctx.ip)
     return r
   }),
 })

@@ -519,6 +519,13 @@ export async function removeComponent(job: Job, deploymentId: string, componentK
   await db
     .delete(schema.deploymentComponents)
     .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, c.component.id)))
+  if (d.server.kind === 'local' && c.link.hostnames.length) {
+    const {applyCloudflareTunnel, cloudflareBaseZone} = await import('./cftunnel.ts')
+    if (await cloudflareBaseZone()) {
+      await job.log('\n### Tunnel')
+      await applyCloudflareTunnel(job, d.server.id).catch((e: Error) => job.log(`! Couldn't take ${c.link.hostnames.join(', ')} off the tunnel: ${e.message}`))
+    }
+  }
   if (c.component.kind !== 'api') await refreshBackend(job, deploymentId, `Letting the backend stop accepting calls from ${c.link.hostnames[0] ?? componentKey}`, by)
   await job.log(`✓ ${c.component.name} removed`)
 }

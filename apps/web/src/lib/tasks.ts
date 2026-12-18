@@ -19,6 +19,7 @@ const KIND_LABELS: Record<string, string> = {
   restore: 'Restore',
   setup: 'Server setup',
   tunnel: 'Tunnel',
+  cfTunnel: 'Cloudflare Tunnel',
 }
 
 /** A kind of task by name; one not listed above still reads as words ("someKind" → "Some kind"). */

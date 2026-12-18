@@ -31,7 +31,7 @@ export type CommandOutcome = {ok: boolean; error: string | null; data?: Record<s
 const pending = new Map<string, {taskId: string; resolve: (r: CommandOutcome) => void}>()
 
 /** Task kinds run by the control plane itself (they call agent commands along the way). */
-export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment', 'backup', 'restore', 'migration', 'domain', 'move', 'dbmove'] as const
+export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment', 'backup', 'restore', 'migration', 'domain', 'move', 'dbmove', 'cfTunnel'] as const
 
 /**
  * Runs an agent command as one step of a job and waits for its result. The command's output goes into the job's

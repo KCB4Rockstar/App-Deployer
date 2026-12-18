@@ -92,10 +92,11 @@ type Inventory struct {
 	Meilisearch MeiliInfo           `json:"meilisearch"`
 	Setup       []SetupCheck        `json:"setup"`
 	Deployments []DeployedContainer `json:"deployments"`
-	Tunnel      *TunnelStatus       `json:"tunnel,omitempty"` // local servers only (tunnel.go)
-	Databases   []LocalDatabase     `json:"databases"`        // from the pm2 apps' .env files (localbackup.go)
-	PgDump      *string             `json:"pgDump"`           // the pg_dump local backups would use
-	Usage       *UsageReport        `json:"usage,omitempty"`  // each client's folder sizes (usage.go)
+	Tunnel      *TunnelStatus       `json:"tunnel,omitempty"`      // local servers only (tunnel.go)
+	Cloudflared *CloudflaredStatus  `json:"cloudflared,omitempty"` // local servers with Cloudflare Tunnel (cftunnel.go)
+	Databases   []LocalDatabase     `json:"databases"`             // from the pm2 apps' .env files (localbackup.go)
+	PgDump      *string             `json:"pgDump"`                // the pg_dump local backups would use
+	Usage       *UsageReport        `json:"usage,omitempty"`       // each client's folder sizes (usage.go)
 	// The machine's private IPv4 addresses, for local network access (lan.go, from 0.18.0).
 	LanAddresses []string `json:"lanAddresses,omitempty"`
 	// Its hostname and whether <hostname>.local is answered (from 0.19.0).
@@ -166,6 +167,7 @@ type commandArgs struct {
 	UnpackFiles      *unpackFilesSpec       `json:"unpackFiles"`
 	ReadErrorLogs    *readLogsSpec          `json:"readErrorLogs"`
 	ApplyTunnel      *applyTunnelSpec       `json:"applyTunnel"`
+	ApplyCloudflared *applyCloudflaredSpec  `json:"applyCloudflared"`
 	LocalBackup      *localBackupSpec       `json:"localBackup"`
 	UploadLocal      *uploadLocalSpec       `json:"uploadLocalBackup"`
 	ReadLiveLog      *liveLogSpec           `json:"readLiveLog"`

@@ -114,16 +114,33 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
       an explicit record overrides it), used by another deployment or custom domain, or clashing with a tunnel name.
       Tried read-only against the real zone. VEC keeps `<prefix>.<codename>.<zone>` until step 7 removes it.
 
-### 3. Tunnel for the Ubuntu server (after decision 1)
-- [ ] Cloudflare Tunnel: new tunnel kind next to frp, in the `tunnels` table and `deploy/tunnels.ts`. API: create
-      the tunnel, set its config (ingress), get its token, add CNAMEs to `<id>.cfargotunnel.com`. Agent: install and
-      run `cloudflared` as a systemd service on Linux (Windows and WSL later), alongside `tunnel.go`. `lan.go`
-      (local network access through Caddy) stays.
-- [ ] frp stays as an option with no defaults: server, port, domain and token are settings.
-- [ ] Publish the dashboard itself the same way (replaces `tunnel/tunnel.ps1`).
+### 3. Tunnel for the Ubuntu server (after decision 1) — built 2026-12-18 (not yet run on a real server)
+- [x] Cloudflare Tunnel, used for local servers whenever the base zone is on a Cloudflare account (frp otherwise).
+      One remotely managed tunnel per local server, in its own table `cloudflare_tunnels` (migration 0040; frp's
+      `tunnels` rows are VEC's per-client names and stay as they are). `deploy/cftunnel.ts`
+      `applyCloudflareTunnel()` publishes the server's whole list each time: creates the tunnel the first time (or
+      reuses one of the same name), sets its ingress (each app hostname → the local Caddy on `127.0.0.1:8090`, then
+      `http_status:404`), adds a proxied CNAME per hostname to `<id>.cfargotunnel.com` (refusing to replace another
+      record), deletes the CNAMEs of hostnames that went away, then has the agent run cloudflared. Deploying,
+      adding or removing a component and removing an app all call it; Apply on the server page runs it by hand
+      (job kind `cfTunnel`).
+- [x] Agent 0.35.0 (`cftunnel.go`, Linux): `applyCloudflared` installs cloudflared from Cloudflare's GitHub release
+      (the API picks the latest and passes the sha256 GitHub lists for the binary), writes the token to
+      `/etc/deployer-agent/cloudflared.env` (0600), runs `deployer-cloudflared` under systemd with metrics on
+      `127.0.0.1:7401`, and waits for an edge connection. A null token stops and removes it. The inventory reports
+      `cloudflared` (version, running, edge connections). The tunnel token is encrypted at rest and never stored in
+      task args or logs.
+- [x] Server page: "Cloudflare Tunnel" panel (tunnel name, Cloudflare's status, cloudflared's connections, the
+      hostnames, Apply). frp's panel only shows when frp is in use or still installed.
+- [x] The token needs **Account → Cloudflare Tunnel → Edit** too (Settings → Providers lists it). Mine already
+      reaches the tunnel API (read-only check, 2026-12-18).
+- [x] frp stays as an option with no defaults: server, port, domain and token are settings (done in step 1).
+- [ ] Publish the dashboard itself the same way (replaces `tunnel/tunnel.ps1`). Waits for the dashboard to run on
+      the Ubuntu server (step 4): its two hostnames (web and agent) become ingress rules on that server's tunnel.
 - [x] Certificates for proxied hostnames: decided 2026-12-18, see Decisions made. App names are one level under
-      `fellaguy.in`, which the free Universal SSL certificate covers. Point the tunnel's hostnames at the base zone
-      instead of the frp tunnel domain (`hostDomain()` in `deploy/hostnames.ts`).
+      `fellaguy.in`, which the free Universal SSL certificate covers.
+- [ ] Try it on the Ubuntu server (step 4): first deploy creates the tunnel; check the CNAMEs, `journalctl -u
+      deployer-cloudflared`, and that a removed app's CNAME goes.
 
 ### 4. Ubuntu server end to end
 Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`, `winfirewall.go`,

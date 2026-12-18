@@ -14,6 +14,7 @@ import {backupDeployment} from './backups.ts'
 import {baseZone, deployComponent, dnsJobError, ensureDns, loadDeployment, setDeploymentSetting, setStatus, allowServerOnCluster} from './deployments.ts'
 import {localPort} from './dbmoves.ts'
 import {applyTunnelsInJob, tunnelReady, tunnelSettings} from './tunnels.ts'
+import {applyCloudflareTunnel, cloudflareBaseZone} from './cftunnel.ts'
 import {disableLan, lanOn} from './lan.ts'
 
 /** Agents that run services and workers (and remove one app's components of a client). */
@@ -27,8 +28,12 @@ export const isAppKind = (kind: string) => kind === 'service' || kind === 'worke
 /** Database (and login) of an app's deployment: lpr_guesthouse for app lpr, client guesthouse. */
 export const appDatabaseName = (appKey: string, codename: string) => `${appKey}_${codename}`.replace(/-/g, '_').slice(0, 63)
 
-/** Publishes a local server's app hostnames through its tunnel (the whole list is sent again). */
+/**
+ * Publishes a local server's app hostnames through its tunnel (the whole list is sent again): Cloudflare Tunnel when
+ * the base zone is on Cloudflare, otherwise frp.
+ */
 async function publishTunnel(job: Job, server: Deployment['server'], hosts: string[]) {
+  if (await cloudflareBaseZone()) return applyCloudflareTunnel(job, server.id)
   const settings = await tunnelSettings()
   const published = settings.domain ? hosts.filter((h) => h.endsWith('.' + settings.domain)) : []
   if (!tunnelReady(settings)) {
@@ -231,7 +236,10 @@ export async function removeAppDeployment(job: Job, deploymentId: string, by: st
   await db.delete(schema.deployments).where(eq(schema.deployments.id, deploymentId))
   const [other] = await db.select({id: schema.deployments.id}).from(schema.deployments).where(and(eq(schema.deployments.clientId, client.id), ne(schema.deployments.id, deploymentId)))
   if (!other) await db.delete(schema.clients).where(eq(schema.clients.id, client.id))
-  if (server.kind === 'local' && hosts.length && tunnelReady(await tunnelSettings())) {
+  if (server.kind === 'local' && hosts.length && (await cloudflareBaseZone())) {
+    await job.log('\n### Tunnel')
+    await applyCloudflareTunnel(job, server.id).catch((e: Error) => job.log(`! Couldn't take ${hosts.join(', ')} off the tunnel: ${e.message}`))
+  } else if (server.kind === 'local' && hosts.length && tunnelReady(await tunnelSettings())) {
     await job.log('\n### Tunnel')
     await applyTunnelsInJob(job, server.id).catch((e: Error) => job.log(`! Couldn't take ${hosts.join(', ')} off the tunnel: ${e.message}`))
   }

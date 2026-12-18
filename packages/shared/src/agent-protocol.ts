@@ -128,6 +128,8 @@ export const Inventory = z.object({
   deployments: z.array(DeployedContainer).optional(),
   /** The frp tunnel the agent runs (deployer-tunnel) and any older tunnels found on the machine. From 0.10.0. */
   tunnel: z.lazy(() => TunnelStatus).optional(),
+  /** The Cloudflare Tunnel the agent runs (deployer-cloudflared), when it's installed. From 0.35.0. */
+  cloudflared: z.lazy(() => CloudflaredStatus).optional(),
   /** Databases named in the pm2 apps' .env files (DB2_*), with the dumps kept on the machine. From 0.11.0. */
   databases: z.array(z.lazy(() => LocalDatabase)).nullable().optional(),
   /** The pg_dump local backups would use ("pg_dump (PostgreSQL) 16.4"), or null when none is installed. From 0.11.0. */
@@ -180,6 +182,18 @@ export const TunnelStatus = z.object({
 })
 export type TunnelStatus = z.infer<typeof TunnelStatus>
 
+/**
+ * deployer-cloudflared on a local server. `connections`: how many connections to Cloudflare's edge cloudflared has
+ * open (from its own metrics, on 127.0.0.1 only); 0 while it's running means it can't reach Cloudflare.
+ */
+export const CloudflaredStatus = z.object({
+  version: z.string().nullable(),
+  active: z.boolean(),
+  connections: z.number().int(),
+  error: z.string().nullable(),
+})
+export type CloudflaredStatus = z.infer<typeof CloudflaredStatus>
+
 /** Output from a running command, sent in chunks as it is produced. */
 export const CommandOutput = z.object({
   type: z.literal('commandOutput'),
@@ -228,6 +242,7 @@ export const CommandName = z.enum([
   'setControlUrls',
   'readRequestStats',
   'applyTunnel',
+  'applyCloudflared',
   'localBackup',
   'uploadLocalBackup',
   'readLiveLog',
@@ -511,6 +526,20 @@ export const ApplyTunnel = z.object({
 export type ApplyTunnel = z.infer<typeof ApplyTunnel>
 
 /**
+ * applyCloudflared (agents from 0.35.0): runs Cloudflare Tunnel on a local server as deployer-cloudflared, with the
+ * tunnel's token. Which hostname goes where is set at Cloudflare by the dashboard, not here. Installs cloudflared first
+ * if it isn't there or is another version: the release's Linux binary from GitHub, which must match `sha256`. A null
+ * token stops and removes the service.
+ */
+export const ApplyCloudflared = z.object({
+  version: z.string().regex(/^\d{4}\.\d{1,2}\.\d{1,3}$/),
+  url: z.string().regex(/^https:\/\/github\.com\/cloudflare\/cloudflared\/releases\/download\/[0-9.]+\/cloudflared-linux-(amd64|arm64)$/),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  token: z.string().min(20).max(4000).regex(/^[A-Za-z0-9+/=_-]+$/).nullable(),
+})
+export type ApplyCloudflared = z.infer<typeof ApplyCloudflared>
+
+/**
  * localBackup (agents from 0.11.0): dumps the database a pm2 app's .env names (DB2_*) with the machine's own pg_dump,
  * to /var/backups/deployer-agent on the server, then deletes dumps there older than keepDays. The password is read from
  * the .env on the server and never sent. The result's data: file, sizeBytes, database, port, host.
@@ -639,6 +668,7 @@ export const CommandArgs = z.object({
   unpackFiles: UnpackFiles.optional(),
   readErrorLogs: ReadErrorLogs.optional(),
   applyTunnel: ApplyTunnel.optional(),
+  applyCloudflared: ApplyCloudflared.optional(),
   /**
    * serverCleanup (agents from 0.20.0): once a server's clients run in containers, removes the stopped old pm2 apps
    * (each folder packed into /opt/deployer/archive, checked, then deleted; keepFiles leaves it), takes the named nginx sites

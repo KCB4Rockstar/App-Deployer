@@ -769,6 +769,36 @@ export const tunnels = pgTable(
 )
 
 /**
+ * A local server's Cloudflare Tunnel (remotely managed: its ingress rules are set through the API). One per server.
+ * The tunnel stays at Cloudflare if the server row is deleted; delete it there by hand.
+ */
+export const cloudflareTunnels = pgTable(
+  'cloudflare_tunnels',
+  {
+    id: id(),
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'cascade'}),
+    providerId: uuid('provider_id')
+      .notNull()
+      .references(() => providers.id, {onDelete: 'restrict'}),
+    accountId: text('account_id').notNull(),
+    tunnelId: text('tunnel_id').notNull(),
+    name: text('name').notNull(),
+    /** The token cloudflared runs with, encrypted. */
+    tokenEnc: text('token_enc').notNull(),
+    /** The hostnames last published (ingress rules and CNAMEs), so ones that go away can be taken off. */
+    hostnames: text('hostnames')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    appliedAt: timestamp('applied_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('cloudflare_tunnels_server').on(t.serverId)],
+)
+
+/**
  * Browsers that asked for alert notifications (Web Push). One row per browser; a person can have several. The keys
  * only let the dashboard encrypt notifications for that browser; the push service relays them.
  */

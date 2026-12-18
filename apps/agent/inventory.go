@@ -422,6 +422,7 @@ func collectInventory(ctx context.Context) Inventory {
 		Setup:        collectSetup(ctx),
 		Deployments:  collectDeployments(ctx),
 		Tunnel:       collectTunnel(ctx),
+		Cloudflared:  collectCloudflared(ctx),
 		Databases:    collectDatabases(ctx, pm2),
 		PgDump:       anyPgDumpVersion(ctx, pm2),
 		Usage:        collectUsage(ctx, pm2),

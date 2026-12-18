@@ -6,16 +6,17 @@ import {eq, ne} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {zoneDns} from '../providers/dns.ts'
 import {nameClash, tunnelSettings} from './tunnels.ts'
+import {cloudflareBaseZone} from './cftunnel.ts'
 
 import {LABEL} from './hostnameLabels.ts'
 export {LABEL, appLabels} from './hostnameLabels.ts'
 
 /**
- * The domain a server's app hostnames go under: the base zone for a server with a public IP; for a local server,
- * the tunnel's domain while frp is the only tunnel (step 3 of CONVERSION.md moves this to Cloudflare Tunnel).
+ * The domain a server's app hostnames go under: the base zone, except for a local server when the base zone isn't on
+ * Cloudflare (no Cloudflare Tunnel then): the frp tunnel's domain.
  */
 export async function hostDomain(server: {kind: string}, baseDomain: string) {
-  if (server.kind !== 'local') return baseDomain
+  if (server.kind !== 'local' || (await cloudflareBaseZone())) return baseDomain
   const {domain} = await tunnelSettings()
   if (!domain) throw new Error('Local servers publish through the tunnel, and no tunnel domain is set (Settings → Hosting → Tunnel)')
   return domain

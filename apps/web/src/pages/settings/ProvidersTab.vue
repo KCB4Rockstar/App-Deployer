@@ -29,6 +29,7 @@ function startAdding(kind: TokenKind) {
 const CF_PERMISSIONS = [
   {perm: 'Zone → Zone → Read', for: 'Lists your zones and finds each one by name'},
   {perm: 'Zone → DNS → Edit', for: 'Lists, creates and removes DNS records'},
+  {perm: 'Account → Cloudflare Tunnel → Edit', for: 'Creates and configures a tunnel for each local server'},
 ]
 /**
  * The custom scopes a token needs (DigitalOcean → API → Generate New Token → Custom Scopes). DigitalOcean adds what
@@ -218,7 +219,8 @@ const removeZone = useMutation({
         <p class="font-medium">Making the token</p>
         <p class="mt-1 text-fg-muted">
           In Cloudflare: My Profile → API Tokens → Create Token → <b>Create Custom Token</b>. Give it these permissions, and under
-          Zone Resources pick <b>Include → Specific zone →</b> your domain (or all zones of the account).
+          Zone Resources pick <b>Include → Specific zone →</b> your domain (or all zones of the account), and under Account
+          Resources your account (for the tunnel permission).
         </p>
         <ul class="mt-2 space-y-0.5 text-xs">
           <li v-for="s in CF_PERMISSIONS" :key="s.perm"><span class="font-mono">{{ s.perm }}</span> <span class="text-fg-muted">· {{ s.for }}</span></li>

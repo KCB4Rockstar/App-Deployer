@@ -419,6 +419,14 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		spec := *m.Args.ApplyTunnel
 		log.Info("applying tunnel", "names", len(spec.Proxies))
 		startTask(m.ID, log, func(out io.Writer) error { return applyTunnel(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
+	case "applyCloudflared":
+		if m.Args.ApplyCloudflared == nil {
+			sendLive(result(m.ID, errors.New("applyCloudflared without its arguments")))
+			return
+		}
+		spec := *m.Args.ApplyCloudflared
+		log.Info("applying cloudflare tunnel", "version", spec.Version, "remove", spec.Token == nil)
+		startTask(m.ID, log, func(out io.Writer) error { return applyCloudflared(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
 	case "serverCleanup":
 		if m.Args.ServerCleanup == nil {
 			sendLive(result(m.ID, errors.New("serverCleanup without its arguments")))
