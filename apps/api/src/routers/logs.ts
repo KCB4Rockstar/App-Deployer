@@ -24,7 +24,7 @@ const Target = z.union([
 async function resolve(target: z.infer<typeof Target>) {
   if ('deploymentId' in target) {
     const d = await loadDeployment(target.deploymentId).catch(() => null)
-    if (!d) throw new TRPCError({code: 'NOT_FOUND', message: 'No such client'})
+    if (!d) throw new TRPCError({code: 'NOT_FOUND', message: 'No such deployment'})
     const c = d.components.find((c) => c.component.key === target.component)
     if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `${target.component} isn't part of ${d.client.codename}`})
     const live = d.server.inventory?.deployments?.find((x) => x.code === d.client.codename && x.component === target.component && x.live)

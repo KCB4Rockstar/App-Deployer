@@ -126,7 +126,7 @@ export async function restoreToNewDatabase(job: Job, o: {key: string; clusterId:
   }
   await job.log(
     `\n✓ ${o.name} on ${c.name} holds the backup. Everything in it belongs to the login ${o.name}. ` +
-      `To run a client on it, use "Switch the database" on the client's page.`,
+      `To run a deployment on it, use "Switch the database" on the deployment's page.`,
   )
 }
 
@@ -196,7 +196,7 @@ export async function switchCandidates(deploymentId: string, clusterId: string):
       const sharing = logins.get(r.owner)
       let blocked: string | null = null
       if (current) blocked = 'It uses this one now'
-      else if (other) blocked = `${other} uses it. Two clients on one database would mix up each other's data.`
+      else if (other) blocked = `${other} uses it. Two deployments on one database would mix up each other's data.`
       else if (open)
         blocked = `${open} connection${open === 1 ? ' is' : 's are'} open to it (${connections.map((x) => `${x.user}, ${x.app}`).join('; ')}): something else is using it.`
       else if (r.admin || r.owner === c.adminUser)
@@ -218,10 +218,8 @@ export async function switchCandidates(deploymentId: string, clusterId: string):
 export async function switchBlocker(deploymentId: string) {
   const d = await loadDeployment(deploymentId)
   if (['legacy', 'provisioning'].includes(d.deployment.status)) return 'Its backend has to run in containers from the dashboard first'
-  if (d.deployment.status === 'stopped') return 'The client is stopped; start it first'
+  if (d.deployment.status === 'stopped') return 'The deployment is stopped; start it first'
   if (!d.components.some((c) => c.component.kind === 'api' && c.link.version)) return "Its backend isn't deployed yet"
-  const [migration] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
-  if (migration && migration.stage !== 'live') return 'This client is in the middle of a migration; finish or cancel it first'
   if (d.server.kind === 'local' && !d.server.publicIp) return `${d.server.name} has no public IP to let into a cluster's trusted sources`
   if (!isConnected(d.server.id)) return `${d.server.name} isn't connected`
   return null

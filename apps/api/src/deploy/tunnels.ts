@@ -184,7 +184,7 @@ export function serverTunnels(serverId: string) {
 export async function clientIdFor(codename: string | undefined | null) {
   if (!codename) return null
   const [c] = await db.select({id: schema.clients.id}).from(schema.clients).where(eq(schema.clients.codename, codename))
-  if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `No client ${codename}`})
+  if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `No deployment ${codename}`})
   return c.id
 }
 

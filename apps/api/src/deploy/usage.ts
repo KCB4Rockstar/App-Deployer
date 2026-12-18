@@ -295,7 +295,7 @@ export async function capacityChecks(
         key: 'connections',
         label: 'Database connections',
         state: after > slots.usable ? 'bad' : after > slots.usable * 0.8 ? 'warn' : 'ok',
-        detail: `${slots.used} of the ${slots.usable} connections clients can have are open now (${slots.active} busy); ${need.what} adds up to ${need.connections} at its busiest, which makes ${after}.`,
+        detail: `${slots.used} of the ${slots.usable} connections deployments can have are open now (${slots.active} busy); ${need.what} adds up to ${need.connections} at its busiest, which makes ${after}.`,
       })
       if (st.storageBytes) {
         const share = (st.totalBytes + need.databaseBytes) / st.storageBytes
@@ -341,7 +341,7 @@ export async function newClientChecks(server: Server, clusterId: string | null) 
     diskBytes: imageBytes(server) + 50 * MB,
     databaseBytes: 100 * MB,
     connections: await poolSize(),
-    what: 'a new client',
+    what: 'a new deployment',
   })
 }
 

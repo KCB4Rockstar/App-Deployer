@@ -298,7 +298,7 @@ export const backupsRouter = router({
   restore: protectedProcedure.input(z.object({id: z.string().uuid(), confirm: z.string()})).mutation(async ({ctx, input}) => {
     const [row] = await db.select().from(b).where(eq(b.id, input.id))
     if (!row || row.status !== 'succeeded') throw new TRPCError({code: 'NOT_FOUND', message: 'No finished backup with that id'})
-    if (!row.deploymentId) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'That client has been deleted; its backups can only be downloaded'})
+    if (!row.deploymentId) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'That deployment has been deleted; its backups can only be downloaded'})
     if (!row.codename || input.confirm !== row.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${row.codename} to confirm`})
     if (!(await backupTarget())) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The backup bucket is not set up'})
     const deploymentId = row.deploymentId

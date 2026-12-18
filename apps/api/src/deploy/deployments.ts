@@ -540,8 +540,8 @@ export async function removeDeployment(job: Job, deploymentId: string, by: strin
   const keepDatabase = !!migrating && migrating.stage !== 'live'
   // Nothing is touched unless the backup made it to the bucket: backupDeployment throws otherwise.
   if (deployment.dbClusterId && deployment.databaseName && !keepDatabase) {
-    await backupDeployment(job, deploymentId, 'pre-delete', by, 'Automatic, before deleting the client')
-    await job.log('The backup is kept after the client is deleted (Settings → Deploy → Backups).\n')
+    await backupDeployment(job, deploymentId, 'pre-delete', by, 'Automatic, before deleting the deployment')
+    await job.log('The backup is kept after the deployment is deleted (Settings → Deploy → Backups).\n')
   }
   await job.agent('removeDeployment', {removeDeployment: {code: client.codename, deleteFiles: true}}, 5 * 60_000)
 

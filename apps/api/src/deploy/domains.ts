@@ -65,7 +65,7 @@ export async function checkDns(hostname: string, serverIp: string, canonical: st
     via: viaCname ? 'cname' : 'a',
     message: viaCname
       ? `Points here through ${canonical}`
-      : `Points straight at ${serverIp}. A CNAME to ${canonical} would follow the client if it moves server; with this A record you'd change it by hand.`,
+      : `Points straight at ${serverIp}. A CNAME to ${canonical} would follow the deployment if it moves server; with this A record you'd change it by hand.`,
   }
 }
 
@@ -75,7 +75,7 @@ async function loadAlias(aliasId: string) {
     .from(schema.domainAliases)
     .innerJoin(schema.components, eq(schema.components.id, schema.domainAliases.componentId))
     .where(eq(schema.domainAliases.id, aliasId))
-  if (!row) throw new JobError('That domain is no longer on this client')
+  if (!row) throw new JobError('That domain is no longer on this deployment')
   return row
 }
 

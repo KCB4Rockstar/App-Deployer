@@ -63,7 +63,7 @@ export async function backupDeployment(
   }
   const target = await backupTarget()
   if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
-  if (!d.deployment.dbClusterId || !d.deployment.databaseName) throw new JobError('This client has no database to back up')
+  if (!d.deployment.dbClusterId || !d.deployment.databaseName) throw new JobError('This deployment has no database to back up')
   const runner = runOn ?? d.server
   if (compareVersions(runner.agentVersion ?? '0', BACKUP_AGENT_SINCE) < 0)
     throw new JobError(`Backups need agent ${BACKUP_AGENT_SINCE} or later on ${runner.name}. Update it on the server's page.`)
@@ -175,7 +175,7 @@ export async function backupClusterDatabase(
     throw new JobError(`${database} isn't a name backups can handle (lower-case letters, digits and _ only)`)
   const target = await backupTarget()
   if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
-  await job.log(`## Backup of ${database} on ${c.name} (no client uses it)\nRun from ${runner.name} as ${c.adminUser}.`)
+  await job.log(`## Backup of ${database} on ${c.name} (no deployment uses it)\nRun from ${runner.name} as ${c.adminUser}.`)
   const {connect} = await import('../routers/clusters.ts')
   const client = await connect(clusterId, database)
   try {
@@ -224,19 +224,16 @@ export function backupTime(d: Date) {
  */
 export async function restoreDeployment(job: Job, deploymentId: string, backupId: string, by: string) {
   const d = await loadDeployment(deploymentId)
-  const [migrating] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
-  if (migrating && migrating.stage !== 'live')
-    throw new JobError('This client is still being migrated and its old backend uses the database; restores work once it has switched over')
   const [bk] = await db.select().from(schema.backups).where(eq(schema.backups.id, backupId))
   if (!bk || bk.status !== 'succeeded') throw new JobError('That backup does not exist or did not finish')
-  if (bk.deploymentId !== deploymentId) throw new JobError("That backup belongs to another client; only a client's own backups can be restored")
+  if (bk.deploymentId !== deploymentId) throw new JobError("That backup belongs to another deployment; only a deployment's own backups can be restored")
   const target = await backupTarget()
   if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
   const clusterId = d.deployment.dbClusterId
   const live = d.deployment.databaseName
   if (d.server.kind === 'local' && !clusterId)
-    throw new JobError(`${d.client.codename}'s database is ${d.server.name}'s own Postgres; restore it from its backups on the client page's Database card`)
-  if (!clusterId || !live) throw new JobError('This client has no database')
+    throw new JobError(`${d.client.codename}'s database is ${d.server.name}'s own Postgres; restore it from its backups on the deployment page's Database card`)
+  if (!clusterId || !live) throw new JobError('This deployment has no database')
   if (compareVersions(d.server.agentVersion ?? '0', RESTORE_AGENT_SINCE) < 0)
     throw new JobError(`Restores need agent ${RESTORE_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
   const env = await deploymentEnv(deploymentId)

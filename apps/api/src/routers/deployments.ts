@@ -455,8 +455,8 @@ export const deploymentsRouter = router({
         codename: Codename,
         /** Its hostnames' main name (shop → shop.fellaguy.in, shop-api.fellaguy.in). Default: the codename. */
         mainName: z.string().regex(LABEL).optional(),
-        /** Needed for a new client; an existing one keeps its name. */
-        displayName: z.string().min(1).max(100).optional(),
+        /** What the deployment is called on the dashboard ("NTac test"). */
+        displayName: z.string().trim().min(1).max(100),
         serverId: z.string().uuid(),
         /** For a component that needs the database on a cloud server. */
         clusterId: z.string().uuid().nullable(),
@@ -514,14 +514,9 @@ export const deploymentsRouter = router({
         }
       }
 
-      const [client] = await db.select().from(schema.clients).where(eq(schema.clients.codename, input.codename))
-      if (client) {
-        const [same] = await db
-          .select({id: schema.deployments.id})
-          .from(schema.deployments)
-          .where(and(eq(schema.deployments.clientId, client.id), eq(schema.deployments.appId, app.id)))
-        if (same) throw new TRPCError({code: 'CONFLICT', message: `${input.codename} already has ${app.name}`})
-      } else if (!input.displayName) throw new TRPCError({code: 'BAD_REQUEST', message: 'A new client needs a display name'})
+      // A deployment's codename is its own (its folder, containers and database are named after it).
+      const [taken] = await db.select({id: schema.clients.id}).from(schema.clients).where(eq(schema.clients.codename, input.codename))
+      if (taken) throw new TRPCError({code: 'CONFLICT', message: `A deployment called ${input.codename} already exists`})
 
       const databaseName = needsDb ? appDatabaseName(app.key, input.codename) : null
       const mainName = input.mainName ?? input.codename
@@ -530,9 +525,7 @@ export const deploymentsRouter = router({
       const hosts = new Map(chosen.map((c) => [c.comp.id, labels.get(c.comp.id) ? [`${labels.get(c.comp.id)}.${domain}`] : []]))
       await assertHostnamesFit([...hosts.values()].flat(), {zone, server})
       const deploymentId = await db.transaction(async (tx) => {
-        const clientId =
-          client?.id ??
-          (await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName!}).returning({id: schema.clients.id}))[0]!.id
+        const clientId = (await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName}).returning({id: schema.clients.id}))[0]!.id
         const [dep] = await tx
           .insert(schema.deployments)
           .values({clientId, appId: app.id, serverId: server.id, dbClusterId: clusterId, databaseName, mainName, status: 'provisioning'})
@@ -706,7 +699,7 @@ export const deploymentsRouter = router({
   dbMoveTargets: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
     const d = await deploymentOrThrow(input.id)
     const clusters = await db.select({id: schema.dbClusters.id, name: schema.dbClusters.name}).from(schema.dbClusters).orderBy(schema.dbClusters.name)
-    const online = d.server && isConnected(d.server.id) ? null : "The client's server isn't connected"
+    const online = d.server && isConnected(d.server.id) ? null : "The deployment's server isn't connected"
     const targets: {key: string; target: DbMoveTarget; name: string; current: boolean; blocked: string | null}[] = []
     for (const c of clusters) {
       const target = {kind: 'cluster', clusterId: c.id} as const
@@ -744,7 +737,7 @@ export const deploymentsRouter = router({
       }
       const blocked = await dbMoveBlocker(input.id, input.target)
       if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
-      if (!d.server || !isConnected(d.server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "The client's server isn't connected"})
+      if (!d.server || !isConnected(d.server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "The deployment's server isn't connected"})
       const [cluster] = input.target.kind === 'cluster' ? await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, input.target.clusterId)) : []
       const to = cluster ? cluster.name : `${d.server.name}'s own Postgres`
       const r = await startJob(

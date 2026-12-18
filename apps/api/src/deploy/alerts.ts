@@ -308,7 +308,7 @@ async function checkClients(c: AlertConfig) {
   const checked = new Set(rows.map((r) => r.deploymentId))
   for (const a of await db.select().from(schema.alerts).where(and(eq(schema.alerts.kind, 'client_down'), eq(schema.alerts.status, 'firing')))) {
     if (checked.has(a.key.split(':')[1]!)) continue
-    await db.update(schema.alerts).set({status: 'resolved', resolvedAt: new Date(), detail: `${a.detail ?? ''}\nClosed: the client was stopped or removed in the dashboard.`}).where(eq(schema.alerts.id, a.id))
+    await db.update(schema.alerts).set({status: 'resolved', resolvedAt: new Date(), detail: `${a.detail ?? ''}\nClosed: the deployment was stopped or removed in the dashboard.`}).where(eq(schema.alerts.id, a.id))
     streak.delete(a.key)
   }
   // Deployments being worked on are left alone: a deploy takes them down on purpose for a moment.

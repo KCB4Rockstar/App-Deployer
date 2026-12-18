@@ -279,7 +279,7 @@ export async function localDatabaseOf(deploymentId: string) {
   const {loadDeployment} = await import('./deployments.ts')
   const d = await loadDeployment(deploymentId)
   const name = d.deployment.databaseName
-  if (!name) throw new JobError('This client has no database to back up')
+  if (!name) throw new JobError('This deployment has no database to back up')
   const found = (d.server.inventory?.databases ?? []).find((f) => f.database === name && f.onMachine)
   let [ldb] = await db
     .select()

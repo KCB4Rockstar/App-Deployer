@@ -140,7 +140,7 @@ export async function runRollout(rolloutId: string) {
         .where(and(eq(schema.rolloutTargets.rolloutId, rolloutId), eq(schema.rolloutTargets.wave, wave)))
       const failed = after.filter((t) => t.status === 'failed').length
       if (failed) {
-        await finish(rolloutId, 'failed', `${failed} client${failed === 1 ? '' : 's'} in wave ${wave} failed to update; later waves weren't started`)
+        await finish(rolloutId, 'failed', `${failed} deployment${failed === 1 ? '' : 's'} in wave ${wave} failed to update; later waves weren't started`)
         return
       }
     }

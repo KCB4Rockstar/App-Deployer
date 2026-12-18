@@ -105,12 +105,10 @@ export const moveNeedsHelper = (server: {kind: string} | null | undefined) => se
 export async function dbMoveBlocker(deploymentId: string, target: DbMoveTarget) {
   const d = await loadDeployment(deploymentId)
   const from = await placeOf(d)
-  if (!from) return "The dashboard doesn't know where this client's database is"
+  if (!from) return "The dashboard doesn't know where this deployment's database is"
   if (['legacy', 'provisioning'].includes(d.deployment.status)) return 'Its backend has to run in containers from the dashboard first'
-  if (d.deployment.status === 'stopped') return 'The client is stopped; start it first'
+  if (d.deployment.status === 'stopped') return 'The deployment is stopped; start it first'
   if (!d.components.some((c) => c.component.kind === 'api' && c.link.version)) return "Its backend isn't deployed yet"
-  const [migration] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
-  if (migration && migration.stage !== 'live') return 'This client is in the middle of a migration; finish or cancel it first'
   if (!(await backupTarget())) return 'The backup bucket has to be set up first (Settings → Deploy → Backups): the data travels through it'
   const agent = d.server.agentVersion ?? '0'
 
@@ -122,7 +120,7 @@ export async function dbMoveBlocker(deploymentId: string, target: DbMoveTarget) 
       return `${d.server.name} has no public IP to let into ${cluster.name}'s trusted sources, so its backend couldn't reach the cluster`
   } else {
     if (d.server.kind !== 'local')
-      return `Only a client on a machine at its site can keep its database on that machine's Postgres; ${d.server.name} is a cloud server`
+      return `Only a deployment on a local server can keep its database on that machine's Postgres; ${d.server.name} is a cloud server`
     if (from.kind === 'local') return `The database is already on ${d.server.name}'s own Postgres`
     if (compareVersions(agent, DB_MOVE_AGENT_SINCE) < 0)
       return `Moving a database onto ${d.server.name} needs agent ${DB_MOVE_AGENT_SINCE} or later there (it's on ${d.server.agentVersion ?? 'an unknown version'})`

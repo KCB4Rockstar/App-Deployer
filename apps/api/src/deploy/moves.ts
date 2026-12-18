@@ -35,8 +35,6 @@ export async function moveBlocker(deploymentId: string, target: Server | undefin
     if (compareVersions(s.agentVersion ?? '0', MOVE_AGENT_SINCE) < 0) return `Moving needs agent ${MOVE_AGENT_SINCE} or later on ${s.name} (it's on ${s.agentVersion ?? 'an unknown version'})`
   if (!(await backupTarget())) return 'The backup bucket has to be set up first (Settings → Deploy → Backups): the files travel through it'
   if (!d.components.some((c) => c.link.version)) return 'Nothing is deployed yet; change the server by deploying it there instead'
-  const [migration] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
-  if (migration && migration.stage !== 'live') return 'This client is in the middle of a migration; finish or cancel it first'
   return null
 }
 
@@ -88,7 +86,7 @@ export async function moveDeployment(job: Job, deploymentId: string, targetServe
     if (stopped)
       for (const c of apis)
         await job.agentOn(source.id, 'componentAction', {componentAction: {code, component: c.component.key, action: 'start'}}, 3 * 60_000).catch(async (err: Error) => {
-          await job.log(`! Couldn't start ${c.component.name} on ${source.name} again: ${err.message}. Start it from the client's page.`)
+          await job.log(`! Couldn't start ${c.component.name} on ${source.name} again: ${err.message}. Start it from the deployment's page.`)
         })
     // Containers half-started on the new server are removed, so it doesn't keep a second copy.
     if (switched)

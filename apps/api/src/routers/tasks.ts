@@ -79,7 +79,7 @@ export const tasksRouter = router({
     const a = (task.args ?? {}) as CommandArgs & {deploy?: {component: string; version: string; many?: {component: string; version: string}[]}; componentAction?: {component: string; action: 'restart' | 'stop' | 'start'}}
     const caller = {deployments: deploymentsRouter.createCaller(ctx), servers: serversRouter.createCaller(ctx), backups: backupsRouter.createCaller(ctx), clusters: clustersRouter.createCaller(ctx)}
     const needsDeployment = () => {
-      if (!task.deploymentId) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "This task's client no longer exists"})
+      if (!task.deploymentId) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "This task's deployment no longer exists"})
       return task.deploymentId
     }
     let r: {taskId: string} | void = undefined
