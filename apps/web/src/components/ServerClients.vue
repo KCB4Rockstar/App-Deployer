@@ -30,7 +30,7 @@ const tone = (s: string) => (/^(healthy|online)/.test(s) ? 'ok' : /failed|errore
 
 <template>
   <Card
-    title="Clients"
+    title="Deployments"
     :description="
       q.data.value && !q.data.value.reported
         ? 'Memory of containers and disk show once the agent is on 0.17.0 or later. Database sizes come from the databases themselves.'
@@ -41,11 +41,11 @@ const tone = (s: string) => (/^(healthy|online)/.test(s) ? 'ok' : /failed|errore
   >
     <p v-if="q.error.value" class="px-4 py-3 text-sm text-bad">{{ errorMessage(q.error.value) }}</p>
     <p v-else-if="q.isLoading.value" class="px-4 py-3 text-sm text-fg-muted">Loading…</p>
-    <p v-else-if="!rows.length" class="px-4 py-3 text-sm text-fg-muted">No clients on this server.</p>
+    <p v-else-if="!rows.length" class="px-4 py-3 text-sm text-fg-muted">No deployments on this server.</p>
     <table v-else class="w-full text-sm">
       <thead class="border-b border-border text-left text-xs text-fg-muted">
         <tr>
-          <th class="px-4 py-2 font-medium">Client</th>
+          <th class="px-4 py-2 font-medium">Deployment</th>
           <th class="px-4 py-2 font-medium">Runs as</th>
           <th class="px-4 py-2 font-medium">Status</th>
           <th class="px-4 py-2 text-right font-medium">Memory</th>

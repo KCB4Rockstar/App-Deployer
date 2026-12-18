@@ -104,7 +104,7 @@ const selectClass = 'h-8 rounded-md border border-border bg-panel px-2 text-xs'
         <option v-for="s in (servers.data.value ?? []).filter((x) => x.kind === 'local')" :key="s.id" :value="s.id">{{ s.name }}</option>
       </optgroup>
     </select>
-    <Input v-model="clientTyped" placeholder="Client codename" class="h-8 w-44 text-xs" />
+    <Input v-model="clientTyped" placeholder="Deployment codename" class="h-8 w-44 text-xs" />
     <Button v-if="filtered" size="sm" variant="ghost" @click="reset">Clear filters</Button>
   </div>
 
@@ -117,7 +117,7 @@ const selectClass = 'h-8 rounded-md border border-border bg-panel px-2 text-xs'
         <tr>
           <th class="px-4 py-2 font-medium">Started</th>
           <th class="px-3 py-2 font-medium">Task</th>
-          <th class="px-3 py-2 font-medium">Client</th>
+          <th class="px-3 py-2 font-medium">Deployment</th>
           <th class="px-3 py-2 font-medium">Server</th>
           <th class="px-3 py-2 font-medium">Status</th>
           <th class="px-3 py-2 font-medium">By</th>

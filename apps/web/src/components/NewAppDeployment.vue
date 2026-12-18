@@ -14,8 +14,8 @@ import Button from '@/components/ui/Button.vue'
 import Badge from '@/components/ui/Badge.vue'
 
 const open = defineModel<boolean>('open', {required: true})
-/** Preset to an existing client (from its page). */
-const props = defineProps<{codename?: string; /** The app to start with (from its card on the Apps page). */ appId?: string}>()
+/** appId: the app to start with (from its card on the Apps page). */
+const props = defineProps<{appId?: string}>()
 const router = useRouter()
 
 const opts = useQuery({queryKey: ['deployments.formOptions'], queryFn: () => trpc.deployments.formOptions.query(), enabled: open})
@@ -23,7 +23,6 @@ const apps = computed(() => (opts.data.value?.apps ?? []).filter((a) => !a.vec))
 
 const form = reactive({
   appId: '',
-  clientMode: 'existing' as 'existing' | 'new',
   codename: '',
   /** Its hostnames' main name; follows the codename until it's edited. */
   mainName: '',
@@ -49,9 +48,10 @@ const picked = reactive<Record<string, {on: boolean; version: string}>>({})
 
 watch(open, (o) => {
   if (!o) return
-  form.codename = props.codename ?? ''
+  form.codename = ''
+  form.displayName = ''
+  codenameEdited.value = false
   if (props.appId) form.appId = props.appId
-  form.clientMode = props.codename ? 'existing' : form.clientMode
 })
 watch(
   () => opts.data.value,
@@ -87,8 +87,11 @@ watch(
   {immediate: true},
 )
 
-/** Existing clients that don't have this app yet. */
-const clientChoices = computed(() => (opts.data.value?.clients ?? []).filter((c) => !c.apps.includes(form.appId)))
+// The codename follows the name (NTac test → ntac-test) until it's edited.
+const codenameEdited = ref(false)
+watch(() => form.displayName, (n) => {
+  if (!codenameEdited.value) form.codename = n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 31)
+})
 const codename = computed(() => form.codename.toLowerCase().trim())
 const codenameOk = computed(() => /^[a-z][a-z0-9-]{1,30}$/.test(codename.value))
 const servers = computed(() =>
@@ -130,7 +133,7 @@ const canSubmit = computed(
   () =>
     !!app.value &&
     codenameOk.value &&
-    (form.clientMode === 'existing' || form.displayName.trim()) &&
+    !!form.displayName.trim() &&
     server.value &&
     !blockedBy(server.value) &&
     (!needsDb.value || form.serverKind === 'local' || form.clusterId) &&
@@ -147,7 +150,7 @@ const create = useMutation({
       appId: form.appId,
       codename: codename.value,
       mainName: mainName.value,
-      displayName: form.clientMode === 'new' ? form.displayName.trim() : undefined,
+      displayName: form.displayName.trim(),
       serverId: form.serverId,
       clusterId: needsDb.value && form.serverKind === 'droplet' ? form.clusterId : null,
       components: chosen.value,
@@ -162,10 +165,10 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
 </script>
 
 <template>
-  <Modal v-model:open="open" title="Deploy an app" description="Another app than VEC for a client: its database, DNS, then each component." wide>
+  <Modal v-model:open="open" title="Deploy an app" description="A new deployment of one of your apps: its database, DNS, then each component." wide>
     <div v-if="opts.data.value" class="space-y-4">
       <p v-if="!apps.length" class="flex items-center gap-2 rounded-md border border-warn/40 bg-warn/8 p-3 text-sm">
-        <AlertTriangle class="size-4 shrink-0 text-warn" />No other apps yet. Add one in Settings → Apps &amp; components.
+        <AlertTriangle class="size-4 shrink-0 text-warn" />No apps yet. Add one in Settings → Components.
       </p>
       <template v-else>
         <Field label="App">
@@ -174,28 +177,17 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
           </select>
         </Field>
 
-        <div class="space-y-2">
-          <div v-if="!props.codename" class="flex gap-4 text-sm">
-            <label class="flex items-center gap-1.5"><input v-model="form.clientMode" type="radio" value="existing" /> Existing client</label>
-            <label class="flex items-center gap-1.5"><input v-model="form.clientMode" type="radio" value="new" /> New client</label>
-          </div>
-          <Field v-if="form.clientMode === 'existing'" label="Client">
-            <select v-model="form.codename" :class="selectClass" :disabled="!!props.codename">
-              <option value="" disabled>Choose a client</option>
-              <option v-for="c in clientChoices" :key="c.codename" :value="c.codename">{{ c.displayName }} ({{ c.codename }})</option>
-              <option v-if="props.codename && !clientChoices.some((c) => c.codename === props.codename)" :value="props.codename">{{ props.codename }}</option>
-            </select>
+        <div class="grid grid-cols-2 gap-3">
+          <Field label="Name" hint="What it's called here."><Input v-model="form.displayName" placeholder="NTac test" /></Field>
+          <Field label="Codename" hint="Lowercase; names its folder, containers and database.">
+            <Input v-model="form.codename" mono placeholder="ntac-test" @input="codenameEdited = true" />
           </Field>
-          <div v-else class="grid grid-cols-2 gap-3">
-            <Field label="Codename" hint="Lowercase; in its hostnames and container names."><Input v-model="form.codename" mono placeholder="guesthouse" /></Field>
-            <Field label="Display name"><Input v-model="form.displayName" /></Field>
-          </div>
         </div>
 
         <div class="grid grid-cols-2 gap-3">
           <Field label="Where">
             <select v-model="form.serverKind" :class="selectClass">
-              <option value="local">A machine at the client's site</option>
+              <option value="local">A local server</option>
               <option value="droplet">A cloud server</option>
             </select>
           </Field>
@@ -258,7 +250,7 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
         <Field
           label="Settings"
           :error="badSetting ? `${badSetting} isn't a setting name (UPPER_CASE letters, digits and _)` : null"
-          hint="The containers' environment, KEY=value per line, saved (as secrets) before the first deploy; edit them later on the client's page. DATABASE_URL and PORT are set for you. {{internal:<component key>}} is another component's internal address."
+          hint="The containers' environment, KEY=value per line, saved (as secrets) before the first deploy; edit them later on the deployment's page. DATABASE_URL and PORT are set for you. {{internal:<component key>}} is another component's internal address."
         >
           <textarea
             v-model="form.settings"

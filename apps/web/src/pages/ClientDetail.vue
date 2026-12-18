@@ -25,7 +25,6 @@ import DomainList from '@/components/DomainList.vue'
 import DnsPropagation from '@/components/DnsPropagation.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
-import NewAppDeployment from '@/components/NewAppDeployment.vue'
 import SettingValueInput from '@/components/SettingValueInput.vue'
 
 const props = defineProps<{codename: string}>()
@@ -198,7 +197,6 @@ const neverDeployed = computed(() => !!d.data.value && d.data.value.components.e
 const vec = computed(() => d.data.value?.app.vec ?? true)
 /** Containers the dashboard can restart, stop and start, and show the live log of. */
 const isContainer = (kind: string) => kind === 'api' || kind === 'service' || kind === 'worker'
-const addAppOpen = ref(false)
 
 const statusTone = (s: string) =>
   s === 'healthy' ? 'ok' : s === 'failed' ? 'bad' : s === 'stopped' ? 'neutral' : 'warn'
@@ -349,10 +347,9 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       >
         <Rocket class="size-3.5" />Update to latest
       </Button>
-      <Button variant="secondary" size="sm" title="Deploy another app for this client" @click="addAppOpen = true">Add app</Button>
       <Button variant="secondary" size="icon" aria-label="Rename" title="Rename" @click="openRename(d.data.value.client.displayName)"><Pencil class="size-4" /></Button>
     </PageHeader>
-    <Modal v-model:open="renaming" title="Rename client" :description="`The display name only. The codename ${d.data.value.client.codename} stays, with its addresses, containers and databases.`">
+    <Modal v-model:open="renaming" title="Rename deployment" :description="`The display name only. The codename ${d.data.value.client.codename} stays, with its addresses, containers and databases.`">
       <form class="space-y-4" @submit.prevent="rename.mutate()">
         <Input v-model="newName" aria-label="Display name" />
         <p v-if="rename.error.value" class="text-sm text-bad">{{ errorMessage(rename.error.value) }}</p>
@@ -389,8 +386,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       </div>
     </Modal>
 
-    <NewAppDeployment v-model:open="addAppOpen" :codename="d.data.value.client.codename" />
-    <nav v-if="d.data.value.apps.length > 1 || !vec" class="mb-4 flex flex-wrap gap-1.5" aria-label="This client's apps">
+    <nav v-if="d.data.value.apps.length > 1 || !vec" class="mb-4 flex flex-wrap gap-1.5" aria-label="This deployment's apps">
       <RouterLink
         v-for="a in d.data.value.apps"
         :key="a.key"
@@ -433,7 +429,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                     size="sm"
                     variant="ghost"
                     :disabled="!!running || !d.data.value.server.online"
-                    :title="`Remove ${c.name} from this client`"
+                    :title="`Remove ${c.name} from this deployment`"
                     @click="(removingComponent = c), (removeComponentConfirm = ''), removeComponentM.reset()"
                   >
                     <Trash2 class="size-3.5" />Remove
@@ -576,13 +572,13 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           :online="d.data.value.server.online"
           :database="d.data.value.databaseName!"
           title="Backups"
-          :description="`This client's database is ${d.data.value.server.name}'s own Postgres, so its backups are kept on the machine (/var/backups/deployer-agent) and uploaded to the backup bucket when Off-site is on for the server. Nightly and Off-site are the server's switches. Backups before updates and deletes still happen.`"
+          :description="`This deployment's database is ${d.data.value.server.name}'s own Postgres, so its backups are kept on the machine (/var/backups/deployer-agent) and uploaded to the backup bucket when Off-site is on for the server. Nightly and Off-site are the server's switches. Backups before updates and deletes still happen.`"
         />
-        <Card v-else-if="vec || d.data.value.clusterName" title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush scroll>
+        <Card v-else-if="vec || d.data.value.clusterName" title="Backups" description="Successful backups of this deployment's database. Failed attempts are in History." flush scroll>
           <template #actions>
             <label
               class="flex items-center gap-2 text-xs text-fg-muted"
-              title="Off: this client is left out of the nightly backups. Backups before updates, restores, moves and deletes still happen."
+              title="Off: this deployment is left out of the nightly backups. Backups before updates, restores, moves and deletes still happen."
             >
               <input type="checkbox" :checked="d.data.value.autoBackup" :disabled="setAutoBackup.isPending.value" @change="setAutoBackup.mutate(($event.target as HTMLInputElement).checked)" />
               Nightly backups
@@ -596,7 +592,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
         <section>
           <h2 class="mb-1 text-sm font-semibold">Errors and crashes</h2>
-          <p class="mb-3 text-xs text-fg-muted">Crashes and restarts of this client's backend, and the errors it logs.</p>
+          <p class="mb-3 text-xs text-fg-muted">Crashes and restarts of this deployment's backend, and the errors it logs.</p>
           <ErrorHistory :client="d.data.value.client.codename" scroll />
         </section>
 
@@ -660,7 +656,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
             </dd>
             <dt class="text-fg-muted">Rollouts</dt>
             <dd class="col-span-2 text-sm">
-              <label class="inline-flex items-center gap-2" title="A pinned client is left out of rollouts and only updated by hand">
+              <label class="inline-flex items-center gap-2" title="A pinned deployment is left out of rollouts and only updated by hand">
                 <input type="checkbox" :checked="d.data.value.pinned" :disabled="setPinned.isPending.value" @change="setPinned.mutate(($event.target as HTMLInputElement).checked)" />
                 Pinned (skipped by rollouts)
               </label>
@@ -694,8 +690,8 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
         <Card v-if="vec" title="Move to another server">
           <p class="mb-3 text-sm text-fg-muted">
-            Moves the apps, the client's files and its DNS to another server, at the versions it runs now. The database stays on its cluster (moving it is
-            separate, below). The client is
+            Moves the apps, the deployment's files and its DNS to another server, at the versions it runs now. The database stays on its cluster (moving it is
+            separate, below). The deployment is
             down from when its backend stops here until it runs on the new server.
           </p>
           <Button variant="secondary" :disabled="!!running" @click="openMove"><Truck class="size-4" />Move {{ d.data.value.client.codename }}</Button>
@@ -705,19 +701,19 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
         <Card v-if="!vec" :title="`Remove ${d.data.value.app.name}`">
           <p class="mb-3 text-sm text-fg-muted">
-            Removes {{ d.data.value.app.name }} from this client: {{ d.data.value.components.map((c) => c.name).join(', ') }}, their containers and folders on
+            Removes {{ d.data.value.app.name }} from this deployment: {{ d.data.value.components.map((c) => c.name).join(', ') }}, their containers and folders on
             {{ d.data.value.server.name }}, and their DNS records.
             <template v-if="d.data.value.databaseName">
               Its database {{ d.data.value.databaseName }} is backed up first
               {{ d.data.value.clusterName ? 'and then dropped' : `and kept on ${d.data.value.server.name}'s Postgres` }}.
             </template>
-            The client's other apps stay.
+            The deployment's other apps stay.
           </p>
           <Button variant="danger" :disabled="!!running" @click="(deleteOpen = true), (confirmText = '')"><Trash2 class="size-4" />Remove {{ d.data.value.app.name }}</Button>
         </Card>
-        <Card v-else title="Delete client">
+        <Card v-else title="Delete deployment">
           <p class="mb-3 text-sm text-fg-muted">
-            Deletes <strong class="text-fg">every app of this client</strong> ({{ d.data.value.components.map((c) => c.name).join(', ') }})
+            Deletes <strong class="text-fg">every app of this deployment</strong> ({{ d.data.value.components.map((c) => c.name).join(', ') }})
             <strong class="text-fg">and its database</strong>. The database is backed up first; nothing is deleted if that backup fails.
           </p>
           <Button variant="danger" :disabled="!!running" @click="(deleteOpen = true), (confirmText = '')"><Trash2 class="size-4" />Delete {{ d.data.value.client.codename }}</Button>
@@ -730,7 +726,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
     <Modal
       :open="!!removingComponent"
       :title="`Remove ${removingComponent?.name ?? ''}?`"
-      description="Its container or files and its address on the server are removed, along with its DNS records. The backend is then redeployed at the version it runs, so it stops accepting calls from that address. The client's data isn't touched. It can be added back later."
+      description="Its container or files and its address on the server are removed, along with its DNS records. The backend is then redeployed at the version it runs, so it stops accepting calls from that address. The deployment's data isn't touched. It can be added back later."
       @update:open="(v) => !v && (removingComponent = null)"
     >
       <form v-if="removingComponent" @submit.prevent="removeComponentM.mutate()">
@@ -780,13 +776,13 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
     <Modal v-model:open="moveOpen" :title="`Move ${d.data.value.client.codename} off ${d.data.value.server.name}`" wide>
       <ol class="mb-4 list-decimal space-y-1 pl-5 text-sm text-fg-muted">
         <li>The new server is let into the database cluster, and the database is backed up.</li>
-        <li>The backend here is stopped: <strong class="text-fg">the client is down from this point</strong>.</li>
+        <li>The backend here is stopped: <strong class="text-fg">the deployment is down from this point</strong>.</li>
         <li>Its files (public, views, sketches, expenses) are copied to the new server through the backup bucket.</li>
         <li>DNS moves, then every app is deployed there at the version it runs now.</li>
         <li>The containers here are removed; the files here are kept until you remove them.</li>
       </ol>
       <p class="mb-4 text-sm text-fg-muted">
-        If anything fails before the end, DNS goes back and the client is started here again. Own domains with an A record need changing by hand
+        If anything fails before the end, DNS goes back and the deployment is started here again. Own domains with an A record need changing by hand
         afterwards (the log lists them). Search results fill in again at the backend's nightly search resync.
       </p>
       <p v-if="moveTargets.isLoading.value" class="text-sm text-fg-muted">Checking the servers…</p>
@@ -829,7 +825,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
     </Modal>
     <Modal v-else v-model:open="deleteOpen" :title="`Delete ${d.data.value.client.displayName} (${d.data.value.client.codename})?`">
       <div class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
-        <p class="mb-1 font-medium text-bad">This deletes the client's apps AND its database.</p>
+        <p class="mb-1 font-medium text-bad">This deletes the deployment's apps AND its database.</p>
         <ul class="list-disc space-y-0.5 pl-5">
           <li>
             <strong>Apps:</strong> {{ d.data.value.components.map((c) => c.name).join(', ') }}: their containers, files and Caddy routes on

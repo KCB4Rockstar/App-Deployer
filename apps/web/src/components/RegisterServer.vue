@@ -86,7 +86,7 @@ const tab = 'rounded-md px-3 py-1.5 text-sm'
           <CopyBlock :text="result.windowsInstallCommand" />
         </template>
         <p class="text-xs text-fg-muted">
-          The agent only connects out, to this dashboard. Once it's online, add the client's tunnel name on the server's page: the agent installs the
+          The agent only connects out, to this dashboard. Once it's online, add the deployment's tunnel name on the server's page: the agent installs the
           tunnel and publishes it. Tunnels already set up by hand show there too, with a button to take them over.
         </p>
       </template>
@@ -107,7 +107,7 @@ const tab = 'rounded-md px-3 py-1.5 text-sm'
           Cloud server
         </button>
         <button type="button" :class="[tab, kind === 'local' ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']" @click="kind = 'local'">
-          Local server at a client's site
+          Local server
         </button>
       </div>
 

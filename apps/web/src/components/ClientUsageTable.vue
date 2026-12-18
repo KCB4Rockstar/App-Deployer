@@ -101,8 +101,8 @@ const link = (r: Row) => (r.codename ? `/deployments/${r.codename}` : `/servers/
 
 <template>
   <Card
-    title="Clients"
-    description="What each client takes now (memory, its own files on disk, its database), how that changed over the range, and the trend. Open a row for its graphs."
+    title="Deployments"
+    description="What each deployment takes now (memory, its own files on disk, its database), how that changed over the range, and the trend. Open a row for its graphs."
     flush
     scroll
   >
@@ -131,19 +131,19 @@ const link = (r: Row) => (r.codename ? `/deployments/${r.codename}` : `/servers/
           <option v-for="c in resources.data.value?.clusters ?? []" :key="c.id" :value="c.id">{{ c.name }}</option>
           <option value="local">A server's own Postgres</option>
         </select>
-        <div class="w-48"><Input v-model="search" placeholder="Search clients or servers" /></div>
+        <div class="w-48"><Input v-model="search" placeholder="Search deployments or servers" /></div>
         <button v-if="filtered" type="button" class="text-xs text-fg-muted hover:text-fg" @click="clearFilters">Clear</button>
     </div>
 
     <p v-if="q.error.value" class="px-4 py-3 text-sm text-bad">{{ errorMessage(q.error.value) }}</p>
-    <p v-else-if="q.isPending.value" class="px-4 py-3 text-sm text-fg-muted">Reading every server's clients…</p>
+    <p v-else-if="q.isPending.value" class="px-4 py-3 text-sm text-fg-muted">Reading every server's deployments…</p>
     <table v-else class="w-full min-w-[60rem] text-sm">
       <thead class="border-b border-border text-left text-xs text-fg-muted">
         <tr>
           <th class="w-8"></th>
           <th class="px-2 py-2 font-medium" :aria-sort="ariaSort('name')">
             <button type="button" class="inline-flex items-center gap-1 hover:text-fg" @click="sort('name')">
-              Client <component :is="desc ? ArrowDown : ArrowUp" v-if="sortBy === 'name'" class="size-3" />
+              Deployment <component :is="desc ? ArrowDown : ArrowUp" v-if="sortBy === 'name'" class="size-3" />
             </button>
           </th>
           <th class="px-2 py-2 font-medium" :aria-sort="ariaSort('server')">
@@ -200,13 +200,13 @@ const link = (r: Row) => (r.codename ? `/deployments/${r.codename}` : `/servers/
           </tr>
         </template>
         <tr v-if="!rows.length">
-          <td colspan="6" class="px-4 py-3 text-sm text-fg-muted">{{ filtered ? 'No client matches these filters.' : 'No clients reported yet.' }}</td>
+          <td colspan="6" class="px-4 py-3 text-sm text-fg-muted">{{ filtered ? 'No deployment matches these filters.' : 'No deployments reported yet.' }}</td>
         </tr>
       </tbody>
       <tfoot v-if="rows.length > 1" class="border-t border-border text-xs font-medium">
         <tr>
           <td></td>
-          <td class="px-2 py-2" colspan="2">{{ rows.length }} clients</td>
+          <td class="px-2 py-2" colspan="2">{{ rows.length }} deployment{{ rows.length === 1 ? '' : 's' }}</td>
           <td v-for="m in METRICS" :key="m.key" class="tabular px-4 py-2 text-right">
             <span class="mr-[84px] whitespace-nowrap">{{ bytes(total(m.key)) }}</span>
           </td>

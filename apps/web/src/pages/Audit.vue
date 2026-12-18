@@ -111,7 +111,7 @@ const selectClass = 'h-8 rounded-md border border-border bg-panel px-2 text-xs'
       <option value="30d">Last 30 days</option>
       <option value="90d">Last 90 days</option>
     </select>
-    <Input v-model="typed" placeholder="Client, server, version, task…" class="h-8 w-56 text-xs" />
+    <Input v-model="typed" placeholder="Deployment, server, version, task…" class="h-8 w-56 text-xs" />
     <Button v-if="filtered" size="sm" variant="ghost" @click="reset">Clear filters</Button>
     <span v-if="exportError" class="text-xs text-bad">{{ exportError }}</span>
   </div>

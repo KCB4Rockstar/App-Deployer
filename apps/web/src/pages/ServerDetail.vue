@@ -224,8 +224,8 @@ const sortedSites = computed(() =>
     <Card
       v-if="s.agentStatus !== 'never_connected'"
       class="mb-6"
-      title="Requests by client"
-      description="Every client and hostname this server answered for, over the same range. Click a column to sort."
+      title="Requests by deployment"
+      description="Every deployment and hostname this server answered for, over the same range. Click a column to sort."
       flush
     >
       <RequestBreakdown :server-id="s.id" :hours="requestHours" />
@@ -341,7 +341,7 @@ const sortedSites = computed(() =>
     <Modal v-model:open="renaming" title="Rename server" description="Only the dashboard's label changes. Nothing on the server is touched.">
       <form class="space-y-4" @submit.prevent="rename.mutate()">
         <Field label="Name"><Input v-model="renameForm.name" /></Field>
-        <Field v-if="s.kind === 'local'" label="Location" hint="Optional. Where the machine is, e.g. the client's office."><Input v-model="renameForm.location" /></Field>
+        <Field v-if="s.kind === 'local'" label="Location" hint="Optional. Where the machine is, e.g. home or the office."><Input v-model="renameForm.location" /></Field>
         <p v-if="rename.error.value" class="text-sm text-bad">{{ errorMessage(rename.error.value) }}</p>
         <div class="flex justify-end gap-2">
           <Button variant="secondary" @click="renaming = false">Cancel</Button>

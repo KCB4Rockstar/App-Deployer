@@ -102,8 +102,8 @@ function installStep(step: SetupStep) {
     !confirm(
       [
         'Install Docker on this local machine?',
-        "Docker adds networks in 172.17.0.0/16 and up. If the client's office network or VPN uses 172.16-172.31 addresses, this machine can stop reaching them, possibly including your remote access. Check first on the machine with: ip -4 addr",
-        "It's only needed once clients run here in containers.",
+        "Docker adds networks in 172.17.0.0/16 and up. If the local network or VPN uses 172.16-172.31 addresses, this machine can stop reaching them, possibly including your remote access. Check first on the machine with: ip -4 addr",
+        "It's only needed once deployments run here in containers.",
       ].join('\n\n'),
     )
   )
@@ -113,7 +113,7 @@ function installStep(step: SetupStep) {
     !confirm(
       [
         "Turn on WSL's mirrored networking and restart WSL?",
-        'The agent, the tunnel and any containers here stop for about a minute while WSL restarts, so the client sites published through this machine are briefly unreachable. Apps run by Windows itself (pm2 for Windows) keep running.',
+        'The agent, the tunnel and any containers here stop for about a minute while WSL restarts, so the sites published through this machine are briefly unreachable. Apps run by Windows itself (pm2 for Windows) keep running.',
         "If another WSL distro is running, WSL isn't restarted and it applies when Windows next restarts.",
       ].join('\n\n'),
     )
@@ -214,7 +214,7 @@ const tone = taskTone
       </div>
     </div>
 
-    <Card title="Server setup" description="What a server needs before clients can be deployed to it.">
+    <Card title="Server setup" description="What a server needs before apps can be deployed to it.">
       <template #actions>
         <Button
           v-if="pending.length"
@@ -307,7 +307,7 @@ const tone = taskTone
           <span
             class="w-24 shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-center text-xs"
             :class="taskClient(t) ? 'font-mono' : 'text-fg-muted'"
-            :title="taskClient(t) ? `For client ${taskClient(t)}` : 'The server itself'"
+            :title="taskClient(t) ? `For deployment ${taskClient(t)}` : 'The server itself'"
           >
             {{ taskClient(t) ?? 'server' }}
           </span>

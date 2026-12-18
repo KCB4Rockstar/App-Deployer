@@ -114,7 +114,7 @@ const saveAuto = useMutation({
 <template>
   <Card
     title="Backups"
-    description="Database backups go to a DigitalOcean Spaces bucket. The client's server streams pg_dump straight into it, so nothing lands on the server's disk; the key stays here and servers only get one-time upload links. Deleting a client always backs it up first."
+    description="Database backups go to a DigitalOcean Spaces bucket. The deployment's server streams pg_dump straight into it, so nothing lands on the server's disk; the key stays here and servers only get one-time upload links. Deleting a deployment always backs it up first."
   >
     <template v-if="q.data.value">
       <div v-if="configured && !editing" class="flex flex-wrap items-center gap-3 text-sm">
@@ -126,7 +126,7 @@ const saveAuto = useMutation({
       </div>
       <div v-else-if="!editing" class="flex items-center gap-3 text-sm">
         <Badge tone="warn">not set up</Badge>
-        <span class="text-fg-muted">Clients can't be backed up or deleted until a bucket is set.</span>
+        <span class="text-fg-muted">Deployments can't be backed up or deleted until a bucket is set.</span>
         <Button size="sm" class="ml-auto" @click="startEdit">Set up</Button>
       </div>
       <form v-else class="grid max-w-xl grid-cols-2 gap-3" @submit.prevent="save.mutate()">
@@ -153,7 +153,7 @@ const saveAuto = useMutation({
   <Card
     v-if="q.data.value && configured"
     title="Nightly backups"
-    description="Every client with a database (unless its Nightly backups switch is off) and every database on a local server (unless that server's Nightly switch is off) is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted."
+    description="Every deployment with a database (unless its Nightly backups switch is off) and every database on a local server (unless that server's Nightly switch is off) is backed up once a day, one at a time per server. Nightly backups older than the kept days are deleted."
   >
     <div v-if="!nightlyEditing" class="flex flex-wrap items-center gap-3 text-sm">
       <template v-if="cfg!.nightly.enabled">
@@ -164,7 +164,7 @@ const saveAuto = useMutation({
       </template>
       <template v-else>
         <Badge tone="warn">off</Badge>
-        <span class="text-fg-muted">Clients are only backed up before updates, restores, deletes and migrations, or by hand.</span>
+        <span class="text-fg-muted">Deployments are only backed up before updates, restores, deletes and migrations, or by hand.</span>
       </template>
       <Button size="sm" variant="secondary" class="ml-auto" @click="editNightly">Change</Button>
     </div>
@@ -184,7 +184,7 @@ const saveAuto = useMutation({
         </Field>
       </div>
       <p class="text-xs text-fg-muted">
-        Backups start within six hours of this time; a client that fails is tried again the next night. Lowering the days deletes older nightly backups straight away.
+        Backups start within six hours of this time; a deployment that fails is tried again the next night. Lowering the days deletes older nightly backups straight away.
       </p>
       <p v-if="saveNightly.error.value" class="text-sm text-bad">{{ errorMessage(saveNightly.error.value) }}</p>
       <div class="flex gap-2">
@@ -197,12 +197,12 @@ const saveAuto = useMutation({
   <Card
     v-if="q.data.value && configured"
     title="Automatic backups"
-    :description="`The backups the dashboard makes on its own (${autoReasons}). Each client keeps its newest ones, all of these counted together; older ones are deleted. Nightly backups don't count towards this (they keep their own days), manual backups are only deleted by hand, and the copies taken for a migration's staging go when staging ends.`"
+    :description="`The backups the dashboard makes on its own (${autoReasons}). Each deployment keeps its newest ones, all of these counted together; older ones are deleted. Nightly backups don't count towards this (they keep their own days), manual backups are only deleted by hand, and the copies taken for a migration's staging go when staging ends.`"
   >
     <div v-if="!autoEditing" class="flex flex-wrap items-center gap-3 text-sm">
       <template v-if="cfg!.autoKeep">
         <Badge tone="ok">on</Badge>
-        <span>Each client keeps its newest <strong>{{ cfg!.autoKeep }}</strong></span>
+        <span>Each deployment keeps its newest <strong>{{ cfg!.autoKeep }}</strong></span>
       </template>
       <template v-else>
         <Badge tone="warn">no limit yet</Badge>
@@ -212,7 +212,7 @@ const saveAuto = useMutation({
     </div>
     <form v-else class="max-w-2xl space-y-4 text-sm" @submit.prevent="saveAuto.mutate()">
       <div class="grid gap-4 sm:grid-cols-3">
-        <Field label="Keep per client" hint="newest automatic backups">
+        <Field label="Keep per deployment" hint="newest automatic backups">
           <Input v-model.number="autoKeepForm" type="number" min="1" max="100" />
         </Field>
       </div>
@@ -222,7 +222,7 @@ const saveAuto = useMutation({
           Saving deletes <strong>{{ autoPreview.data.value.count }}</strong> older automatic backup{{ autoPreview.data.value.count === 1 ? '' : 's' }}
           ({{ bytes(autoPreview.data.value.bytes) }}) from the bucket for good, of {{ autoPreview.data.value.clients.join(', ') }}.
         </p>
-        <p v-else-if="autoPreview.data.value" class="text-xs text-fg-muted">No client has more than this now, so nothing is deleted.</p>
+        <p v-else-if="autoPreview.data.value" class="text-xs text-fg-muted">No deployment has more than this now, so nothing is deleted.</p>
       </template>
       <p v-else class="text-xs text-bad">Between 1 and 100.</p>
       <p v-if="saveAuto.error.value" class="text-sm text-bad">{{ errorMessage(saveAuto.error.value) }}</p>
@@ -235,7 +235,7 @@ const saveAuto = useMutation({
     </form>
   </Card>
 
-  <Card v-if="list.data.value?.length" title="All backups" description="Every client's successful backups, including clients that have been deleted. Restore from the client's own page." flush>
+  <Card v-if="list.data.value?.length" title="All backups" description="Every deployment's successful backups, including deleted ones. Restore from the deployment's own page." flush>
     <BackupList :backups="list.data.value" show-client />
   </Card>
 </template>

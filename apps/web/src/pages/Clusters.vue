@@ -195,11 +195,11 @@ const remove = useMutation({
 </script>
 
 <template>
-  <PageHeader title="DB clusters" description="Postgres clusters shared by many clients. A client's database can live on any cluster, whichever server runs its backend.">
+  <PageHeader title="DB clusters" description="Postgres clusters shared by many deployments. A deployment's database can live on any cluster, whichever server runs its backend.">
     <Button @click="adding = true"><Plus class="size-4" />Add cluster</Button>
   </PageHeader>
 
-  <div v-if="clusters.data.value?.length" class="mb-4"><SearchBox v-model="search" placeholder="Search clusters, clients, databases" /></div>
+  <div v-if="clusters.data.value?.length" class="mb-4"><SearchBox v-model="search" placeholder="Search clusters, deployments, databases" /></div>
   <Card flush>
     <p v-if="clusters.data.value?.length && !shownClusters.length" class="px-4 py-3 text-sm text-fg-muted">No cluster matches "{{ search }}".</p>
     <Empty v-if="clusters.data.value?.length === 0" title="No clusters yet" body="Add Realm 1 and Realm 2. The admin password is encrypted and only used for read-only inspection in this phase." />
@@ -229,7 +229,7 @@ const remove = useMutation({
             {{ inspect.data.value.version.split(' on ')[0] }} ·
             <span
               :class="inspect.data.value.connections.used / inspect.data.value.connections.usable > 0.8 && 'font-medium text-bad'"
-              :title="`Read from the cluster now. Clients can have ${inspect.data.value.connections.usable} of its ${inspect.data.value.connections.max} connections; the rest are kept for the provider's admin. Postgres's own processes don't take any.`"
+              :title="`Read from the cluster now. Deployments can have ${inspect.data.value.connections.usable} of its ${inspect.data.value.connections.max} connections; the rest are kept for the provider's admin. Postgres's own processes don't take any.`"
             >
               {{ inspect.data.value.connections.used }} of {{ inspect.data.value.connections.usable }} connections open ({{ inspect.data.value.connections.active }} busy)
             </span>
@@ -250,7 +250,7 @@ const remove = useMutation({
                 <th class="py-1 font-medium">Owner</th>
                 <th class="py-1 text-right font-medium">Size</th>
                 <th class="py-1 text-right font-medium">Connections</th>
-                <th class="py-1 pl-4 font-medium">Client</th>
+                <th class="py-1 pl-4 font-medium">Deployment</th>
                 <th class="py-1"></th>
               </tr>
             </thead>
@@ -327,7 +327,7 @@ const remove = useMutation({
 
   <DatabaseMoveDialog v-if="moving" v-model:open="moveOpen" :deployment-id="moving.deploymentId" :codename="moving.codename" @started="moveStarted" />
 
-  <Modal v-model:open="listOpen" :title="`Backups of ${listing?.database}`" description="Its backups in the bucket, newest first. Restore a client's from its own page." xwide>
+  <Modal v-model:open="listOpen" :title="`Backups of ${listing?.database}`" description="Its backups in the bucket, newest first. Restore a deployment's from its own page." xwide>
     <div class="-mx-5 -mb-5 border-t border-border">
       <p v-if="dbBackups.isLoading.value" class="px-4 py-3 text-sm text-fg-muted">Loading…</p>
       <BackupList v-else :backups="dbBackups.data.value ?? []" show-client />
@@ -337,7 +337,7 @@ const remove = useMutation({
   <Modal
     v-model:open="backupOpen"
     :title="`Back up ${backingUp?.database}`"
-    :description="backingUp?.codename ? `It's ${backingUp.codename}'s database, so it's backed up as the client's and listed on its page too. Say why this backup is being made.` : 'No client uses it, so the cluster admin dumps it into the backup bucket from the cloud server you pick. Say why this backup is being made.'"
+    :description="backingUp?.codename ? `It's ${backingUp.codename}'s database, so it's backed up as the deployment's and listed on its page too. Say why this backup is being made.` : 'No deployment uses it, so the cluster admin dumps it into the backup bucket from the cloud server you pick. Say why this backup is being made.'"
   >
     <form @submit.prevent="backupNow.mutate()">
       <HelperServerPicker
@@ -356,7 +356,7 @@ const remove = useMutation({
     </form>
   </Modal>
 
-  <Modal v-model:open="bulkOpen" :title="`Back up ${pickedDbs.length} database${pickedDbs.length === 1 ? '' : 's'}`" description="One after the other, from the cloud server you pick, in one task. A client's database is backed up as the client's (listed on its page); any other as the cluster admin. One that fails doesn't stop the rest." wide>
+  <Modal v-model:open="bulkOpen" :title="`Back up ${pickedDbs.length} database${pickedDbs.length === 1 ? '' : 's'}`" description="One after the other, from the cloud server you pick, in one task. A deployment's database is backed up as the deployment's (listed on its page); any other as the cluster admin. One that fails doesn't stop the rest." wide>
     <form @submit.prevent="bulkBackup.mutate()">
       <ul class="mb-3 max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-border p-2 text-sm">
         <li v-for="d in pickedDbs" :key="d.name" class="flex justify-between gap-3">

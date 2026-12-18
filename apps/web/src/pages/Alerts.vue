@@ -15,7 +15,7 @@ import Input from '@/components/ui/Input.vue'
 type Status = 'all' | 'firing' | 'resolved' | 'event'
 type Kind = 'client_down' | 'disk' | 'server_offline' | 'task_failed' | 'crash_loop' | 'new_error' | 'test'
 const KINDS: {key: Kind; label: string}[] = [
-  {key: 'client_down', label: 'Client down'},
+  {key: 'client_down', label: 'Deployment down'},
   {key: 'disk', label: 'Disk'},
   {key: 'server_offline', label: 'Server offline'},
   {key: 'task_failed', label: 'Task failed'},
@@ -167,7 +167,7 @@ const dismiss = useMutation({
     </select>
     <div class="relative ml-auto w-56">
       <Search class="pointer-events-none absolute top-2.5 left-2 size-3.5 text-fg-muted" />
-      <Input v-model="typed" placeholder="Client, server, error…" class="h-8 pl-7 text-xs" />
+      <Input v-model="typed" placeholder="Deployment, server, error…" class="h-8 pl-7 text-xs" />
     </div>
     <Button v-if="filtered" size="sm" variant="ghost" @click="reset">Clear filters</Button>
   </div>

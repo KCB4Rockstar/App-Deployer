@@ -77,7 +77,7 @@ const error = computed(() => add.error.value ?? check.error.value ?? connect.err
           <Badge v-if="a.status === 'active'" tone="ok">served</Badge>
           <Badge v-else-if="a.lastCheck?.ok" tone="ok">DNS ready</Badge>
           <Badge v-else tone="warn">waiting for DNS</Badge>
-          <Badge v-if="a.status === 'active' && a.lastCheck?.via === 'a'" tone="warn" title="An A record doesn't follow the client to another server">pinned to IP</Badge>
+          <Badge v-if="a.status === 'active' && a.lastCheck?.via === 'a'" tone="warn" title="An A record doesn't follow the deployment to another server">pinned to IP</Badge>
           <div class="ml-auto flex items-center gap-1">
             <Button size="sm" variant="ghost" :loading="check.isPending.value && check.variables.value === a.id" @click="check.mutate(a.id)"><RefreshCw class="size-3.5" />Check DNS</Button>
             <Button v-if="a.status !== 'active'" size="sm" :disabled="busy || !a.lastCheck?.ok" :loading="connect.isPending.value && connect.variables.value === a.id" @click="connect.mutate(a.id)">Connect</Button>

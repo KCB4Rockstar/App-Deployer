@@ -135,7 +135,7 @@ const restore = useMutation({
             <input type="checkbox" :checked="allSelected" :disabled="!selectable.length" title="Select all shown" @change="toggleAll" />
           </th>
           <th class="px-3 py-2 font-medium whitespace-nowrap">Date and time</th>
-          <th v-if="showClient" class="px-3 py-2 font-medium">Client</th>
+          <th v-if="showClient" class="px-3 py-2 font-medium">Deployment</th>
           <th class="px-3 py-2 font-medium">Trigger</th>
           <th class="px-3 py-2 font-medium">Description</th>
           <th class="px-3 py-2 font-medium">By</th>
@@ -151,7 +151,7 @@ const restore = useMutation({
           <td class="px-3 py-2 font-mono text-xs whitespace-nowrap" :title="new Date(b.createdAt).toISOString()">{{ dateTime(b.createdAt) }}</td>
           <td v-if="showClient" class="px-3 py-2 whitespace-nowrap">
             <template v-if="b.codename">{{ b.codename }}<span v-if="!b.deploymentId" class="ml-1 text-xs text-fg-muted">(deleted)</span></template>
-            <span v-else class="text-fg-muted" :title="`${b.databaseName}, which no client uses`">no client</span>
+            <span v-else class="text-fg-muted" :title="`${b.databaseName}, which no deployment uses`">no deployment</span>
           </td>
           <td class="px-3 py-2 whitespace-nowrap">{{ trigger(b.reason) }}</td>
           <td class="min-w-48 px-3 py-2 break-words">{{ describe(b) ?? '—' }}</td>
@@ -171,7 +171,7 @@ const restore = useMutation({
               >
                 <Download class="size-3.5" />
               </Button>
-              <Button v-if="canRestore && b.deploymentId" size="sm" variant="ghost" :disabled="busy" title="Restore the client's database to this backup" @click="askRestore(b)">
+              <Button v-if="canRestore && b.deploymentId" size="sm" variant="ghost" :disabled="busy" title="Restore the deployment's database to this backup" @click="askRestore(b)">
                 <History class="size-3.5" />Restore
               </Button>
             </template>

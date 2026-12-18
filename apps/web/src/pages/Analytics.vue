@@ -24,7 +24,7 @@ const serverGroups = computed(() => {
 </script>
 
 <template>
-  <PageHeader title="Analytics" description="Requests, memory, disk, database size and connections over time, per client, server and cluster. Recorded every 5 minutes while the dashboard runs, kept 30 days.">
+  <PageHeader title="Analytics" description="Requests, memory, disk, database size and connections over time, per deployment, server and cluster. Recorded every 5 minutes while the dashboard runs, kept 30 days.">
     <RangeSwitch v-model="hours" />
   </PageHeader>
 
@@ -51,7 +51,7 @@ const serverGroups = computed(() => {
     <Card v-for="c in resources.data.value?.clusters ?? []" :key="c.id" :data-subsection="c.name">
       <RouterLink to="/clusters" class="mb-3 inline-block font-medium hover:underline">{{ c.name }}</RouterLink>
       <ClusterUsage :cluster-id="c.id" :name="c.name" :hours="hours" />
-      <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests <span class="font-normal text-fg-muted">to the clients whose database is on {{ c.name }}</span></h3>
+      <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests <span class="font-normal text-fg-muted">to the deployments whose database is on {{ c.name }}</span></h3>
       <RequestUsage :hours="hours" :cluster-id="c.id" compact />
     </Card>
   </section>

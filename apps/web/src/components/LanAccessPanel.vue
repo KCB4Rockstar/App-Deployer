@@ -97,7 +97,7 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
         </template>
       </template>
       <template v-else>
-        Off: {{ vec === false ? "it's" : 'the client is' }} only reachable through its tunnel addresses.
+        Off: {{ vec === false ? "it's" : 'the deployment is' }} only reachable through its tunnel addresses.
         {{ live ? '' : "After the switch-over, nginx's local site would still show the old admin, and its calls to pm2's backend port would fail." }}
       </template>
     </p>

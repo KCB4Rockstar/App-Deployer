@@ -61,7 +61,7 @@ const thClass = 'px-3 py-2 text-right font-medium'
     <thead class="border-b border-border text-left text-xs text-fg-muted">
       <tr>
         <th class="px-4 py-2 font-medium">
-          <button type="button" class="hover:text-fg" @click="sortBy('name')">Client{{ sortKey === 'name' ? (desc ? ' ↓' : ' ↑') : '' }}</button>
+          <button type="button" class="hover:text-fg" @click="sortBy('name')">Deployment{{ sortKey === 'name' ? (desc ? ' ↓' : ' ↑') : '' }}</button>
         </th>
         <th v-for="c in COLS" :key="c.key" :class="thClass" :title="c.title">
           <button type="button" class="hover:text-fg" @click="sortBy(c.key)">{{ c.label }}{{ sortKey === c.key ? (desc ? ' ↓' : ' ↑') : '' }}</button>
@@ -81,7 +81,7 @@ const thClass = 'px-3 py-2 text-right font-medium'
       <tr v-for="r in rows" :key="r.key" class="border-b border-border last:border-0">
         <td class="px-4 py-1.5">
           <RouterLink v-if="r.codename" :to="`/deployments/${r.codename}`" class="font-medium hover:underline">{{ r.codename }}</RouterLink>
-          <span v-else class="text-xs text-fg-muted" title="Not matched to a client">{{ r.host ?? r.key }}</span>
+          <span v-else class="text-xs text-fg-muted" title="Not matched to a deployment">{{ r.host ?? r.key }}</span>
         </td>
         <td class="px-3 py-1.5 text-right">
           <div class="flex items-center justify-end gap-2">

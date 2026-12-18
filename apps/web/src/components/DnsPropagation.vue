@@ -24,7 +24,7 @@ const cell = (r: {ips: string[]; error: string | null}) => r.error ?? r.ips.join
 <template>
   <Card
     title="DNS"
-    description="What public DNS resolvers answer for this client's addresses, next to the zone's own answer. A resolver keeps an old address until its cached copy expires (the time shown), so after a move the site can be up for some people and down for others."
+    description="What public DNS resolvers answer for this deployment's addresses, next to the zone's own answer. A resolver keeps an old address until its cached copy expires (the time shown), so after a move the site can be up for some people and down for others."
     flush
     scroll
   >

@@ -85,7 +85,7 @@ const test = useMutation({mutationFn: () => trpc.alerts.test.mutate(), onSettled
 const anyChannel = computed(() => Object.values(q.data.value?.channels ?? {}).some(Boolean))
 
 const RULES = [
-  {key: 'clientDown', label: "A client stops answering", hint: 'Checked every minute; raised after 3 misses in a row. Skipped while it is being deployed or migrated.'},
+  {key: 'clientDown', label: "A deployment stops answering", hint: 'Checked every minute; raised after 3 misses in a row. Skipped while it is being deployed or migrated.'},
   {key: 'disk', label: 'A disk fills up', hint: 'Raised after 2 checks over the limit below.'},
   {key: 'serverOffline', label: "A server's agent goes offline", hint: 'Raised after 5 minutes without hearing from it.'},
   {key: 'taskFailed', label: 'A task fails', hint: 'A deploy, backup, setup or other task on a server ends in failure.'},

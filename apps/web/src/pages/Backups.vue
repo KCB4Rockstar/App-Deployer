@@ -79,7 +79,7 @@ const groups = computed<Group[]>(() => {
   for (const i of shown.value) {
     const key = i.client?.code ?? NO_CLIENT
     let g = m.get(key)
-    if (!g) m.set(key, (g = {key, title: i.client?.name ?? 'No client', code: i.client?.code ?? null, deleted: !!i.client?.deleted, rows: [], size: 0, last: null}))
+    if (!g) m.set(key, (g = {key, title: i.client?.name ?? 'No deployment', code: i.client?.code ?? null, deleted: !!i.client?.deleted, rows: [], size: 0, last: null}))
     g.rows.push(i)
     g.size += i.sizeBytes ?? 0
     if (!g.last || +new Date(i.createdAt) > +new Date(g.last)) g.last = i.createdAt
@@ -244,7 +244,7 @@ const WHERE = [
 </script>
 
 <template>
-  <PageHeader title="Backups" description="Every backup stored, by client: cluster databases' backups in the bucket, local machines' dumps and their uploads, and any file in the bucket's backup folder the dashboard has no record of." />
+  <PageHeader title="Backups" description="Every backup stored, by deployment: cluster databases' backups in the bucket, local machines' dumps and their uploads, and any file in the bucket's backup folder the dashboard has no record of." />
 
   <div class="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
     <Card>
@@ -286,10 +286,10 @@ const WHERE = [
         <Search class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-muted" />
         <Input v-model="search" placeholder="Search database, description, who, file…" class="pl-8" autocomplete="off" />
       </label>
-      <select v-model="client" :class="selectClass" aria-label="Client">
-        <option value="">All clients</option>
+      <select v-model="client" :class="selectClass" aria-label="Deployment">
+        <option value="">All deployments</option>
         <option v-for="c in clientOptions" :key="c.code" :value="c.code">{{ c.name }} ({{ c.code }}){{ c.deleted ? ' — deleted' : '' }}</option>
-        <option :value="NO_CLIENT">No client</option>
+        <option :value="NO_CLIENT">No deployment</option>
       </select>
       <select v-model="trigger" :class="selectClass" aria-label="Trigger">
         <option value="">Any trigger</option>
@@ -326,7 +326,7 @@ const WHERE = [
         <RouterLink v-if="g.code && !g.deleted" :to="{name: 'deployment', params: {codename: g.code}}" class="font-mono text-xs text-fg-muted hover:underline" @click.stop>{{ g.code }}</RouterLink>
         <span v-else-if="g.code" class="font-mono text-xs text-fg-muted">{{ g.code }}</span>
         <Badge v-if="g.deleted">deleted</Badge>
-        <span v-if="g.key === NO_CLIENT" class="text-xs text-fg-muted">databases no client uses, and unrecorded files</span>
+        <span v-if="g.key === NO_CLIENT" class="text-xs text-fg-muted">databases no deployment uses, and unrecorded files</span>
         <span class="ml-auto flex gap-4 text-xs text-fg-muted">
           <span class="tabular">{{ g.rows.length }} backup{{ g.rows.length === 1 ? '' : 's' }}</span>
           <span class="tabular w-20 text-right">{{ bytes(g.size) }}</span>
@@ -392,7 +392,7 @@ const WHERE = [
   </Card>
   <p v-if="download.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(download.error.value) }}</p>
   <p class="mt-3 text-xs text-fg-muted">
-    Restore here puts a backup into a new database, and nothing that exists changes; to put a client's own database back as it was, restore from the client's page. A local machine's dumps are restored from its server page. Sizes are of the dump files.
+    Restore here puts a backup into a new database, and nothing that exists changes; to put a deployment's own database back as it was, restore from the deployment's page. A local machine's dumps are restored from its server page. Sizes are of the dump files.
   </p>
 
   <Modal v-model:open="deleteOpen" :title="`Delete ${selectedRows.length} backup${selectedRows.length === 1 ? '' : 's'}?`" wide>
@@ -406,7 +406,7 @@ const WHERE = [
     <ul class="mb-3 max-h-60 space-y-0.5 overflow-y-auto text-sm">
       <li v-for="i in selectedRows" :key="i.id">
         <span class="font-mono text-xs">{{ dateTime(i.createdAt) }}</span>
-        <span class="ml-2">{{ i.client?.name ?? 'No client' }}</span>
+        <span class="ml-2">{{ i.client?.name ?? 'No deployment' }}</span>
         <span class="ml-2 font-mono text-xs text-fg-muted">{{ i.source === 'file' ? i.key : i.database }}</span>
         <span v-if="i.source === 'local'" class="ml-2 text-xs text-fg-muted">on {{ i.place }}</span>
       </li>
@@ -427,7 +427,7 @@ const WHERE = [
     <template v-if="restoring">
       <div class="mb-3 rounded-md border border-border bg-muted/50 p-3 text-sm">
         <div>
-          <strong>{{ restoring.client?.name ?? 'No client' }}</strong>
+          <strong>{{ restoring.client?.name ?? 'No deployment' }}</strong>
           <span v-if="restoring.database" class="ml-2 font-mono text-xs">{{ restoring.database }}</span>
           <span class="ml-2 text-fg-muted">{{ dateTime(restoring.createdAt) }} · {{ bytes(restoring.sizeBytes) }}</span>
         </div>
@@ -435,8 +435,8 @@ const WHERE = [
         <div class="mt-1 font-mono text-xs break-all text-fg-muted">{{ restoring.key }}</div>
       </div>
       <p class="mb-3 text-sm text-fg-muted">
-        A new, empty database is made with a login of the same name, which owns everything restored into it. Nothing that exists is changed. To run a client on it
-        afterwards, use "Switch the database" on the client's page.
+        A new, empty database is made with a login of the same name, which owns everything restored into it. Nothing that exists is changed. To run a deployment on it
+        afterwards, use "Switch the database" on the deployment's page.
       </p>
       <div class="mb-3 grid grid-cols-2 gap-3">
         <Field label="Cluster">

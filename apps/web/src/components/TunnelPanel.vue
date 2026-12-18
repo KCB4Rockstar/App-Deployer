@@ -109,7 +109,7 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
             <th class="py-2 pr-3 font-medium">Name</th>
             <th class="py-2 pr-3 font-medium">Front end</th>
             <th class="py-2 pr-3 font-medium">API</th>
-            <th class="py-2 pr-3 font-medium">Client</th>
+            <th class="py-2 pr-3 font-medium">Deployment</th>
             <th class="py-2" />
           </tr>
         </thead>
@@ -137,7 +137,7 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
         </tbody>
       </table>
       <p v-else class="text-sm text-fg-muted">
-        Nothing is published from this machine yet. Add the client's name: it becomes https://&lt;name&gt;.{{ d.domain }} for the front end and
+        Nothing is published from this machine yet. Add a name: it becomes https://&lt;name&gt;.{{ d.domain }} for the front end and
         https://&lt;name&gt;api.{{ d.domain }} for the API.
       </p>
       <p v-for="t in d.tunnels.filter((x) => x.web?.error || x.api?.error)" :key="`e-${t.id}`" class="text-xs text-bad">
@@ -154,7 +154,7 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
       <Field label="Name" :hint="nameHint">
         <Input v-model="form.name" mono placeholder="acme" />
       </Field>
-      <Field label="Client" hint="Optional. Links the name to a client in the dashboard, so its requests count under that client.">
+      <Field label="Deployment" hint="Optional. Links the name to a deployment in the dashboard, so its requests count under that deployment.">
         <Input v-model="form.client" mono list="tunnel-clients" placeholder="codename" />
         <datalist id="tunnel-clients"><option v-for="c in codenames" :key="c" :value="c" /></datalist>
       </Field>

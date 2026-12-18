@@ -121,7 +121,7 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
 <template>
   <PageHeader
     title="Releases"
-    description="What has landed in each repo since its last release, and making the next one: the tag vX.Y.Z on the branch's latest commit, which the repo's image workflow builds, checks and publishes. Nothing is committed for a release. Rollouts then take it to clients."
+    description="What has landed in each repo since its last release, and making the next one: the tag vX.Y.Z on the branch's latest commit, which the repo's image workflow builds, checks and publishes. Nothing is committed for a release. Rollouts then take it to deployments."
   >
     <Button variant="secondary" :loading="q.isFetching.value" @click="reload"><RefreshCw class="size-4" />Check again</Button>
     <Button v-if="q.data.value?.token" :disabled="!!batch.data.value?.running" :title="batch.data.value?.running ? 'Several releases are being made already' : undefined" @click="manyOpen = true">
@@ -188,7 +188,7 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
         <p v-if="r.running.length" class="text-xs text-fg-muted">
           Running:
           <span v-for="(x, i) in [...r.running].sort((a, b) => b.clients - a.clients)" :key="x.version">
-            {{ i ? ' · ' : '' }}<span class="font-mono">{{ x.version }}</span> on {{ x.clients }} client{{ x.clients > 1 ? 's' : '' }}
+            {{ i ? ' · ' : '' }}<span class="font-mono">{{ x.version }}</span> on {{ x.clients }} deployment{{ x.clients > 1 ? 's' : '' }}
           </span>
         </p>
         <template v-if="'commits' in r && r.commits.length">

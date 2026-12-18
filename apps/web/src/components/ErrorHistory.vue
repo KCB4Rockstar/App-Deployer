@@ -194,7 +194,7 @@ const where = (a: (typeof items.value)[number]) =>
                 <span v-if="mark.error.value" class="text-bad">{{ errorMessage(mark.error.value) }}</span>
               </div>
               <p class="flex gap-3">
-                <RouterLink v-if="a.client && !client" :to="`/deployments/${a.client}`" class="underline">Open the client</RouterLink>
+                <RouterLink v-if="a.client && !client" :to="`/deployments/${a.client}`" class="underline">Open the deployment</RouterLink>
                 <RouterLink v-if="a.serverId && !serverId" :to="`/servers/${a.serverId}`" class="underline">Open the server</RouterLink>
               </p>
             </div>

@@ -108,7 +108,7 @@ const TONE = {bad: 'border-bad/40 bg-bad/8 text-bad', warn: 'border-warn/40 bg-w
           <RouterLink to="/clusters" class="font-medium hover:underline">{{ c.name }}</RouterLink>
           <p class="text-xs text-fg-muted">
             <template v-if="c.now">{{ c.now.databases }} database{{ c.now.databases === 1 ? '' : 's' }} · </template>
-            {{ c.clients }} on the dashboard
+            {{ c.clients }} deployment{{ c.clients === 1 ? '' : 's' }} on the dashboard
           </p>
         </div>
         <p v-if="c.error" class="text-xs text-bad">Couldn't read the cluster: {{ c.error }}</p>

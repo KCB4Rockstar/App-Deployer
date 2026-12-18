@@ -100,7 +100,7 @@ const busier = (r: {perMinute: number; lastHourPerMinute: number}) => r.perMinut
       <table class="w-full text-sm [&_td:not(:first-child)]:whitespace-nowrap [&_th]:whitespace-nowrap">
         <thead class="border-y border-border text-left text-xs text-fg-muted">
           <tr>
-            <th class="px-4 py-2 font-medium">{{ client ? 'Hostname' : 'Client' }}</th>
+            <th class="px-4 py-2 font-medium">{{ client ? 'Hostname' : 'Deployment' }}</th>
             <th class="px-3 py-2 text-right font-medium">Requests</th>
             <th class="px-3 py-2 text-right font-medium">Share</th>
             <th class="px-3 py-2 text-right font-medium">Busiest minute</th>

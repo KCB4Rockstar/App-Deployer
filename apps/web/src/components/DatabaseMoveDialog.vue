@@ -50,14 +50,14 @@ watch(
   <Modal v-model:open="open" :title="`Move ${codename}'s database`" wide>
     <p v-if="current" class="mb-3 text-sm">Now on <strong>{{ current.name }}</strong>.</p>
     <ol class="mb-4 list-decimal space-y-1 pl-5 text-sm text-fg-muted">
-      <li>A new, empty database and login are made where it goes. The client keeps running meanwhile.</li>
-      <li>The backend is stopped: <strong class="text-fg">the client is down from this point</strong>, so nothing is written to the old database any more.</li>
+      <li>A new, empty database and login are made where it goes. The deployment keeps running meanwhile.</li>
+      <li>The backend is stopped: <strong class="text-fg">the deployment is down from this point</strong>, so nothing is written to the old database any more.</li>
       <li>The database is dumped into the backup bucket (kept there as a backup), then restored into the new one.</li>
       <li>The backend's database settings point at the new one, and it's deployed again at the version it runs.</li>
     </ol>
     <p class="mb-4 text-sm text-fg-muted">
       The old database is never changed or dropped. If anything fails, the backend goes back to the old database and the new one is dropped. How long the
-      client is down depends on the database's size and, for a machine at a site, its internet: the compressed dump crosses it once.
+      deployment is down depends on the database's size and, for a machine at a site, its internet: the compressed dump crosses it once.
     </p>
     <p v-if="q.isLoading.value" class="text-sm text-fg-muted">Checking where it can go…</p>
     <p v-else-if="q.error.value" class="mb-4 text-sm text-bad">{{ errorMessage(q.error.value) }}</p>
@@ -67,7 +67,7 @@ watch(
           <input v-model="picked" type="radio" name="db-move-to" :value="t.key" :disabled="!!t.blocked" class="mt-1" />
           <span>
             <span class="font-medium">{{ t.name }}</span>
-            <span v-if="t.target.kind === 'local'" class="ml-1 text-xs text-fg-muted">on the machine the client runs on</span>
+            <span v-if="t.target.kind === 'local'" class="ml-1 text-xs text-fg-muted">on the machine the deployment runs on</span>
             <span v-if="t.blocked" class="block text-xs text-warn">{{ t.blocked }}</span>
           </span>
         </label>

@@ -140,7 +140,7 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
 <template>
   <PageHeader
     title="Rollouts"
-    description="Update a component on many clients at once, in waves. Each wave starts only once every client in the one before has updated and is healthy. Pinned clients are left out."
+    description="Update a component on many deployments at once, in waves. Each wave starts only once every deployment in the one before has updated and is healthy. Pinned deployments are left out."
   />
 
   <div class="grid gap-6 xl:grid-cols-2">
@@ -179,7 +179,7 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
         </p>
       </div>
       <p v-if="versions.data.value?.[form.component]?.error" class="px-4 py-3 text-sm text-bad">{{ versions.data.value[form.component]!.error }}</p>
-      <Empty v-else-if="plan.data.value && !plan.data.value.length" title="No client runs this component yet" />
+      <Empty v-else-if="plan.data.value && !plan.data.value.length" title="No deployment runs this component yet" />
       <table v-else-if="plan.data.value" class="w-full text-sm">
         <thead class="border-b border-border text-left text-xs text-fg-muted">
           <tr>
@@ -187,14 +187,14 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
               <input
                 type="checkbox"
                 class="size-4 align-middle"
-                :title="allPicked ? 'Leave every client out' : 'Include every client'"
+                :title="allPicked ? 'Leave every deployment out' : 'Include every deployment'"
                 :checked="allPicked"
                 :indeterminate="somePicked"
                 :disabled="!selectable.length"
                 @change="pickAll(!allPicked)"
               />
             </th>
-            <th class="px-4 py-2 font-medium">Client <span class="font-normal">({{ chosen.length }} of {{ selectable.length }})</span></th>
+            <th class="px-4 py-2 font-medium">Deployment <span class="font-normal">({{ chosen.length }} of {{ selectable.length }})</span></th>
             <th class="px-4 py-2 font-medium">Server</th><th class="px-4 py-2 font-medium">Running</th><th class="px-4 py-2 font-medium">Wave</th>
           </tr>
         </thead>
@@ -266,14 +266,14 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
     </ul>
   </Card>
 
-  <Modal v-model:open="confirmOpen" :title="`Update ${chosen.length} clients to ${form.version}?`">
+  <Modal v-model:open="confirmOpen" :title="`Update ${chosen.length} deployment${chosen.length === 1 ? '' : 's'} to ${form.version}?`">
     <div class="space-y-2 text-sm">
       <p v-for="w in chosenWaves" :key="w">
         <span class="font-medium">Wave {{ w }}:</span>
         <span class="font-mono text-xs"> {{ chosen.filter((c) => waveOf[c.deploymentId] === w).map((c) => c.codename).join(', ') }}</span>
       </p>
       <p v-if="form.component === 'backend'" class="text-fg-muted">Each backend's database is backed up before its update, and its migrations run.</p>
-      <p class="text-fg-muted">If a client fails, the rest of its wave finishes and later waves don't start. Nothing is rolled back on its own.</p>
+      <p class="text-fg-muted">If a deployment fails, the rest of its wave finishes and later waves don't start. Nothing is rolled back on its own.</p>
       <p v-if="create.error.value" class="text-bad">{{ errorMessage(create.error.value) }}</p>
     </div>
     <div class="mt-4 flex justify-end gap-2">
@@ -283,7 +283,7 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
   </Modal>
 
   <Modal v-model:open="cancelOpen" title="Cancel the rollout?">
-    <p class="text-sm">Clients not yet updated are skipped. Updates already running finish. Clients already updated stay on the new version.</p>
+    <p class="text-sm">Deployments not yet updated are skipped. Updates already running finish. Deployments already updated stay on the new version.</p>
     <p v-if="cancel.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(cancel.error.value) }}</p>
     <div class="mt-4 flex justify-end gap-2">
       <Button variant="ghost" @click="cancelOpen = false">Keep going</Button>

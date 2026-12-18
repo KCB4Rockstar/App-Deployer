@@ -55,9 +55,9 @@ const SCOPES = [
   {scope: 'database:read', for: 'Lists the database clusters and their storage'},
   {scope: 'database:update', for: "Adds a server to a cluster's trusted sources"},
   {scope: 'domain:read', for: 'Lists DNS zones and records'},
-  {scope: 'domain:create', for: "Creates a client's DNS records"},
-  {scope: 'domain:update', for: 'Points records at another server when a client moves'},
-  {scope: 'domain:delete', for: "Removes a deleted client's records"},
+  {scope: 'domain:create', for: "Creates a deployment's DNS records"},
+  {scope: 'domain:update', for: 'Points records at another server when a deployment moves'},
+  {scope: 'domain:delete', for: "Removes a deleted deployment's records"},
 ]
 const renaming = ref<{id: string; name: string} | null>(null)
 const rename = useMutation({

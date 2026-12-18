@@ -28,7 +28,7 @@ const behind = computed(() => c.value?.servers.filter((s) => !s.readsLogs && s.p
 <template>
   <PageHeader
     title="Errors"
-    description="What went wrong in the client backends: crashes and restarts, errors they logged (stack traces, database and syntax errors, unhandled rejections) and slow queries. The same problem repeating within an hour is one row with a count. Kept 30 days."
+    description="What went wrong in the deployments' backends: crashes and restarts, errors they logged (stack traces, database and syntax errors, unhandled rejections) and slow queries. The same problem repeating within an hour is one row with a count. Kept 30 days."
   />
 
   <Card v-if="c" title="What's collected" class="mb-6">
@@ -67,8 +67,8 @@ const behind = computed(() => c.value?.servers.filter((s) => !s.readsLogs && s.p
   </Card>
 
   <div class="mb-3 flex flex-wrap items-center gap-2 text-xs">
-    <select v-model="client" class="h-8 rounded-md border border-border bg-panel px-2" aria-label="Client">
-      <option value="">All clients</option>
+    <select v-model="client" class="h-8 rounded-md border border-border bg-panel px-2" aria-label="Deployment">
+      <option value="">All deployments</option>
       <option v-for="x in c?.clients ?? []" :key="x" :value="x">{{ x }}</option>
     </select>
     <select v-model="server" class="h-8 rounded-md border border-border bg-panel px-2" aria-label="Server">

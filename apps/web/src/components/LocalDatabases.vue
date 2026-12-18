@@ -122,7 +122,7 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
 <template>
   <Card
     :title="title ?? 'Databases'"
-    :description="description ?? `Found in the .env files of this server's pm2 apps (and the settings of clients in containers here). The ones being backed up are dumped to this machine's disk (/var/backups/deployer-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine.`"
+    :description="description ?? `Found in the .env files of this server's pm2 apps (and the settings of deployments in containers here). The ones being backed up are dumped to this machine's disk (/var/backups/deployer-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine.`"
     flush
   >
     <template v-if="data" #actions>
@@ -281,7 +281,7 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
     @update:open="(v) => !v && (adding = null)"
   >
     <form @submit.prevent="add.mutate()">
-      <label class="mb-1 block text-xs text-fg-muted" for="ldb-label">Whose is it? (optional, e.g. the client's name)</label>
+      <label class="mb-1 block text-xs text-fg-muted" for="ldb-label">Whose is it? (optional, e.g. the app's name)</label>
       <Input id="ldb-label" v-model="addLabel" maxlength="80" autocomplete="off" />
       <div class="mt-4 flex gap-2">
         <Button type="submit" :loading="add.isPending.value">Start backing up</Button>

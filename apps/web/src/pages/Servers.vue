@@ -110,7 +110,7 @@ function refreshAfterUpdate() {
 
 // Cloud servers (droplets) and local servers (machines behind a router) are listed apart, here and on every page.
 const GROUPS = [
-  {kind: 'droplet', title: 'Cloud servers', description: 'Droplets the dashboard deploys clients to.', empty: 'No cloud servers yet.'},
+  {kind: 'droplet', title: 'Cloud servers', description: 'Droplets the dashboard deploys apps to.', empty: 'No cloud servers yet.'},
   {kind: 'local', title: 'Local servers', description: 'Machines behind a router, such as a home server, reached through the tunnel.', empty: 'No local servers yet. Register one with "Local" chosen.'},
 ] as const
 const search = useSearchParam()

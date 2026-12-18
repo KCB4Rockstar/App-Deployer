@@ -37,8 +37,8 @@ function openMove() {
 <template>
   <Card title="Move the database">
     <p class="mb-3 text-sm text-fg-muted">
-      Moves the client's data to another cluster{{ q.data.value?.targets.some((t) => t.key === 'local') ? ", or between a cluster and this machine's own Postgres" : '' }}. The apps
-      stay where they are. The client is down while the data is copied; the old database is kept as it was.
+      Moves the deployment's data to another cluster{{ q.data.value?.targets.some((t) => t.key === 'local') ? ", or between a cluster and this machine's own Postgres" : '' }}. The apps
+      stay where they are. The deployment is down while the data is copied; the old database is kept as it was.
     </p>
     <div class="flex flex-wrap gap-2">
       <Button variant="secondary" :disabled="busy" @click="openMove"><Database class="size-4" />Move the database</Button>

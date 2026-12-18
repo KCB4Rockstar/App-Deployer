@@ -124,7 +124,7 @@ function openTotp() {
       </form>
     </Card>
 
-    <Card title="Passkeys" description="Sign in with Touch ID, Windows Hello or a security key. This dashboard holds credentials for every client, so use one.">
+    <Card title="Passkeys" description="Sign in with Touch ID, Windows Hello or a security key. This dashboard holds credentials for every deployment, so use one.">
       <template #actions><Button size="sm" :loading="addPasskey.isPending.value" @click="addPasskey.mutate()"><Plus class="size-4" />Add passkey</Button></template>
       <p v-if="addPasskey.error.value" class="mb-2 text-sm text-bad">{{ addPasskey.error.value.message }}</p>
       <p v-if="!passkeys.data.value?.length" class="text-sm text-fg-muted">No passkeys yet.</p>
