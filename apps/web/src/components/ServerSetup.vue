@@ -83,6 +83,12 @@ const tasks = useQuery({
 })
 const running = computed(() => tasks.data.value?.find((t) => t.status === 'running') ?? null)
 /** A missing step that isn't needed here: the print libraries with no backend on pm2. */
+/**
+ * Steps that don't apply to a local server: the public Caddy on ports 80/443 (a local server's Caddy is caddy-local,
+ * whose container has the same name, so this row would read "done" anyway) and the cloud Meilisearch.
+ */
+const CLOUD_ONLY = new Set<string>(['caddy', 'meilisearch'])
+const shown = computed(() => (props.setup ?? []).filter((c) => !(props.local && CLOUD_ONLY.has(c.step))))
 const notNeeded = (c: SetupCheck) => c.step === 'print' && c.state === 'missing' && !props.printNeeded
 const pending = computed(
   () => props.setup?.filter((c) => c.state === 'missing' && !notNeeded(c) && !(props.local && LOCAL_ON_REQUEST.has(c.step))) ?? [],
@@ -226,7 +232,7 @@ const tone = taskTone
         This agent ({{ agentVersion ?? 'unknown version' }}) doesn't report setup yet. Update it to 0.2.0 or later.
       </p>
       <ul v-else class="divide-y divide-border">
-        <li v-for="c in setup" :key="c.step" class="flex items-start gap-3 py-3">
+        <li v-for="c in shown" :key="c.step" class="flex items-start gap-3 py-3">
           <CheckCircle2 v-if="c.state === 'done'" class="mt-0.5 size-4 shrink-0 text-ok" />
           <Ban v-else-if="c.state === 'blocked'" class="mt-0.5 size-4 shrink-0 text-fg-muted" />
           <CircleDashed v-else class="mt-0.5 size-4 shrink-0 text-warn" />
