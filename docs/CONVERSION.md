@@ -104,8 +104,15 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
       exact domain.
 - [x] Cloudflare account added with the real token (2026-12-18): it sees `fellaguy.in`, and `apps.fellaguy.in`
       resolves into it (read-only check).
-- [ ] Add `apps.fellaguy.in` as the base zone (Settings → Providers → Add zone), then create a first record through
+- [ ] Add `fellaguy.in` as the base zone (Settings → Providers → Add zone), then create a first record through
       a deployment.
+- [x] App hostnames are one level under the base zone, from a **main name** given when deploying (2026-12-18): the
+      first web component gets `<main>.fellaguy.in`, the others `<main>-<prefix>.fellaguy.in`, workers none
+      (`deploy/hostnameLabels.ts`, `deploy/hostnames.ts`, `deployments.mainName`, migration 0039). The deploy form
+      checks the name as it's typed (`deployments.checkName`) and `createApp` / `addComponent` refuse names that
+      don't fit: not a valid label, already a record in the zone (exact name; the zone's `*` wildcard doesn't count,
+      an explicit record overrides it), used by another deployment or custom domain, or clashing with a tunnel name.
+      Tried read-only against the real zone. VEC keeps `<prefix>.<codename>.<zone>` until step 7 removes it.
 
 ### 3. Tunnel for the Ubuntu server (after decision 1)
 - [ ] Cloudflare Tunnel: new tunnel kind next to frp, in the `tunnels` table and `deploy/tunnels.ts`. API: create
@@ -114,12 +121,9 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
       (local network access through Caddy) stays.
 - [ ] frp stays as an option with no defaults: server, port, domain and token are settings.
 - [ ] Publish the dashboard itself the same way (replaces `tunnel/tunnel.ps1`).
-- [ ] **Certificates for proxied hostnames (decide before building).** Tunnel hostnames must be proxied, and
-      Cloudflare's free Universal SSL only covers `fellaguy.in` and `*.fellaguy.in`, one level. Apps go under
-      `*.apps.fellaguy.in` and default to `<prefix>.<codename>.apps.fellaguy.in`, which it doesn't cover: browsers
-      would get a certificate error. Options: Advanced Certificate Manager (paid) for `*.apps.fellaguy.in` and
-      deeper; or flat names in the tunnel case (e.g. `<codename>-<prefix>.fellaguy.in`); or no proxy (only for
-      servers with a public IP, where Caddy gets its own certificates, which is what step 2 does now).
+- [x] Certificates for proxied hostnames: decided 2026-12-18, see Decisions made. App names are one level under
+      `fellaguy.in`, which the free Universal SSL certificate covers. Point the tunnel's hostnames at the base zone
+      instead of the frp tunnel domain (`hostDomain()` in `deploy/hostnames.ts`).
 
 ### 4. Ubuntu server end to end
 Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`, `winfirewall.go`,
@@ -180,12 +184,14 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
 
 - 2026-12-17: DigitalOcean support stays as an optional provider. It isn't removed, but nothing may require it.
 - 2026-12-17: First host is my local Ubuntu server. Domain DNS is on Cloudflare.
-- 2026-12-17: **Domain: `fellaguy.in`**, DNS on Cloudflare. Apps go under `apps.fellaguy.in` (see 2026-12-18), and the
+- 2026-12-17: **Domain: `fellaguy.in`**, DNS on Cloudflare. Apps go one level under it (see 2026-12-18), and the
   tunnel's hostnames go under it.
 - 2026-12-17: **Images live on my personal GitHub account** (GHCR, `ghcr.io/kcb4rockstar/<image>`), pulled with a
   classic token with `read:packages`. The dashboard doesn't restrict owners itself.
-- 2026-12-18: **Apps are deployed under `*.apps.fellaguy.in`**: that's the base zone, not `fellaguy.in`. The rest
-  of `fellaguy.in` is left alone; the dashboard only reads and writes records under `apps.fellaguy.in`.
+- 2026-12-18: **Apps are deployed one level under `fellaguy.in`** (`shop.fellaguy.in`, `shop-api.fellaguy.in`), from
+  a main name I give per deployment, which the dashboard checks fits. Not `*.apps.fellaguy.in`: tunnel hostnames are
+  proxied, and the free certificate only covers `*.fellaguy.in`, one level (no paying for Advanced Certificate
+  Manager). The base zone is `fellaguy.in`. A base zone can still be a subdomain of a Cloudflare zone if ever needed.
 - 2026-12-18: The dev ports 5190 / 4100 / 4101 are this app's defaults from now on.
 - 2026-12-17: No tunnel takeover: none of my machines have hand-installed tunnels.
 - 2026-12-17: Names: package scope `@deployer/*`, agent `deployer-agent`, its frp unit `deployer-tunnel`, dashboard

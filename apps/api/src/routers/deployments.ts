@@ -35,13 +35,20 @@ import {
   setDeploymentSetting,
 } from '../deploy/deployments.ts'
 import {backupTarget} from '../deploy/spaces.ts'
-import {APP_AGENT_SINCE, appDatabaseName, appHostname, initialAppSettings, localDatabasePlace, provisionApp} from '../deploy/appDeploy.ts'
+import {APP_AGENT_SINCE, appDatabaseName, initialAppSettings, localDatabasePlace, provisionApp} from '../deploy/appDeploy.ts'
+import {LABEL, appLabels, hostDomain, hostnameProblems} from '../deploy/hostnames.ts'
 
-/** A service's hostname for a new app deployment (see appHostname), as a request error when it can't have one. */
-const appHost = (prefix: string, codename: string, server: {kind: string}, zoneDomain: string) =>
-  appHostname(prefix, codename, server, zoneDomain).catch((e: Error) => {
-    throw new TRPCError({code: 'CONFLICT', message: e.message})
+/** The domain an app's hostnames go under on this server (see hostDomain), as a request error when there's none. */
+const appDomain = (server: {kind: string}, baseDomain: string) =>
+  hostDomain(server, baseDomain).catch((e: Error) => {
+    throw new TRPCError({code: 'PRECONDITION_FAILED', message: e.message})
   })
+
+/** Refuses hostnames that don't fit (see hostnameProblems). */
+async function assertHostnamesFit(...args: Parameters<typeof hostnameProblems>) {
+  const problems = await hostnameProblems(...args)
+  if (problems.length) throw new TRPCError({code: 'CONFLICT', message: problems.join('; ')})
+}
 import {compareVersions} from '../agent/release.ts'
 
 /** VEC's components the dashboard can deploy (each also needs an image). Other apps' components all can. */
@@ -367,10 +374,15 @@ export const deploymentsRouter = router({
         const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
         if (!zone) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set a base DNS zone in Settings first'})
         const vec = d.deployment.appId === (await vecAppId())
-        const hostnames =
-          comp.kind === 'worker'
-            ? []
-            : [vec ? `${comp.defaultPrefix}.${d.client.codename}.${zone.domain}` : await appHost(comp.defaultPrefix, d.client.codename, d.server, zone.domain)]
+        let hostnames: string[] = []
+        if (comp.kind !== 'worker' && vec) hostnames = [`${comp.defaultPrefix}.${d.client.codename}.${zone.domain}`]
+        else if (comp.kind !== 'worker') {
+          const main = d.deployment.mainName ?? d.client.codename
+          const taken = d.components.some((c) => c.link.hostnames.length > 0)
+          const label = appLabels(main, [comp], taken).get(comp.id)!
+          hostnames = [`${label}.${await appDomain(d.server, zone.domain)}`]
+          await assertHostnamesFit(hostnames, {zone, server: d.server, exceptDeploymentId: input.id})
+        }
         await db.insert(schema.deploymentComponents).values({deploymentId: input.id, componentId: comp.id, hostnames})
       }
       const r = await startJob(
@@ -478,14 +490,51 @@ export const deploymentsRouter = router({
     }),
 
   /**
+   * The hostnames a new app deployment would get from a main name, and what's wrong with them (nothing: they fit).
+   * For the deploy form, as the name is typed.
+   */
+  checkName: protectedProcedure
+    .input(
+      z.object({
+        appId: z.string().uuid(),
+        mainName: z.string().max(63),
+        serverId: z.string().uuid().nullable(),
+        components: z.array(z.string()).max(50),
+      }),
+    )
+    .query(async ({input}) => {
+      const mainName = input.mainName.toLowerCase().trim()
+      const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
+      if (!zone) return {hosts: [], problems: ['Set a base DNS zone in Settings → Providers first']}
+      const [server] = input.serverId ? await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId)) : []
+      const place = server ?? {kind: 'droplet'}
+      const comps = (await db.select().from(schema.components).where(eq(schema.components.appId, input.appId)))
+        .filter((c) => input.components.includes(c.key))
+        .sort((a, b) => input.components.indexOf(a.key) - input.components.indexOf(b.key))
+      if (!LABEL.test(mainName)) return {hosts: [], problems: ['Letters, digits and dashes, up to 63, starting and ending with a letter or digit']}
+      let domain: string
+      try {
+        domain = await hostDomain(place, zone.domain)
+      } catch (e) {
+        return {hosts: [], problems: [(e as Error).message]}
+      }
+      const labels = appLabels(mainName, comps)
+      const hosts = comps.flatMap((c) => (labels.get(c.id) ? [{key: c.key, name: c.name, hostname: `${labels.get(c.id)}.${domain}`}] : []))
+      return {hosts, problems: await hostnameProblems(hosts.map((h) => h.hostname), {zone, server: place})}
+    }),
+
+  /**
    * Deploys another app (not VEC) for a client, new or existing: on a cloud server with its database on a cluster, or
-   * on a local server with its database on the machine's own Postgres. Hostnames are <prefix>.<codename>.<base domain>.
+   * on a local server with its database on the machine's own Postgres. Hostnames come from the main name (see
+   * deploy/hostnames.ts) and must fit.
    */
   createApp: protectedProcedure
     .input(
       z.object({
         appId: z.string().uuid(),
         codename: Codename,
+        /** Its hostnames' main name (shop → shop.fellaguy.in, shop-api.fellaguy.in). Default: the codename. */
+        mainName: z.string().regex(LABEL).optional(),
         /** Needed for a new client; an existing one keeps its name. */
         displayName: z.string().min(1).max(100).optional(),
         serverId: z.string().uuid(),
@@ -555,16 +604,18 @@ export const deploymentsRouter = router({
       } else if (!input.displayName) throw new TRPCError({code: 'BAD_REQUEST', message: 'A new client needs a display name'})
 
       const databaseName = needsDb ? appDatabaseName(app.key, input.codename) : null
-      const hosts = new Map<string, string[]>()
-      for (const c of chosen)
-        hosts.set(c.comp.id, c.comp.kind === 'worker' ? [] : [await appHost(c.comp.defaultPrefix, input.codename, server, zone.domain)])
+      const mainName = input.mainName ?? input.codename
+      const domain = await appDomain(server, zone.domain)
+      const labels = appLabels(mainName, chosen.map((c) => c.comp))
+      const hosts = new Map(chosen.map((c) => [c.comp.id, labels.get(c.comp.id) ? [`${labels.get(c.comp.id)}.${domain}`] : []]))
+      await assertHostnamesFit([...hosts.values()].flat(), {zone, server})
       const deploymentId = await db.transaction(async (tx) => {
         const clientId =
           client?.id ??
           (await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName!}).returning({id: schema.clients.id}))[0]!.id
         const [dep] = await tx
           .insert(schema.deployments)
-          .values({clientId, appId: app.id, serverId: server.id, dbClusterId: clusterId, databaseName, status: 'provisioning'})
+          .values({clientId, appId: app.id, serverId: server.id, dbClusterId: clusterId, databaseName, mainName, status: 'provisioning'})
           .returning({id: schema.deployments.id})
         for (const c of chosen)
           await tx.insert(schema.deploymentComponents).values({

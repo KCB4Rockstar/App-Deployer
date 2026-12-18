@@ -119,7 +119,7 @@ const save = useMutation({
       <div v-if="service" class="grid grid-cols-3 gap-3">
         <Field label="Port" hint="It listens on; PORT is set to it (a free port on site machines)."><Input v-model="form.port" type="number" mono placeholder="4000" /></Field>
         <Field label="Health path" hint="200 once ready; JSON version/commit checked if present."><Input v-model="form.healthPath" mono placeholder="/api/health" /></Field>
-        <Field label="Hostname prefix" hint="<prefix>.<codename>.<base domain>"><Input v-model="form.defaultPrefix" mono /></Field>
+        <Field label="Hostname prefix" hint="Web components after the first: <main name>-<prefix>.<base zone>"><Input v-model="form.defaultPrefix" mono /></Field>
         <Field label="Migrate command" hint="Run in a one-off container of the new image before it starts. Empty: none." class="col-span-3">
           <Input v-model="form.migrate" mono placeholder="node src/migrate.js" />
         </Field>

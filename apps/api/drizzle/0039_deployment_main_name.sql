@@ -1,0 +1,1 @@
+ALTER TABLE "deployments" ADD COLUMN "main_name" text;

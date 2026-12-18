@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // Deploys an app other than VEC (the License Plate Reader, say) for a client, new or existing: the server, where its
 // database goes (a cluster for a cloud server, the machine's own Postgres for a local one) and each component's version.
-import {computed, reactive, watch} from 'vue'
+import {computed, reactive, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useMutation, useQuery} from '@tanstack/vue-query'
-import {AlertTriangle} from 'lucide-vue-next'
+import {AlertTriangle, Check} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {useComponentVersions} from '@/lib/versions'
 import Modal from '@/components/ui/Modal.vue'
@@ -25,6 +25,8 @@ const form = reactive({
   appId: '',
   clientMode: 'existing' as 'existing' | 'new',
   codename: '',
+  /** Its hostnames' main name; follows the codename until it's edited. */
+  mainName: '',
   displayName: '',
   serverKind: 'local' as 'droplet' | 'local',
   serverId: '',
@@ -103,6 +105,26 @@ const chosen = computed(() => components.value.filter((c) => c.deployable && pic
 const needsDb = computed(() => components.value.some((c) => c.needsDatabase && picked[c.key]?.on))
 const missingRequired = computed(() => components.value.filter((c) => c.required && !picked[c.key]?.on).map((c) => c.name))
 
+// The hostnames the main name gives, checked by the API (valid, not in DNS, not used elsewhere) as it's typed.
+const mainEdited = ref(false)
+watch(codename, (c) => {
+  if (!mainEdited.value) form.mainName = c
+})
+const mainName = computed(() => form.mainName.toLowerCase().trim())
+const checkedName = ref('')
+let timer: ReturnType<typeof setTimeout> | undefined
+watch(mainName, (n) => {
+  clearTimeout(timer)
+  timer = setTimeout(() => (checkedName.value = n), 300)
+}, {immediate: true})
+const nameCheck = useQuery({
+  queryKey: computed(() => ['deployments.checkName', form.appId, checkedName.value, form.serverId, chosen.value.map((c) => c.key).join(',')]),
+  queryFn: () =>
+    trpc.deployments.checkName.query({appId: form.appId, mainName: checkedName.value, serverId: form.serverId || null, components: chosen.value.map((c) => c.key)}),
+  enabled: computed(() => open.value && !!form.appId && !!checkedName.value && chosen.value.length > 0),
+})
+const nameFits = computed(() => checkedName.value === mainName.value && !nameCheck.isFetching.value && nameCheck.data.value?.problems.length === 0)
+
 const canSubmit = computed(
   () =>
     !!app.value &&
@@ -114,6 +136,7 @@ const canSubmit = computed(
     chosen.value.length &&
     chosen.value.every((c) => c.version) &&
     !missingRequired.value.length &&
+    nameFits.value &&
     !badSetting.value,
 )
 
@@ -122,6 +145,7 @@ const create = useMutation({
     trpc.deployments.createApp.mutate({
       appId: form.appId,
       codename: codename.value,
+      mainName: mainName.value,
       displayName: form.clientMode === 'new' ? form.displayName.trim() : undefined,
       serverId: form.serverId,
       clusterId: needsDb.value && form.serverKind === 'droplet' ? form.clusterId : null,
@@ -183,6 +207,23 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
             </select>
           </Field>
         </div>
+        <div class="space-y-1.5">
+          <Field label="Main name" hint="Its web address: the first web component gets <name>.<zone>, the others <name>-<prefix>.<zone>.">
+            <Input v-model="form.mainName" mono placeholder="shop" @input="mainEdited = true" />
+          </Field>
+          <ul v-if="nameCheck.data.value?.hosts.length" class="space-y-0.5 text-xs">
+            <li v-for="h in nameCheck.data.value.hosts" :key="h.key" class="flex gap-2">
+              <span class="w-32 text-fg-muted">{{ h.name }}</span><span class="font-mono">{{ h.hostname }}</span>
+            </li>
+          </ul>
+          <p v-if="nameCheck.isFetching.value || checkedName !== mainName" class="text-xs text-fg-muted">Checking…</p>
+          <ul v-else-if="nameCheck.data.value?.problems.length" class="space-y-0.5 text-xs text-bad">
+            <li v-for="p in nameCheck.data.value.problems" :key="p">{{ p }}</li>
+          </ul>
+          <p v-else-if="nameFits" class="flex items-center gap-1 text-xs text-ok"><Check class="size-3.5" />Fits: free in DNS and not used by another deployment.</p>
+          <p v-else-if="nameCheck.error.value" class="text-xs text-bad">{{ errorMessage(nameCheck.error.value) }}</p>
+        </div>
+
         <Field v-if="needsDb && form.serverKind === 'droplet'" label="Database cluster" :hint="`A database ${app?.key}_${codename || '<codename>'} is created on it.`">
           <select v-model="form.clusterId" :class="selectClass">
             <option v-for="c in opts.data.value.clusters" :key="c.id" :value="c.id">{{ c.name }}</option>

@@ -205,6 +205,8 @@ export const deployments = pgTable(
     serverId: uuid('server_id').references(() => servers.id, {onDelete: 'restrict'}),
     dbClusterId: uuid('db_cluster_id').references(() => dbClusters.id, {onDelete: 'restrict'}),
     databaseName: text('database_name'),
+    /** An app deployment's main name: its hostnames are <main>.<zone> and <main>-<prefix>.<zone>. Null: VEC, or older. */
+    mainName: text('main_name'),
     status: deploymentStatus('status').notNull().default('legacy'),
     pinned: boolean('pinned').notNull().default(false),
     /** The rollout wave this client goes in. Null: from its codename (test and demo clients first). */

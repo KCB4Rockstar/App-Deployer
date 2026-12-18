@@ -13,7 +13,7 @@ import {ensureTenantDatabase, dropTenantDatabase} from './postgres.ts'
 import {backupDeployment} from './backups.ts'
 import {baseZone, deployComponent, dnsJobError, ensureDns, loadDeployment, setDeploymentSetting, setStatus, allowServerOnCluster} from './deployments.ts'
 import {localPort} from './dbmoves.ts'
-import {applyTunnelsInJob, nameClash, tunnelReady, tunnelSettings} from './tunnels.ts'
+import {applyTunnelsInJob, tunnelReady, tunnelSettings} from './tunnels.ts'
 import {disableLan, lanOn} from './lan.ts'
 
 /** Agents that run services and workers (and remove one app's components of a client). */
@@ -26,20 +26,6 @@ export const isAppKind = (kind: string) => kind === 'service' || kind === 'worke
 
 /** Database (and login) of an app's deployment: lpr_guesthouse for app lpr, client guesthouse. */
 export const appDatabaseName = (appKey: string, codename: string) => `${appKey}_${codename}`.replace(/-/g, '_').slice(0, 63)
-
-/**
- * A service's hostname: <prefix>.<codename>.<base zone> on a server with a public IP (a DNS record to it), and
- * <prefix>-<codename>.<tunnel domain> on a machine at a client's site, which its tunnel publishes.
- */
-export async function appHostname(prefix: string, codename: string, server: {kind: string}, zoneDomain: string) {
-  if (server.kind !== 'local') return `${prefix}.${codename}.${zoneDomain}`
-  const name = `${prefix}-${codename}`
-  const clash = await nameClash(name)
-  if (clash) throw new JobError(`${name} would clash with the tunnel ${clash}`)
-  const {domain} = await tunnelSettings()
-  if (!domain) throw new JobError(`${server.kind} servers publish through the tunnel, and no tunnel domain is set (Settings → Hosting → Tunnel)`)
-  return `${name}.${domain}`
-}
 
 /** Publishes a local server's app hostnames through its tunnel (the whole list is sent again). */
 async function publishTunnel(job: Job, server: Deployment['server'], hosts: string[]) {
