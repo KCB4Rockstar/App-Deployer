@@ -804,6 +804,7 @@
               "readRequestStats",
               "applyTunnel",
               "applyCloudflared",
+              "applyVirtualDirs",
               "localBackup",
               "uploadLocalBackup",
               "readLiveLog",
@@ -1489,6 +1490,61 @@
                   "url",
                   "sha256",
                   "token"
+                ],
+                "additionalProperties": false
+              },
+              "applyVirtualDirs": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "component": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "hostnames": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9.-]+$"
+                    }
+                  },
+                  "dirs": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "maxLength": 200,
+                          "pattern": "^(\\/[A-Za-z0-9._~-]+)+$"
+                        },
+                        "folder": {
+                          "type": "string",
+                          "pattern": "^\\/(srv|var\\/www|mnt|media)\\/[A-Za-z0-9._\\/ -]{1,190}$"
+                        },
+                        "listing": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "folder",
+                        "listing"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "code",
+                  "component",
+                  "hostnames",
+                  "dirs"
                 ],
                 "additionalProperties": false
               },

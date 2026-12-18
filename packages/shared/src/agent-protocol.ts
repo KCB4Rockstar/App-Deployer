@@ -243,6 +243,7 @@ export const CommandName = z.enum([
   'readRequestStats',
   'applyTunnel',
   'applyCloudflared',
+  'applyVirtualDirs',
   'localBackup',
   'uploadLocalBackup',
   'readLiveLog',
@@ -548,6 +549,27 @@ export const ApplyCloudflared = z.object({
 export type ApplyCloudflared = z.infer<typeof ApplyCloudflared>
 
 /**
+ * applyVirtualDirs (agents from 0.37.0): URL paths of a component's hostnames served by the server's Caddy straight
+ * from folders on the server (under /srv, /var/www, /mnt or /media, read-only), ahead of the app. Sets the whole list;
+ * an empty one removes them. The app's container isn't touched.
+ */
+export const ApplyVirtualDirs = z.object({
+  code: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),
+  component: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),
+  hostnames: z.array(z.string().regex(/^[a-z0-9.-]+$/)).max(20),
+  dirs: z
+    .array(
+      z.object({
+        path: z.string().regex(/^(\/[A-Za-z0-9._~-]+)+$/).max(200),
+        folder: z.string().regex(/^\/(srv|var\/www|mnt|media)\/[A-Za-z0-9._\/ -]{1,190}$/),
+        listing: z.boolean(),
+      }),
+    )
+    .max(20),
+})
+export type ApplyVirtualDirs = z.infer<typeof ApplyVirtualDirs>
+
+/**
  * localBackup (agents from 0.11.0): dumps the database a pm2 app's .env names (DB2_*) with the machine's own pg_dump,
  * to /var/backups/deployer-agent on the server, then deletes dumps there older than keepDays. The password is read from
  * the .env on the server and never sent. The result's data: file, sizeBytes, database, port, host.
@@ -677,6 +699,7 @@ export const CommandArgs = z.object({
   readErrorLogs: ReadErrorLogs.optional(),
   applyTunnel: ApplyTunnel.optional(),
   applyCloudflared: ApplyCloudflared.optional(),
+  applyVirtualDirs: ApplyVirtualDirs.optional(),
   /**
    * serverCleanup (agents from 0.20.0): once a server's clients run in containers, removes the stopped old pm2 apps
    * (each folder packed into /opt/deployer/archive, checked, then deleted; keepFiles leaves it), takes the named nginx sites

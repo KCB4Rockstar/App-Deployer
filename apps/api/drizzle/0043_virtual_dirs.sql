@@ -1,0 +1,1 @@
+ALTER TABLE "deployment_components" ADD COLUMN "virtual_dirs" jsonb DEFAULT '[]'::jsonb NOT NULL;

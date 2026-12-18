@@ -54,6 +54,7 @@ async function assertHostnamesFit(hosts: string[], opts: Parameters<typeof hostn
   return names.map((t) => t.hostname)
 }
 import {compareVersions} from '../agent/release.ts'
+import {VIRTUAL_DIRS_AGENT_SINCE, VirtualDirs, applyVirtualDirs, virtualDirsProblem} from '../deploy/virtualDirs.ts'
 
 /** VEC's components the dashboard can deploy (each also needs an image). Other apps' components all can. */
 const DEPLOYABLE = new Set(['backend', 'admin', 'inventory-assistant'])
@@ -312,7 +313,10 @@ export const deploymentsRouter = router({
         previousVersion: c.link.previousVersion,
         deployedAt: c.link.deployedAt,
         hostnames: c.link.hostnames,
+        virtualDirs: c.link.virtualDirs,
       })),
+      /** Virtual directories need this agent version or later on the server. */
+      virtualDirsAgentReady: compareVersions(d.server.agentVersion ?? '0', VIRTUAL_DIRS_AGENT_SINCE) >= 0,
       containers: containersFor(d.server.inventory, d.client.codename, d.components.map((c) => c.component.key)),
       /** Components of the same app the dashboard could add to this deployment. */
       addable: (await db.select().from(schema.components).where(eq(schema.components.appId, d.deployment.appId)).orderBy(schema.components.sort))
@@ -666,6 +670,30 @@ export const deploymentsRouter = router({
         (job) => componentAction(job, input.id, input.component, input.action),
       )
       await audit(ctx.user, `deployment.${input.action}`, `deployment:${input.id}`, {component: input.component, task: r.taskId}, ctx.ip)
+      return r
+    }),
+
+  /**
+   * Sets a web component's virtual directories (see deploy/virtualDirs.ts): the whole list, an empty one removes them.
+   * Kept once the server has them.
+   */
+  setVirtualDirs: protectedProcedure
+    .input(z.object({id: z.string().uuid(), component: z.string(), dirs: VirtualDirs}))
+    .mutation(async ({ctx, input}) => {
+      const d = await deploymentOrThrow(input.id)
+      const c = d.components.find((x) => x.component.key === input.component)
+      if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `${input.component} isn't part of this deployment`})
+      if (!c.link.hostnames.length) throw new TRPCError({code: 'BAD_REQUEST', message: `${c.component.name} has no web address`})
+      if (compareVersions(d.server.agentVersion ?? '0', VIRTUAL_DIRS_AGENT_SINCE) < 0)
+        throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Virtual directories need agent ${VIRTUAL_DIRS_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`})
+      const problem = virtualDirsProblem(input.dirs)
+      if (problem) throw new TRPCError({code: 'BAD_REQUEST', message: problem})
+      const spec = {code: d.client.codename, component: c.component.key, hostnames: c.link.hostnames, dirs: input.dirs}
+      const r = await startJob(
+        {serverId: d.server.id, deploymentId: input.id, kind: 'componentAction', args: {applyVirtualDirs: spec}, requestedBy: ctx.user.label},
+        (job) => applyVirtualDirs(job, {serverId: d.server.id, deploymentId: input.id, componentId: c.component.id, ...spec}),
+      )
+      await audit(ctx.user, 'deployment.virtualDirs', `deployment:${input.id}`, {component: input.component, dirs: input.dirs, task: r.taskId}, ctx.ip)
       return r
     }),
 

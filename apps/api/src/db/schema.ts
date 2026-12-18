@@ -255,6 +255,11 @@ export const deploymentComponents = pgTable(
     /** The version it ran before the last change of version: what a rollback goes back to. */
     previousVersion: text('previous_version'),
     deployedAt: timestamp('deployed_at', {withTimezone: true}),
+    /**
+     * Virtual directories (agent 0.37.0): URL paths of its hostnames the server's Caddy serves from folders on the
+     * server, read-only, ahead of the app. As last applied on the server (see deploy/virtualDirs.ts).
+     */
+    virtualDirs: jsonb('virtual_dirs').$type<{path: string; folder: string; listing: boolean}[]>().notNull().default([]),
   },
   (t) => [primaryKey({columns: [t.deploymentId, t.componentId]})],
 )

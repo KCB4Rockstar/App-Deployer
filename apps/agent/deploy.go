@@ -809,6 +809,9 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 		return err
 	}
 
+	if err := removeDirsRoutes(ctx, r.Code, "", out); err != nil {
+		return err
+	}
 	for id := range liveUpstreams(ctx) {
 		if strings.HasPrefix(id, "deployer-"+r.Code+"-") {
 			if _, status, err := caddy(ctx, http.MethodDelete, "/id/"+id, nil); err != nil || status >= 300 {

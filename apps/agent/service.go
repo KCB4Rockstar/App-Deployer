@@ -540,6 +540,9 @@ func removeAppComponents(ctx context.Context, r removeSpec, out io.Writer) error
 				return err
 			}
 		}
+		if err := removeDirsRoutes(ctx, r.Code, comp, out); err != nil {
+			return err
+		}
 		if _, status, _ := caddy(ctx, http.MethodGet, "/id/"+routeID(r.Code, comp), nil); status == http.StatusOK {
 			if _, status, err := caddy(ctx, http.MethodDelete, "/id/"+routeID(r.Code, comp), nil); err != nil || status >= 300 {
 				return fmt.Errorf("removing Caddy route %s failed (%d): %v", routeID(r.Code, comp), status, err)

@@ -427,6 +427,14 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		spec := *m.Args.ApplyCloudflared
 		log.Info("applying cloudflare tunnel", "version", spec.Version, "remove", spec.Token == nil)
 		startTask(m.ID, log, func(out io.Writer) error { return applyCloudflared(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
+	case "applyVirtualDirs":
+		if m.Args.ApplyVirtualDirs == nil {
+			sendLive(result(m.ID, errors.New("applyVirtualDirs without its arguments")))
+			return
+		}
+		spec := *m.Args.ApplyVirtualDirs
+		log.Info("applying virtual directories", "code", spec.Code, "component", spec.Component, "dirs", len(spec.Dirs))
+		startTask(m.ID, log, func(out io.Writer) error { return applyVirtualDirs(ctx, spec, out) }, nil)
 	case "serverCleanup":
 		if m.Args.ServerCleanup == nil {
 			sendLive(result(m.ID, errors.New("serverCleanup without its arguments")))

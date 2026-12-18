@@ -168,6 +168,7 @@ type commandArgs struct {
 	ReadErrorLogs    *readLogsSpec          `json:"readErrorLogs"`
 	ApplyTunnel      *applyTunnelSpec       `json:"applyTunnel"`
 	ApplyCloudflared *applyCloudflaredSpec  `json:"applyCloudflared"`
+	ApplyVirtualDirs *applyVirtualDirsSpec  `json:"applyVirtualDirs"`
 	LocalBackup      *localBackupSpec       `json:"localBackup"`
 	UploadLocal      *uploadLocalSpec       `json:"uploadLocalBackup"`
 	ReadLiveLog      *liveLogSpec           `json:"readLiveLog"`

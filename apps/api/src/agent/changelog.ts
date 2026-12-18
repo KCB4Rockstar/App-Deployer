@@ -60,4 +60,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.35.0', adds: "Local servers: runs Cloudflare Tunnel (deployer-cloudflared, cloudflared downloaded from GitHub and checked against its checksum) with the tunnel token the dashboard gives it, and reports whether it's connected to Cloudflare. Nothing is opened on the router."},
   {version: '0.35.1', adds: "Starts again: 0.35.0 stopped at launch on a check it couldn't compile. Use this one for Cloudflare Tunnel."},
   {version: '0.36.0', adds: 'Server folders: an app can read folders already on the server (under /srv, /var/www, /mnt or /media), mounted read-only.'},
+  {version: '0.37.0', adds: 'Virtual directories: URL paths of an app served by the server’s Caddy from folders on the server (read-only), set from the deployment’s page without a rebuild.'},
 ]

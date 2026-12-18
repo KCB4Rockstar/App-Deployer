@@ -7,9 +7,16 @@ set -euo pipefail
 
 PORT=8090
 command -v docker >/dev/null || { echo "Docker isn't installed. Run the Docker step first." >&2; exit 1; }
+# Server folders (/srv, /var/www, /mnt, /media) are mounted read-only at /host/... for virtual directories: a URL path
+# of an app served from a folder on the server (see the agent's virtualdirs.go).
+HOST_DIRS=()
+for d in /srv /var/www /mnt /media; do
+  if [ -d "$d" ]; then HOST_DIRS+=(-v "$d:/host$d:ro,rslave"); fi
+done
+has_host_dirs() { docker inspect -f '{{range .Mounts}}{{.Destination}} {{end}}' deployer-caddy 2>/dev/null | grep -q '/host/'; }
 
 mode=$(docker inspect -f '{{.HostConfig.NetworkMode}} {{.State.Running}}' deployer-caddy 2>/dev/null || true)
-if [ "$mode" = "host true" ]; then
+if [ "$mode" = "host true" ] && has_host_dirs; then
   echo "Caddy is already running on 127.0.0.1:$PORT."
   install -d -m 0755 /opt/deployer && touch /opt/deployer/hostnet
   exit 0
@@ -18,7 +25,8 @@ case "$mode" in
   deployer*) echo "This machine already runs the cloud-server Caddy (deployer-caddy on ports 80/443); leaving it alone." >&2; exit 1 ;;
 esac
 
-if ss -ltnH "sport = :$PORT" | grep -q .; then
+# Caddy running from before the server folders were mounted holds the port itself; it's replaced below.
+if [ "$mode" != "host true" ] && ss -ltnH "sport = :$PORT" | grep -q .; then
   echo "Port $PORT is already in use, so Caddy can't start:" >&2
   ss -ltnpH "sport = :$PORT" >&2
   exit 1
@@ -39,6 +47,7 @@ fi
 echo "==> Pulling caddy:2"
 docker pull -q caddy:2
 docker rm -f deployer-caddy >/dev/null 2>&1 || true
+# A Caddy from before the server folders were mounted is started again here; --resume brings its routes back.
 
 echo "==> Starting deployer-caddy on 127.0.0.1:$PORT"
 # --resume: after the first start, Caddy reloads the last config the agent pushed rather than the empty one above.
@@ -46,6 +55,7 @@ docker run -d --name deployer-caddy --restart unless-stopped --network host \
   -v /opt/deployer/caddy/caddy.json:/etc/caddy/caddy.json:ro \
   -v /opt/deployer/caddy/run:/run/caddy \
   -v /opt/deployer/frontends:/srv/frontends:ro \
+  "${HOST_DIRS[@]}" \
   -v deployer_caddy_data:/data \
   -v deployer_caddy_config:/config \
   caddy:2 caddy run --config /etc/caddy/caddy.json --resume >/dev/null

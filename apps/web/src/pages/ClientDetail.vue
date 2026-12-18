@@ -21,6 +21,7 @@ import BackupList from '@/components/BackupList.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
 import DatabaseMove from '@/components/DatabaseMove.vue'
 import LanAccessPanel from '@/components/LanAccessPanel.vue'
+import VirtualDirsPanel from '@/components/VirtualDirsPanel.vue'
 import DomainList from '@/components/DomainList.vue'
 import DnsPropagation from '@/components/DnsPropagation.vue'
 import ErrorHistory from '@/components/ErrorHistory.vue'
@@ -503,6 +504,15 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           :vec="vec"
           :deployment-id="d.data.value.id"
           :components="d.data.value.components"
+          :busy="!!running || !d.data.value.server.online"
+          @started="started"
+        />
+
+        <VirtualDirsPanel
+          v-if="!vec"
+          :deployment-id="d.data.value.id"
+          :components="d.data.value.components"
+          :agent-ready="d.data.value.virtualDirsAgentReady"
           :busy="!!running || !d.data.value.server.online"
           @started="started"
         />
