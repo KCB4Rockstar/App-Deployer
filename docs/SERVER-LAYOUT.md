@@ -1,5 +1,8 @@
 # Where things live on a server
 
+> **Written for VEC Deploy.** The agent's own paths (`deployer-agent`, `deployer-tunnel`) have been renamed; the
+> deployment layout under `/opt/vec` and the VEC-specific parts are unchanged for now (see [CONVERSION.md](CONVERSION.md)).
+
 What VEC Deploy and its agent put on a client server's disk, and where. The layout is the same on every Linux
 server, cloud or local; Windows machines run the same thing inside WSL (see the end).
 
@@ -26,11 +29,11 @@ server, cloud or local; Windows machines run the same thing inside WSL (see the 
   ├─ hostnet                        marker: this machine uses host networking
   └─ archive/                       old pm2 app folders packed by the server cleanup (.tar.gz)
 
-/etc/vec-agent/                     agent config, tunnel config (frpc.toml)
-/etc/systemd/system/                vec-agent.service, vec-tunnel.service
+/etc/deployer-agent/                     agent config, tunnel config (frpc.toml)
+/etc/systemd/system/                deployer-agent.service, deployer-tunnel.service
 /etc/nginx/vec-disabled/            nginx sites the server cleanup took out of use
 /var/lib/postgresql/                local servers' Postgres data (cloud servers use the managed cluster)
-/var/backups/vec-agent/             dumps of local databases before upload
+/var/backups/deployer-agent/             dumps of local databases before upload
 /usr/lib, /usr/share/fonts          host print libraries, only where a backend still runs on pm2
 ```
 

@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {eq} from 'drizzle-orm'
+import {eq, isNotNull} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
@@ -155,13 +155,13 @@ export const deploySettingsRouter = router({
 
   /**
    * Saves (or with null, removes) a GitHub token that can read the component repos, used only to show what changed
-   * between two versions. Checked against the backend's repo first.
+   * between two versions. Checked first against a component's repo, or with no repo set yet, against GitHub's /user.
    */
   setGithubToken: protectedProcedure.input(z.object({token: z.string().min(10).max(400).nullable()})).mutation(async ({ctx, input}) => {
     if (input.token === null) await removeShared('registry', 'githubToken')
     else {
-      const [c] = await db.select({repo: schema.components.repo}).from(schema.components).where(eq(schema.components.key, 'backend'))
-      const res = await github(`/repos/${c?.repo ?? 'Varion-Technologies/vec-core-backend'}/tags?per_page=1`, input.token)
+      const [c] = await db.select({repo: schema.components.repo}).from(schema.components).where(isNotNull(schema.components.repo)).limit(1)
+      const res = await github(c?.repo ? `/repos/${c.repo}/tags?per_page=1` : '/user', input.token)
       if (!res.ok) throw new TRPCError({code: 'BAD_REQUEST', message: `GitHub answered ${res.status}: the token needs read access to the repos' contents.`})
       await setShared('registry', 'githubToken', input.token, true, ctx.user.label)
     }

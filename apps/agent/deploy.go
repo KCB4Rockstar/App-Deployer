@@ -455,7 +455,7 @@ func writeEnvFile(path string, env map[string]string) error {
 	}
 	sort.Strings(keys)
 	var b strings.Builder
-	b.WriteString("# Written by vec-agent at each deploy. Edit settings in the dashboard, not here.\n")
+	b.WriteString("# Written by deployer-agent at each deploy. Edit settings in the dashboard, not here.\n")
 	for _, k := range keys {
 		b.WriteString(k + "=" + env[k] + "\n")
 	}

@@ -1,6 +1,6 @@
 //go:build linux
 
-// vec-agent runs on each server. It dials out to the VEC Deploy control plane over one WebSocket, reports host
+// deployer-agent runs on each server. It dials out to the App Deployer control plane over one WebSocket, reports host
 // stats and what the server runs, and executes only the typed commands in protocol.go. It never accepts shell
 // commands from the network and never listens on a port.
 package main
@@ -47,7 +47,7 @@ func watchStuck(log *slog.Logger) {
 // that a `pm2 jlist` happened to start belongs to the agent's cgroup, and restarting the agent must not take down
 // the apps under it. install.sh writes this into the unit; servers installed before get it here.
 func ensureKillMode(log *slog.Logger) {
-	const dir = "/etc/systemd/system/vec-agent.service.d"
+	const dir = "/etc/systemd/system/deployer-agent.service.d"
 	const file = dir + "/10-killmode.conf"
 	if _, err := os.Stat(file); err == nil || os.Getenv("INVOCATION_ID") == "" {
 		return // already there, or not running under systemd
@@ -63,7 +63,7 @@ func ensureKillMode(log *slog.Logger) {
 	_ = exec.Command("systemctl", "daemon-reload").Run()
 }
 
-const configPath = "/etc/vec-agent/config.json"
+const configPath = "/etc/deployer-agent/config.json"
 
 type config struct {
 	URL   string `json:"url"`   // wss://…/agent/ws
@@ -112,22 +112,22 @@ func main() {
 	case "uninstall":
 		uninstall()
 	default:
-		fmt.Fprintf(os.Stderr, "usage: vec-agent [run|version|inventory|uninstall]\n")
+		fmt.Fprintf(os.Stderr, "usage: deployer-agent [run|version|inventory|uninstall]\n")
 		os.Exit(2)
 	}
 }
 
 func uninstall() {
 	if os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "run as root: sudo vec-agent uninstall")
+		fmt.Fprintln(os.Stderr, "run as root: sudo deployer-agent uninstall")
 		os.Exit(1)
 	}
-	_ = exec.Command("systemctl", "disable", "--now", "vec-agent").Run()
-	_ = os.Remove("/etc/systemd/system/vec-agent.service")
+	_ = exec.Command("systemctl", "disable", "--now", "deployer-agent").Run()
+	_ = os.Remove("/etc/systemd/system/deployer-agent.service")
 	_ = exec.Command("systemctl", "daemon-reload").Run()
-	_ = os.RemoveAll("/etc/vec-agent")
-	_ = os.Remove("/usr/local/bin/vec-agent")
-	fmt.Println("vec-agent removed")
+	_ = os.RemoveAll("/etc/deployer-agent")
+	_ = os.Remove("/usr/local/bin/deployer-agent")
+	fmt.Println("deployer-agent removed")
 }
 
 func runAgent() {

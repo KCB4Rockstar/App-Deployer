@@ -92,7 +92,7 @@ const hasBase = computed(() => (zones.data.value ?? []).some((z) => z.role === '
 watch(addingZone, (v) => {
   if (!v) return
   const first = providers.data.value?.find((p) => p.hasToken)
-  zForm.value = {providerId: first?.id ?? '', domain: hasBase.value ? '' : 'varion.one', role: hasBase.value ? 'custom' : 'base'}
+  zForm.value = {providerId: first?.id ?? '', domain: '', role: hasBase.value ? 'custom' : 'base'}
 })
 const domains = useQuery({
   queryKey: computed(() => ['providers.domains', zForm.value.providerId]),
@@ -179,7 +179,7 @@ const removeZone = useMutation({
 
   <Modal v-model:open="addingProvider" title="Add a DigitalOcean account" wide>
     <form class="space-y-4" @submit.prevent="createProvider.mutate()">
-      <Field label="Name" hint="How it's shown here, such as the account's or team's name. It can be renamed later."><Input v-model="pForm.name" placeholder="Varion Guyana" /></Field>
+      <Field label="Name" hint="How it's shown here, such as the account's or team's name. It can be renamed later."><Input v-model="pForm.name" placeholder="Personal" /></Field>
       <div class="rounded-md border border-border bg-muted/40 p-3 text-sm">
         <p class="font-medium">Making the token</p>
         <p class="mt-1 text-fg-muted">

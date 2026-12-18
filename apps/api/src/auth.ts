@@ -12,7 +12,7 @@ import {env} from './env.ts'
 const webOrigin = new URL(env.WEB_ORIGIN)
 
 export const auth = betterAuth({
-  appName: 'VEC Deploy',
+  appName: 'App Deployer',
   baseURL: env.WEB_ORIGIN, // the web app proxies /api/auth to this server, so cookies stay first-party
   basePath: '/api/auth',
   secret: env.BETTER_AUTH_SECRET,
@@ -27,8 +27,8 @@ export const auth = betterAuth({
   advanced: {useSecureCookies: webOrigin.protocol === 'https:'},
   plugins: [
     username({minUsernameLength: 3, maxUsernameLength: 30}),
-    twoFactor({issuer: 'VEC Deploy'}),
-    passkey({rpID: webOrigin.hostname, rpName: 'VEC Deploy', origin: env.WEB_ORIGIN}),
+    twoFactor({issuer: 'App Deployer'}),
+    passkey({rpID: webOrigin.hostname, rpName: 'App Deployer', origin: env.WEB_ORIGIN}),
   ],
 })
 

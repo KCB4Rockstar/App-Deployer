@@ -122,7 +122,7 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
 <template>
   <Card
     :title="title ?? 'Databases'"
-    :description="description ?? `Found in the .env files of this server's pm2 apps (and the settings of clients in containers here). The ones being backed up are dumped to this machine's disk (/var/backups/vec-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine.`"
+    :description="description ?? `Found in the .env files of this server's pm2 apps (and the settings of clients in containers here). The ones being backed up are dumped to this machine's disk (/var/backups/deployer-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine.`"
     flush
   >
     <template v-if="data" #actions>

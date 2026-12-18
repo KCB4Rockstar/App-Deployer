@@ -99,7 +99,7 @@ export const alertsRouter = router({
   pushTest: protectedProcedure.mutation(async ({ctx}) => {
     const mine = await db.select({id: schema.pushSubscriptions.id}).from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, ctx.user.id))
     if (!mine.length) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Turn notifications on in this browser first'})
-    await sendPush({title: 'Test notification from VEC Deploy', body: 'Alerts will show like this.', link: '/alerts', tag: 'test', userId: ctx.user.id})
+    await sendPush({title: 'Test notification from App Deployer', body: 'Alerts will show like this.', link: '/alerts', tag: 'test', userId: ctx.user.id})
   }),
 
   /** Sends a test message on every configured channel and says how each went. */
@@ -109,7 +109,7 @@ export const alertsRouter = router({
     const deliveries = await alertEvent(c, {
       key: `test:${Date.now()}`,
       kind: 'test',
-      title: 'Test alert from VEC Deploy',
+      title: 'Test alert from App Deployer',
       detail: `Sent by ${ctx.user.label}. If you can read this, alerts reach this channel.`,
       link: '/settings/alerts',
     })

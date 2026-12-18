@@ -31,8 +31,11 @@ export function vapidKeys() {
   return keys
 }
 
-/** Who the push services can contact about this sender: the dashboard's address. */
-const subject = () => (env.WEB_ORIGIN.startsWith('https://') ? env.WEB_ORIGIN.replace(/\/$/, '') : 'https://varion.one')
+/**
+ * Who the push services can contact about this sender: the dashboard's address. Over plain http (local development)
+ * there's no public address, so a placeholder is sent: push services only use it to reach the sender about problems.
+ */
+const subject = () => (env.WEB_ORIGIN.startsWith('https://') ? env.WEB_ORIGIN.replace(/\/$/, '') : 'mailto:admin@localhost')
 
 export async function hasPushSubscribers() {
   const [row] = await db.select({id: schema.pushSubscriptions.id}).from(schema.pushSubscriptions).limit(1)

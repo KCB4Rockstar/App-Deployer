@@ -31,10 +31,10 @@ why something was built the way it was. Commits from before the split talk about
 |---|---|
 | `apps/api` | Fastify + tRPC API, Better Auth, Drizzle (Postgres). Also serves the agent endpoint on its own port. `src/deploy/*` is the domain logic, `src/routers/*` the tRPC routers, `src/db/schema.ts` the schema, `src/agent/*` the agent hub, tasks, releases and changelog. |
 | `apps/web` | Vue 3 + Vite + Tailwind dashboard (`src/pages`, `src/components`) |
-| `apps/agent` | The Go agent (currently `vec-agent`). `setup/*.sh` are the server setup steps it runs. `build.ps1` / `Makefile` build `bin/`. |
+| `apps/agent` | The Go agent (`deployer-agent`). `setup/*.sh` are the server setup steps it runs. `build.ps1` / `Makefile` build `bin/`. |
 | `packages/shared` | Agent protocol (zod). `apps/agent/protocol.go` mirrors it by hand. |
 | `deploy/` | Caddyfile and systemd unit for hosting the dashboard itself |
-| `tunnel/` | Script that published the dashboard through Varion's frp server (to be replaced) |
+| `tunnel/` | Script that publishes the dashboard through an frp server of your own (to be replaced by Cloudflare Tunnel) |
 | `docs/` | ARCHITECTURE, SELF-HOSTING, SERVER-LAYOUT: written for VEC Deploy, useful for how things work |
 
 ## Running it
@@ -52,8 +52,8 @@ pnpm dev                      # web on :5173, API on :4000, agent endpoint on :4
 `apps/api/.env` comes from `.env.example`. Use a new database and new `MASTER_KEY` / `BETTER_AUTH_SECRET`. Nothing
 here shares data or secrets with VEC Deploy.
 
-Checks: `pnpm typecheck`, `pnpm --filter @vec/api test`, and after protocol changes
-`pnpm --filter @vec/shared protocol:schema`. Keep `apps/agent/protocol.go` in step with it.
+Checks: `pnpm typecheck`, `pnpm --filter @deployer/api test`, and after protocol changes
+`pnpm --filter @deployer/shared protocol:schema`. Keep `apps/agent/protocol.go` in step with it.
 
 ## Working rules
 

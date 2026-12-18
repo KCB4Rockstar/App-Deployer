@@ -1,36 +1,40 @@
-# VEC Deploy
+# App Deployer
 
-The dashboard that deploys, updates and monitors VEC Core client deployments. The design is in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); where everything lives on a server's disk is in
-[docs/SERVER-LAYOUT.md](docs/SERVER-LAYOUT.md).
+A personal dashboard that deploys, updates and monitors my apps on my own servers and local machines. Each machine
+runs a small Go agent that dials out to the dashboard over one WebSocket and only runs typed commands, never
+arbitrary shell. The dashboard handles DNS, tunnels for machines behind NAT, Caddy routes, Postgres databases with
+backups and restores, releases from GitHub/GHCR, rollouts, alerts, logs and metrics.
 
-**Status: Phase 1 (read-only fleet view).** Sign-in, servers with the agent, DB clusters, provider accounts, DNS
-zones, and a client list discovered from DNS + nginx + pm2. Nothing on the servers, the clusters or DNS is changed.
+It started as a copy of VEC Deploy, a single-product deployment dashboard, and is being made general.
+**[docs/CONVERSION.md](docs/CONVERSION.md) is the plan and its current state.** The other files in `docs/` were
+written for VEC Deploy: they're still accurate about how most things work, but name its product, domain and
+servers.
 
 | Path | What |
 |---|---|
 | `apps/api` | Fastify + tRPC API, Better Auth, Drizzle (Postgres). Also runs the agent endpoint on its own port. |
 | `apps/web` | Vue 3 + Vite + Tailwind dashboard |
-| `apps/agent` | `vec-agent`, the Go daemon installed on each server |
+| `apps/agent` | `deployer-agent`, the Go daemon installed on each server |
 | `packages/shared` | Agent protocol (zod), shared by the API and mirrored by the Go agent |
+| `deploy/` | Caddyfile and systemd unit for hosting the dashboard itself ([docs/SELF-HOSTING.md](docs/SELF-HOSTING.md)) |
+| `tunnel/` | Publishes a dashboard running on this machine through an frp server of your own |
 
 ## Requirements
 
-- Node 24 (`.nvmrc`) and pnpm (`corepack enable pnpm`). This is only for the control plane; client backends stay on
-  Node 16.
-- PostgreSQL for the control plane's own data (its own database, not a client cluster).
+- Node 24 (`.nvmrc`) and pnpm (`corepack enable pnpm`).
+- PostgreSQL for the dashboard's own data.
 - Go 1.24+ to build the agent.
 
 ## First run
 
-1. Create a database and role for the control plane, for example:
+1. Create a database and role, for example:
    ```sql
-   create role vec_deploy login password '<password>';
-   create database vec_deploy owner vec_deploy;
+   create role app_deployer login password '<password>';
+   create database app_deployer owner app_deployer;
    ```
-2. Configure the API: copy `apps/api/.env.example` to `apps/api/.env` and fill in `DATABASE_URL`. Generate
-   `MASTER_KEY` and `BETTER_AUTH_SECRET` with the commands in that file. **Back up `MASTER_KEY`**: without it, the
-   stored provider tokens and cluster passwords can't be decrypted.
+2. Copy `apps/api/.env.example` to `apps/api/.env` and fill in `DATABASE_URL`. Generate `MASTER_KEY` and
+   `BETTER_AUTH_SECRET` with the commands in that file. **Back up `MASTER_KEY`**: without it, the stored provider
+   tokens and database passwords can't be decrypted.
 3. Install and migrate:
    ```
    pnpm install
@@ -50,26 +54,27 @@ zones, and a client list discovered from DNS + nginx + pm2. Nothing on the serve
 | Port | Serves | Exposure |
 |---|---|---|
 | 5173 | Web (dev) | You |
-| 4000 | Dashboard API (`/trpc`, `/api/auth`) | Private: localhost / Tailscale only |
-| 4001 | Agent WebSocket, install script, agent binaries | Reachable by client servers. Every connection needs a valid agent token. |
+| 4000 | Dashboard API (`/trpc`, `/api/auth`) and, with `pnpm start`, the built web app | Private, or behind Caddy / a tunnel |
+| 4001 | Agent WebSocket, install script, agent binaries | Reachable by the servers. Every connection needs a valid agent token. |
 
 ## Checks
 
 ```
 pnpm typecheck
-pnpm --filter @vec/api test
-pnpm --filter @vec/shared protocol:schema   # after changing the agent protocol; keep apps/agent/protocol.go in sync
+pnpm --filter @deployer/api test
+pnpm --filter @deployer/shared protocol:schema   # after changing the agent protocol; keep apps/agent/protocol.go in sync
 ```
 
-## Testing through the remote.varion.one tunnel
+## Publishing a dashboard that runs on this machine
 
-For testing before the dashboard has its own droplet, it can be published through the existing frp tunnel:
+Until the Cloudflare Tunnel work lands (CONVERSION.md, step 3), `tunnel/tunnel.ps1` publishes it through an frp
+server of your own:
 
-1. In `apps/api/.env` set `WEB_ORIGIN=https://vecdeploy.remote.varion.one`,
+1. In `apps/api/.env` set `WEB_ORIGIN=https://deployer.<domain>`,
    `EXTRA_ORIGINS=http://localhost:4000,http://localhost:5173` and
-   `AGENT_PUBLIC_URL=wss://vecdeployapi.remote.varion.one/agent/ws`.
+   `AGENT_PUBLIC_URL=wss://deployerapi.<domain>/agent/ws`.
 2. `pnpm start` builds the web app and serves it from the API on port 4000.
-3. Put the shared tunnel token in `tunnel/.token` (gitignored), then run `.\tunnel\tunnel.ps1` and leave it open.
+3. Put the frps token in `tunnel/.token` (gitignored), then run
+   `.\tunnel\tunnel.ps1 -Server <frps host> -Domain <domain> -Frpc <path to frpc.exe>` and leave it open.
 
-The dashboard is then at https://vecdeploy.remote.varion.one and agents dial `vecdeployapi`. Passkeys are tied to
-`WEB_ORIGIN`, so add them while signed in through the tunnel address.
+Passkeys are tied to `WEB_ORIGIN`, so add them while signed in through that address.

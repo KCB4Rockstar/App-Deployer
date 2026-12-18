@@ -603,7 +603,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           :online="d.data.value.server.online"
           :database="d.data.value.databaseName!"
           title="Backups"
-          :description="`This client's database is ${d.data.value.server.name}'s own Postgres, so its backups are kept on the machine (/var/backups/vec-agent) and uploaded to the backup bucket when Off-site is on for the server. Nightly and Off-site are the server's switches. Backups before updates and deletes still happen.`"
+          :description="`This client's database is ${d.data.value.server.name}'s own Postgres, so its backups are kept on the machine (/var/backups/deployer-agent) and uploaded to the backup bucket when Off-site is on for the server. Nightly and Off-site are the server's switches. Backups before updates and deletes still happen.`"
         />
         <Card v-else-if="vec || d.data.value.clusterName" title="Backups" description="Successful backups of this client's database. Failed attempts are in History." flush scroll>
           <template #actions>

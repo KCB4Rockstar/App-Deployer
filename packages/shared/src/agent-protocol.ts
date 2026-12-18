@@ -1,4 +1,4 @@
-// Messages exchanged between vec-agent (Go, on each server) and the control plane over one outbound WebSocket.
+// Messages exchanged between deployer-agent (Go, on each server) and the control plane over one outbound WebSocket.
 // Every message is a JSON object with a `type`. The agent only ever runs commands from `CommandName`; there is no
 // free-form shell. The Go structs in apps/agent/protocol.go mirror these shapes; `pnpm protocol:schema` writes the
 // JSON Schema both sides are checked against.
@@ -126,7 +126,7 @@ export const Inventory = z.object({
   setup: z.array(SetupCheck).optional(),
   /** Containers of deployments run by the agent. Missing from agents older than 0.3.0. */
   deployments: z.array(DeployedContainer).optional(),
-  /** The frp tunnel the agent runs (vec-tunnel) and any older tunnels found on the machine. From 0.10.0. */
+  /** The frp tunnel the agent runs (deployer-tunnel) and any older tunnels found on the machine. From 0.10.0. */
   tunnel: z.lazy(() => TunnelStatus).optional(),
   /** Databases named in the pm2 apps' .env files (DB2_*), with the dumps kept on the machine. From 0.11.0. */
   databases: z.array(z.lazy(() => LocalDatabase)).nullable().optional(),
@@ -172,7 +172,7 @@ export type LocalDatabase = z.infer<typeof LocalDatabase>
  */
 export const TunnelStatus = z.object({
   frpcVersion: z.string().nullable(),
-  /** vec-tunnel is installed and its service is active. */
+  /** deployer-tunnel is installed and its service is active. */
   active: z.boolean(),
   error: z.string().nullable(),
   proxies: z.array(
@@ -495,10 +495,10 @@ export const RequestStats = z.object({
 export type RequestStats = z.infer<typeof RequestStats>
 
 /**
- * applyTunnel (agents from 0.10.0): makes vec-tunnel publish exactly these proxies. Installs frpc first if it isn't
+ * applyTunnel (agents from 0.10.0): makes deployer-tunnel publish exactly these proxies. Installs frpc first if it isn't
  * there or is another version: frp's release archive from GitHub, which must match `sha256` (frp's published checksum
  * for this server's architecture). `adopt` names older
- * varion-tunnel-<name> units (or, inside WSL, Windows scheduled tasks VarionTunnel-<name>) to stop and disable first, so their names can move to vec-tunnel. No proxies: vec-tunnel
+ * varion-tunnel-<name> units (or, inside WSL, Windows scheduled tasks VarionTunnel-<name>) to stop and disable first, so their names can move to deployer-tunnel. No proxies: deployer-tunnel
  * is stopped and removed.
  */
 export const TunnelName = z.string().regex(/^[a-z0-9]([a-z0-9-]{0,58}[a-z0-9])?$/)
@@ -521,7 +521,7 @@ export type ApplyTunnel = z.infer<typeof ApplyTunnel>
 
 /**
  * localBackup (agents from 0.11.0): dumps the database a pm2 app's .env names (DB2_*) with the machine's own pg_dump,
- * to /var/backups/vec-agent on the server, then deletes dumps there older than keepDays. The password is read from
+ * to /var/backups/deployer-agent on the server, then deletes dumps there older than keepDays. The password is read from
  * the .env on the server and never sent. The result's data: file, sizeBytes, database, port, host.
  */
 export const LocalBackup = z.object({

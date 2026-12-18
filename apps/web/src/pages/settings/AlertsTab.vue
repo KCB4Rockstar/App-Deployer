@@ -151,7 +151,7 @@ const RULES = [
               <Input v-model="form.smtpPass" type="password" :placeholder="st.smtpPassSet ? 'saved; type to replace' : ''" autocomplete="new-password" />
             </Field>
             <label v-if="st.smtpPassSet" class="flex items-center gap-2 text-xs"><input v-model="clear.smtpPass" type="checkbox" />Remove</label>
-            <Field label="From"><Input v-model="form.emailFrom" placeholder="alerts@varion.one" mono /></Field>
+            <Field label="From"><Input v-model="form.emailFrom" placeholder="alerts@example.com" mono /></Field>
             <Field label="To" hint="Several addresses separated by commas"><Input v-model="form.emailTo" placeholder="you@example.com" mono /></Field>
           </div>
         </div>

@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import type {NginxSite, Pm2Process} from '@vec/shared'
+import type {NginxSite, Pm2Process} from '@deployer/shared'
 import {discover, portOf} from './discovery.ts'
 
 const site = (names: string[], extra: Partial<NginxSite> = {}): NginxSite => ({

@@ -1,4 +1,4 @@
-import type {CommandArgs} from '@vec/shared'
+import type {CommandArgs} from '@deployer/shared'
 
 const SETUP_LABELS: Record<string, string> = {updates: "Updates don't restart apps", swap: 'Swap file', print: 'Print service libraries', docker: 'Docker', caddy: 'Caddy', meilisearch: 'Meilisearch'}
 

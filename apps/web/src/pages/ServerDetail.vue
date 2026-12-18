@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import {useRouter} from 'vue-router'
-import type {SetupCheck} from '@vec/shared'
+import type {SetupCheck} from '@deployer/shared'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {RefreshCw, KeyRound, Pencil, Trash2, ScrollText} from 'lucide-vue-next'
 import {openLog} from '@/lib/logs'
@@ -362,7 +362,7 @@ const sortedSites = computed(() =>
       </form>
     </Modal>
 
-    <Modal v-model:open="confirmRemove" :title="`Remove ${s.name}?`" description="This only removes it from the dashboard and revokes its agent token. Nothing on the server is touched; uninstall the agent there with: sudo vec-agent uninstall">
+    <Modal v-model:open="confirmRemove" :title="`Remove ${s.name}?`" description="This only removes it from the dashboard and revokes its agent token. Nothing on the server is touched; uninstall the agent there with: sudo deployer-agent uninstall">
       <p v-if="remove.error.value" class="mb-3 text-sm text-bad">{{ errorMessage(remove.error.value) }}</p>
       <div class="flex justify-end gap-2">
         <Button variant="secondary" @click="confirmRemove = false">Cancel</Button>

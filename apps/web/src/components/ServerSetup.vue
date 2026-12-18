@@ -3,7 +3,7 @@
 import {computed, nextTick, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {ArrowUpCircle, CheckCircle2, CircleDashed, Ban, Wrench} from 'lucide-vue-next'
-import type {SetupCheck, SetupStep} from '@vec/shared'
+import type {SetupCheck, SetupStep} from '@deployer/shared'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago} from '@/lib/format'
 import {taskClient, taskLabel, taskTone} from '@/lib/tasks'

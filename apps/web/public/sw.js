@@ -1,10 +1,10 @@
-// VEC Deploy's service worker: only shows alert notifications (Web Push) and opens the alert's page when one is
+// App Deployer's service worker: only shows alert notifications (Web Push) and opens the alert's page when one is
 // clicked. It caches nothing and doesn't touch the dashboard's requests.
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
 
 self.addEventListener('push', (e) => {
-  let n = {title: 'VEC Deploy', body: '', link: '/alerts', tag: undefined}
+  let n = {title: 'App Deployer', body: '', link: '/alerts', tag: undefined}
   try {
     n = {...n, ...e.data.json()}
   } catch {

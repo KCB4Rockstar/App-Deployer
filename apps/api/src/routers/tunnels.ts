@@ -3,7 +3,7 @@
 import {z} from 'zod'
 import {eq} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
-import {Codename, TunnelName} from '@vec/shared'
+import {Codename, TunnelName} from '@deployer/shared'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
@@ -164,7 +164,7 @@ export const tunnelsRouter = router({
 
   /**
    * Takes over a tunnel installed by hand (varion-tunnel-<name>, or the Windows task VarionTunnel-<name>): records its name and ports, then the agent stops the
-   * old unit and publishes the same names from vec-tunnel. The site is unreachable for the few seconds in between.
+   * old unit and publishes the same names from deployer-tunnel. The site is unreachable for the few seconds in between.
    */
   adopt: protectedProcedure
     .input(z.object({serverId: z.string().uuid(), unit: z.string().regex(/^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$/), client: Codename.optional()}))

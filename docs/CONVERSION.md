@@ -46,18 +46,28 @@ Record the answers in "Decisions made" at the bottom.
 
 ## Work list (in order)
 
-### 1. Separate from Varion (small, do first)
-- [ ] Rename the package scope `@vec/*` → e.g. `@deployer/*` (root and app `package.json` files, imports,
-      `pnpm --filter` scripts).
-- [ ] Agent: `vec-agent` → new name (binary, service and unit names, install paths, `go.mod` module path,
-      `install.sh` / `install.ps1`, `build.ps1`, `Makefile`). None of mine are installed yet, so it's safe to break.
-- [ ] Remove the `varion` defaults: `tunnels.ts` `DEFAULTS`, `push.ts` (push subject fallback `https://varion.one`),
-      `settings.ts` (GHCR repo example), `.env.example`, `README.md`, `tunnel/tunnel.ps1` (hard-coded frpc path in
-      `D:\Files\Varion\...`).
-- [ ] `apps/api/src/seed.ts`: drop the VEC components (vec-core-backend, admin, inventory-assistant…) and seed
-      nothing, or one example app.
-- [ ] README rewritten for this project. Mark ARCHITECTURE / SERVER-LAYOUT / MOVING-TO-THE-CLOUD as historical or
-      rewrite them.
+### 1. Separate from Varion (small, do first) — done 2026-12-17
+- [x] Package scope `@vec/*` → `@deployer/*` (root package `app-deployer`).
+- [x] Agent `vec-agent` → `deployer-agent`: binary, systemd unit, `/etc/deployer-agent`,
+      `/usr/local/lib/deployer-agent`, `/var/backups/deployer-agent`, `install.sh` / `install.ps1`, `build.ps1`,
+      `Makefile`. Its frp unit `vec-tunnel` → `deployer-tunnel`. `go.mod` module → `app-deployer/agent`. Agent 0.33.0
+      (an old `vec-agent` can't update itself into this; reinstall).
+- [x] `varion` defaults removed: the frp tunnel has no default server or domain any more (`tunnelReady()` needs
+      server, domain and token; deploys to local servers say so when it isn't set up), the push subject falls back to
+      `mailto:admin@localhost`, `.env.example`, `tunnel/tunnel.ps1` (server, domain and frpc path are now required
+      parameters, token in `DEPLOYER_TUNNEL_TOKEN`). The GitHub token check no longer falls back to
+      `vec-core-backend` (uses any component's repo, or `/user`). UI placeholders and the base zone's pre-filled
+      `varion.one` are gone.
+- [x] `seed.ts` removed: a fresh database gets no components. (Migration 0037 still creates the VEC app row; see 7.)
+- [x] README rewritten. ARCHITECTURE marked historical, SERVER-LAYOUT marked as written for VEC Deploy (no
+      MOVING-TO-THE-CLOUD doc exists). Product name "VEC Deploy" → "App Deployer" in the UI, auth (passkey rpName, 2FA
+      issuer), alerts and the dashboard's systemd unit (`deploy/app-deployer.service`, user `deployer`,
+      `/opt/app-deployer`, database `app_deployer`).
+- Left for later steps (they're VEC behaviour, not just names): the agent and protocol only accept
+  `ghcr.io/varion-technologies/*` images (step 8); taking over hand-installed `varion-tunnel-*` / `VarionTunnel-*`
+  tunnels (step 7); `localbackup.go` only reading `vec-*` pm2 app folders (step 7); `varion.one` wording in DNS zone
+  and custom-domain screens (step 2); the deploy layout `/opt/vec`, `vec-<codename>-*` container names and the WSL
+  distro `vec` (step 8); old migrations 0002/0003 setting Varion image names (harmless on a fresh database).
 
 ### 2. Cloudflare provider (DNS)
 DNS today: `dns_zones` (role `base` = varion.one, `custom` = a client's domain) written through the DO DNS API in
@@ -119,12 +129,20 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
 - [ ] VEC assumptions in `appDeploy.ts` / `deployments.ts` (`vecAppId`, required admin+backend pair, the
       `api` / `admin` host prefixes).
 - [ ] The License Plate Reader app: keep the mechanism, drop the app.
+- [ ] Taking over hand-installed Varion tunnels (`varion-tunnel-*` units, `VarionTunnel-*` Windows tasks:
+      `tunnel.go`, `wintunnel.go`, `tunnelcleanup.go`, `routers/tunnels.ts`, protocol `adopt` / `cleanupLegacyTunnel`).
+- [ ] `localbackup.go` only reads `.env` files of `vec-*` pm2 app folders (goes with the pm2 discovery removal).
 
 ### 8. Make apps generic
 - [ ] An app is a set of components (container image + ports + env + optional static frontend + optional database),
       defined in Settings, with no hard-coded app. Check `apps`, `components`, `deployment_components` and
       `AppComponentDialog.vue` against this.
-- [ ] Releases from any GitHub repo or GHCR image I own (`deploy/releases.ts`, `settings.ts`).
+- [ ] Releases from any GitHub repo or GHCR image I own (`deploy/releases.ts`, `settings.ts`). This includes the
+      image allowlist: `DeploySpec.image` in the protocol, `deploy.go`'s `reImage` and `routers/components.ts` only
+      accept `ghcr.io/varion-technologies/*`. Needed before step 4 can deploy a real app. Make the allowed owner(s) a
+      setting the dashboard sends, and bump the agent.
+- [ ] Deploy layout: `/opt/vec`, `vec-<codename>-*` container names, the `vec` Docker network and WSL distro →
+      neutral names.
 - [ ] Clients → projects (decision 5).
 
 ### Bringing up the dashboard (do alongside 1–4)
@@ -135,6 +153,8 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
 
 - 2026-12-17: DigitalOcean support stays as an optional provider. It isn't removed, but nothing may require it.
 - 2026-12-17: First host is my local Ubuntu server. Domain DNS is on Cloudflare.
+- 2026-12-17: Names: package scope `@deployer/*`, agent `deployer-agent`, its frp unit `deployer-tunnel`, dashboard
+  unit `app-deployer`.
 - 2026-12-17 (decision 1): **Cloudflare Tunnel.** My apps currently use port forwarding on my router. The goal is to
   move them off it, so the router can eventually close 80/443. Apps can move one at a time: a hostname switches from
   its A record (port forward) to a proxied CNAME (tunnel). Port forwarding isn't built into the dashboard as a route

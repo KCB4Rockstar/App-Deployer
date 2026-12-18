@@ -1,5 +1,9 @@
 # VEC Deploy — Architecture & Plan
 
+> **Historical.** This is VEC Deploy's original design document, kept for how the agent, deployments, DNS and
+> tunnels came to work the way they do. It describes one product (VEC Core), Varion's clients, `varion.one` and
+> DigitalOcean. Where this project is going is in [CONVERSION.md](CONVERSION.md).
+
 A control plane for every VEC Core deployment: provisioning, configuration, releases, rollouts, and status from one web UI. You don't SSH into client servers, and there are no per-client repos or copied files.
 
 ---
@@ -37,12 +41,12 @@ flowchart LR
   end
 
   subgraph S1[Client server e.g. VEC-Realm-1]
-    AG1[vec-agent] --> DK1[Docker: backends, meilisearch]
+    AG1[deployer-agent] --> DK1[Docker: backends, meilisearch]
     AG1 --> CAD1[Caddy: TLS + routing + static frontends]
   end
 
   subgraph S2[Client server e.g. VEC-Realm-2]
-    AG2[vec-agent] --> DK2[Docker]
+    AG2[deployer-agent] --> DK2[Docker]
     AG2 --> CAD2[Caddy]
   end
 
@@ -204,7 +208,7 @@ Every client server, whether droplet, EC2, or later on-prem, looks the same:
 
 ```
 /opt/vec/
-  agent/                    vec-agent binary + config (server id, token)
+  agent/                    deployer-agent binary + config (server id, token)
   frontends/
     admin/1.4.2/            extracted once, shared by every deployment on 1.4.2
     admin/1.3.0/

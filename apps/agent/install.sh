@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or updates vec-agent as a systemd service. Served by the control plane, which fills in its own URL.
+# Installs or updates deployer-agent as a systemd service. Served by the control plane, which fills in its own URL.
 #   curl -fsSL __CONTROL_PLANE__/agent/install.sh | sudo bash -s -- --token <token>
 #   curl -fsSL __CONTROL_PLANE__/agent/install.sh | sudo bash          (update an installed agent)
 set -euo pipefail
@@ -14,7 +14,7 @@ while [ $# -gt 0 ]; do
 done
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 # Without --token this updates an installed agent and keeps its existing config.
-if [ -z "$TOKEN" ] && [ ! -f /etc/vec-agent/config.json ]; then
+if [ -z "$TOKEN" ] && [ ! -f /etc/deployer-agent/config.json ]; then
   echo "missing --token (needed for a first install)" >&2; exit 2
 fi
 command -v systemctl >/dev/null || { echo "systemd is required" >&2; exit 1; }
@@ -31,11 +31,11 @@ esac
 URL="$CONTROL_PLANE/agent/download/$ARCH"
 WANT="$(curl -fsSL --retry 5 "$CONTROL_PLANE/agent/sha256/$ARCH" | tr -d '[:space:]')"
 printf '%s' "$WANT" | grep -Eq '^[0-9a-f]{64}$' || { echo "the dashboard didn't give a checksum for the agent ($CONTROL_PLANE/agent/sha256/$ARCH)" >&2; exit 1; }
-PART="/var/tmp/vec-agent-$ARCH.download"
+PART="/var/tmp/deployer-agent-$ARCH.download"
 matches() { [ -f "$PART" ] && [ "$(sha256sum "$PART" | cut -d' ' -f1)" = "$WANT" ]; }
 PROGRESS="-sS"
 [ -t 2 ] && PROGRESS="-#"
-echo "Downloading vec-agent ($ARCH)..."
+echo "Downloading deployer-agent ($ARCH)..."
 for round in 1 2; do
   for try in $(seq 1 60); do
     matches && break
@@ -53,25 +53,25 @@ for round in 1 2; do
 done
 matches || { echo "couldn't download the agent completely; run this command again (it continues where it stopped)" >&2; exit 1; }
 # Swap the binary with a rename, which works while the old one is running.
-install -m 0755 "$PART" /usr/local/bin/.vec-agent.new
-mv -f /usr/local/bin/.vec-agent.new /usr/local/bin/vec-agent
+install -m 0755 "$PART" /usr/local/bin/.deployer-agent.new
+mv -f /usr/local/bin/.deployer-agent.new /usr/local/bin/deployer-agent
 rm -f "$PART"
 
 WS_URL="$(printf '%s' "$CONTROL_PLANE" | sed 's#^http#ws#')/agent/ws"
 if [ -n "$TOKEN" ]; then
-  install -d -m 0700 /etc/vec-agent
+  install -d -m 0700 /etc/deployer-agent
   umask 077
-  printf '{"url":"%s","token":"%s"}\n' "$WS_URL" "$TOKEN" > /etc/vec-agent/config.json
+  printf '{"url":"%s","token":"%s"}\n' "$WS_URL" "$TOKEN" > /etc/deployer-agent/config.json
 fi
 
-cat > /etc/systemd/system/vec-agent.service <<'UNIT'
+cat > /etc/systemd/system/deployer-agent.service <<'UNIT'
 [Unit]
-Description=VEC Deploy agent
+Description=App Deployer agent
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/vec-agent run
+ExecStart=/usr/local/bin/deployer-agent run
 Restart=always
 RestartSec=5
 # Stop only the agent on a restart: a pm2 daemon it happened to start must keep running with its apps.
@@ -85,7 +85,7 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable vec-agent >/dev/null
-systemctl restart vec-agent
-echo "vec-agent $(/usr/local/bin/vec-agent version) installed and connecting to $WS_URL"
-echo "Logs: journalctl -u vec-agent -f"
+systemctl enable deployer-agent >/dev/null
+systemctl restart deployer-agent
+echo "deployer-agent $(/usr/local/bin/deployer-agent version) installed and connecting to $WS_URL"
+echo "Logs: journalctl -u deployer-agent -f"

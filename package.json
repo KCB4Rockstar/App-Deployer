@@ -1,5 +1,5 @@
 {
-  "name": "vec-deployment",
+  "name": "app-deployer",
   "private": true,
   "packageManager": "pnpm@12.25.1",
   "engines": {
@@ -9,10 +9,10 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "db:generate": "pnpm --filter @vec/api db:generate",
-    "db:migrate": "pnpm --filter @vec/api db:migrate",
-    "user:create": "pnpm --filter @vec/api user:create",
-    "start": "pnpm --filter @vec/web build && pnpm --filter @vec/api start"
+    "db:generate": "pnpm --filter @deployer/api db:generate",
+    "db:migrate": "pnpm --filter @deployer/api db:migrate",
+    "user:create": "pnpm --filter @deployer/api user:create",
+    "start": "pnpm --filter @deployer/web build && pnpm --filter @deployer/api start"
   },
   "devDependencies": {
     "turbo": "^2.11.13",

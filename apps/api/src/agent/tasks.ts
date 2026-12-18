@@ -1,7 +1,7 @@
 // Long-running agent commands, recorded as server_tasks rows that collect the command's output and result.
 import {and, eq} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
-import type {CommandArgs, CommandName} from '@vec/shared'
+import type {CommandArgs, CommandName} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {isConnected, sendCommand} from './hub.ts'
 

@@ -2,7 +2,7 @@
 // (and their uploads), deployments being set up or deployed. Run it right before every start, including a retry after
 // a start that failed: someone may have started something in between.
 //
-//   pnpm --filter @vec/api safe-stop        exit 0: stopped (or nothing was running); exit 1: busy, nothing stopped
+//   pnpm --filter @deployer/api safe-stop        exit 0: stopped (or nothing was running); exit 1: busy, nothing stopped
 import {execSync} from 'node:child_process'
 import {eq, inArray, or} from 'drizzle-orm'
 import {db, pool, schema} from '../db/index.ts'

@@ -37,12 +37,12 @@ const update = useMutation({
   onSuccess: (r) => (taskId.value = r.taskId),
 })
 function confirmUpdate(s: {id: string; name: string; agentVersion: string | null}) {
-  if (confirm(`Update the agent on ${s.name} from ${s.agentVersion ?? '?'} to ${agents.data.value?.latest}? Only vec-agent restarts; pm2 apps and containers keep running.`))
+  if (confirm(`Update the agent on ${s.name} from ${s.agentVersion ?? '?'} to ${agents.data.value?.latest}? Only deployer-agent restarts; pm2 apps and containers keep running.`))
     update.mutate(s.id)
 }
 
 // Bulk: every server that's safe to update starts out ticked; untick any to leave them. Updates start one after
-// another (each only restarts that server's vec-agent), and each row shows how its own went.
+// another (each only restarts that server's deployer-agent), and each row shows how its own went.
 const selected = reactive(new Set<string>())
 const seen = new Set<string>()
 watch(behind, (list) => {
@@ -80,7 +80,7 @@ function updateSelected() {
   const list = chosen.value
   if (!list.length || !agents.data.value) return
   const names = list.map((s) => s.name).join(', ')
-  if (!confirm(`Update the agent to ${agents.data.value.latest} on ${list.length} server${list.length === 1 ? '' : 's'} (${names})? Only vec-agent restarts on each; pm2 apps and containers keep running.`)) return
+  if (!confirm(`Update the agent to ${agents.data.value.latest} on ${list.length} server${list.length === 1 ? '' : 's'} (${names})? Only deployer-agent restarts on each; pm2 apps and containers keep running.`)) return
   startBulk.mutate(list.map((s) => s.id))
 }
 // Each server that finishes changes its version, so the lists refresh as the run moves on.
@@ -133,7 +133,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
 </script>
 
 <template>
-  <PageHeader title="Servers" description="Cloud servers (droplets) and local servers at client sites. Each runs vec-agent, which reports its health, apps and sites.">
+  <PageHeader title="Servers" description="Cloud servers (droplets) and local servers at client sites. Each runs deployer-agent, which reports its health, apps and sites.">
     <Button @click="registering = true"><Plus class="size-4" />Register server</Button>
   </PageHeader>
 

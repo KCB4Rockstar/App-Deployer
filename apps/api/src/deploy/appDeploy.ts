@@ -3,7 +3,7 @@
 // as their environment. None of VEC's shared settings, search, report seeds or frontend config apply to them.
 import {randomBytes} from 'node:crypto'
 import {and, eq, ne} from 'drizzle-orm'
-import type {DeploySpec} from '@vec/shared'
+import type {DeploySpec} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'
@@ -14,7 +14,7 @@ import {ensureTenantDatabase, dropTenantDatabase} from './postgres.ts'
 import {backupDeployment} from './backups.ts'
 import {baseZone, deployComponent, ensureDns, loadDeployment, setDeploymentSetting, setStatus, allowServerOnCluster} from './deployments.ts'
 import {localPort} from './dbmoves.ts'
-import {applyTunnelsInJob, nameClash, tunnelSettings} from './tunnels.ts'
+import {applyTunnelsInJob, nameClash, tunnelReady, tunnelSettings} from './tunnels.ts'
 import {disableLan, lanOn} from './lan.ts'
 
 /** Agents that run services and workers (and remove one app's components of a client). */
@@ -37,15 +37,17 @@ export async function appHostname(prefix: string, codename: string, server: {kin
   const name = `${prefix}-${codename}`
   const clash = await nameClash(name)
   if (clash) throw new JobError(`${name} would clash with the tunnel ${clash}`)
-  return `${name}.${(await tunnelSettings()).domain}`
+  const {domain} = await tunnelSettings()
+  if (!domain) throw new JobError(`${server.kind} servers publish through the tunnel, and no tunnel domain is set (Settings → Hosting → Tunnel)`)
+  return `${name}.${domain}`
 }
 
 /** Publishes a local server's app hostnames through its tunnel (the whole list is sent again). */
 async function publishTunnel(job: Job, server: Deployment['server'], hosts: string[]) {
   const settings = await tunnelSettings()
-  const published = hosts.filter((h) => h.endsWith('.' + settings.domain))
-  if (!settings.token) {
-    await job.log(`! No tunnel token is set (Settings → Hosting → Tunnel), so ${published.join(', ') || 'its hostnames'} aren't published`)
+  const published = settings.domain ? hosts.filter((h) => h.endsWith('.' + settings.domain)) : []
+  if (!tunnelReady(settings)) {
+    await job.log(`! The tunnel isn't set up (Settings → Hosting → Tunnel), so ${published.join(', ') || 'its hostnames'} aren't published`)
     return
   }
   await applyTunnelsInJob(job, server.id)
@@ -244,7 +246,7 @@ export async function removeAppDeployment(job: Job, deploymentId: string, by: st
   await db.delete(schema.deployments).where(eq(schema.deployments.id, deploymentId))
   const [other] = await db.select({id: schema.deployments.id}).from(schema.deployments).where(and(eq(schema.deployments.clientId, client.id), ne(schema.deployments.id, deploymentId)))
   if (!other) await db.delete(schema.clients).where(eq(schema.clients.id, client.id))
-  if (server.kind === 'local' && hosts.length && (await tunnelSettings()).token) {
+  if (server.kind === 'local' && hosts.length && tunnelReady(await tunnelSettings())) {
     await job.log('\n### Tunnel')
     await applyTunnelsInJob(job, server.id).catch((e: Error) => job.log(`! Couldn't take ${hosts.join(', ')} off the tunnel: ${e.message}`))
   }

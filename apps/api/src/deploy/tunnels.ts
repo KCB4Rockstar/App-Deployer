@@ -1,9 +1,9 @@
 // The frp tunnel for local servers. Each tunnel row is one published name: https://<name>.<domain> to the front end and
-// https://<name>api.<domain> to the backend, both on the local server. The server's agent runs one frpc (vec-tunnel)
+// https://<name>api.<domain> to the backend, both on the local server. The server's agent runs one frpc (deployer-tunnel)
 // with every tunnel of its server; applyTunnels sends it the full list each time anything changes.
 import {and, asc, eq, ne} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
-import type {ApplyTunnel} from '@vec/shared'
+import type {ApplyTunnel} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {startAgentTask} from '../agent/tasks.ts'
@@ -19,7 +19,8 @@ export const LOCAL_CADDY_PORT = 8090
 /** Where a server's first client listens; later clients on the same server get the next pair up. */
 export const FIRST_PORTS = {frontendPort: 1000, backendPort: 3015}
 
-const DEFAULTS = {server: 'ctl.remote.varion.one', serverPort: 7000, domain: 'remote.varion.one'}
+/** frps's default bind port. The server and domain have no default: they're set in Settings → Hosting → Tunnel. */
+const DEFAULT_SERVER_PORT = 7000
 
 export async function tunnelSettings() {
   const rows = await db.select().from(schema.sharedSettings).where(eq(schema.sharedSettings.scope, 'tunnel'))
@@ -28,12 +29,17 @@ export async function tunnelSettings() {
     return r ? decryptSecret(r.valueEnc) : null
   }
   return {
-    server: get('server') || DEFAULTS.server,
-    serverPort: Number(get('serverPort')) || DEFAULTS.serverPort,
-    domain: get('domain') || DEFAULTS.domain,
+    server: get('server') ?? '',
+    serverPort: Number(get('serverPort')) || DEFAULT_SERVER_PORT,
+    domain: get('domain') ?? '',
     token: get('token'),
   }
 }
+
+/** Whether the frp tunnel can be used: a server, a domain and a token are all set. */
+export const tunnelReady = (s: {server: string; domain: string; token: string | null}) => !!(s.server && s.domain && s.token)
+
+const NOT_SET = 'Set the tunnel server, domain and token first (Settings → Hosting → Tunnel).'
 
 export const tunnelHosts = (name: string, domain: string) => ({front: `${name}.${domain}`, api: `${name}api.${domain}`})
 
@@ -89,7 +95,7 @@ export async function nameClash(name: string, exceptId?: string) {
 
 /**
  * Sends the server's agent every tunnel it should publish, as a task. `adopt` lists hand-installed units to stop first
- * (their names are moving to vec-tunnel).
+ * (their names are moving to deployer-tunnel).
  */
 export async function applyTunnels(serverId: string, opts: {adopt?: string[]; requestedBy: string}) {
   const [server] = await db
@@ -102,8 +108,7 @@ export async function applyTunnels(serverId: string, opts: {adopt?: string[]; re
   if (server.facts?.arch !== 'amd64' && server.facts?.arch !== 'arm64')
     throw new TRPCError({code: 'PRECONDITION_FAILED', message: `No frp build for ${server.facts?.arch ?? 'this architecture'}`})
   const settings = await tunnelSettings()
-  if (!settings.token)
-    throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set the tunnel token first (Settings → Hosting → Tunnel).'})
+  if (!tunnelReady(settings)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: NOT_SET})
 
   const spec = await tunnelSpec(serverId, server.facts.arch, settings, opts.adopt ?? [])
   return startAgentTask({
@@ -155,7 +160,7 @@ export async function tunnelSpec(serverId: string, arch: string, settings: Await
 export async function applyTunnelsInJob(job: Job, serverId: string) {
   const [server] = await db.select({facts: schema.servers.facts}).from(schema.servers).where(eq(schema.servers.id, serverId))
   const settings = await tunnelSettings()
-  if (!settings.token) throw new Error('Set the tunnel token first (Settings → Hosting → Tunnel).')
+  if (!tunnelReady(settings)) throw new Error(NOT_SET)
   if (server?.facts?.arch !== 'amd64' && server?.facts?.arch !== 'arm64') throw new Error(`No frp build for ${server?.facts?.arch ?? 'this architecture'}`)
   const spec = await tunnelSpec(serverId, server.facts.arch, settings)
   await job.agentOn(serverId, 'applyTunnel', {applyTunnel: spec}, 5 * 60_000)

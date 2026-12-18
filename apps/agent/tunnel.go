@@ -3,7 +3,7 @@
 package main
 
 // The frp tunnel for local servers (machines at a client's site, behind their router). One frpc, run by systemd as
-// vec-tunnel, publishes every name the dashboard has for this server: https://<name>.remote.varion.one to the front
+// deployer-tunnel, publishes every name the dashboard has for this server: https://<name>.remote.varion.one to the front
 // end's port and https://<name>api.remote.varion.one to the backend's. Only an outbound connection to frps is made.
 //
 // frpc comes from frp's own GitHub release, at the version the dashboard pins, and the downloaded archive must match
@@ -35,12 +35,12 @@ import (
 )
 
 const (
-	frpcPath       = "/usr/local/lib/vec-agent/frpc"
-	frpcConf       = "/etc/vec-agent/frpc.toml"
-	frpcAdminFile  = "/etc/vec-agent/frpc-admin" // password for frpc's status page, which listens on 127.0.0.1 only
+	frpcPath       = "/usr/local/lib/deployer-agent/frpc"
+	frpcConf       = "/etc/deployer-agent/frpc.toml"
+	frpcAdminFile  = "/etc/deployer-agent/frpc-admin" // password for frpc's status page, which listens on 127.0.0.1 only
 	frpcAdminPort  = 7400
-	tunnelUnit     = "vec-tunnel"
-	tunnelUnitFile = "/etc/systemd/system/vec-tunnel.service"
+	tunnelUnit     = "deployer-tunnel"
+	tunnelUnitFile = "/etc/systemd/system/deployer-tunnel.service"
 )
 
 type tunnelProxy struct {
@@ -108,7 +108,7 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 	}
 
 	if len(s.Proxies) == 0 {
-		fmt.Fprintln(out, "No names left for this server: stopping and removing vec-tunnel.")
+		fmt.Fprintln(out, "No names left for this server: stopping and removing deployer-tunnel.")
 		_, _ = run(ctx, 30*time.Second, "systemctl", "disable", "--now", tunnelUnit)
 		_ = os.Remove(tunnelUnitFile)
 		_ = os.Remove(frpcConf)
@@ -147,14 +147,14 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 	}
 	for _, u := range s.Adopt {
 		if reWinTunnelTask.MatchString(u) {
-			fmt.Fprintf(out, "Taking over Windows' scheduled task %s: stopping and disabling it, not deleting it (its names move to vec-tunnel).\n", u)
+			fmt.Fprintf(out, "Taking over Windows' scheduled task %s: stopping and disabling it, not deleting it (its names move to deployer-tunnel).\n", u)
 			if err := stopWindowsTunnel(ctx, u); err != nil {
 				return fmt.Errorf("couldn't stop %s: %w", u, err)
 			}
 			fmt.Fprintf(out, "To go back to it later: remove the name here, then on Windows run Enable-ScheduledTask %s and Start-ScheduledTask %s.\n", u, u)
 			continue
 		}
-		fmt.Fprintf(out, "Taking over %s: stopping and disabling it (its names move to vec-tunnel).\n", u)
+		fmt.Fprintf(out, "Taking over %s: stopping and disabling it (its names move to deployer-tunnel).\n", u)
 		if _, err := run(ctx, 60*time.Second, "systemctl", "disable", "--now", u); err != nil {
 			return fmt.Errorf("couldn't stop %s: %w", u, err)
 		}
@@ -164,7 +164,7 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 		return err
 	}
 	unit := `[Unit]
-Description=VEC tunnel (frpc, managed by vec-agent)
+Description=Deployer tunnel (frpc, managed by deployer-agent)
 After=network-online.target
 Wants=network-online.target
 
@@ -184,7 +184,7 @@ WantedBy=multi-user.target
 			return fmt.Errorf("systemctl %s: %w", strings.Join(args, " "), err)
 		}
 	}
-	fmt.Fprintf(out, "vec-tunnel started with %d name(s). Waiting for the tunnel server to accept them…\n", len(s.Proxies))
+	fmt.Fprintf(out, "deployer-tunnel started with %d name(s). Waiting for the tunnel server to accept them…\n", len(s.Proxies))
 
 	// frpc reports each proxy as running once frps has accepted it; a taken name or a wrong token shows as an error.
 	deadline := time.Now().Add(30 * time.Second)
@@ -215,9 +215,9 @@ WantedBy=multi-user.target
 		}
 		if time.Now().After(deadline) {
 			if err != nil {
-				return fmt.Errorf("frpc didn't come up: %w (journalctl -u vec-tunnel shows why)", err)
+				return fmt.Errorf("frpc didn't come up: %w (journalctl -u deployer-tunnel shows why)", err)
 			}
-			return errors.New("the tunnel server didn't accept the names within 30 s (journalctl -u vec-tunnel shows why)")
+			return errors.New("the tunnel server didn't accept the names within 30 s (journalctl -u deployer-tunnel shows why)")
 		}
 		select {
 		case <-ctx.Done():
@@ -229,13 +229,13 @@ WantedBy=multi-user.target
 
 func frpcConfig(s applyTunnelSpec, adminPass string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Written by vec-agent from the dashboard. Changes here are overwritten.\n")
+	fmt.Fprintf(&b, "# Written by deployer-agent from the dashboard. Changes here are overwritten.\n")
 	fmt.Fprintf(&b, "serverAddr = %q\nserverPort = %d\n", s.Server, s.ServerPort)
 	fmt.Fprintf(&b, "auth.method = \"token\"\nauth.token = \"%s\"\n", s.Token)
 	b.WriteString("loginFailExit = false\nlog.to = \"console\"\nlog.level = \"info\"\n\n")
 	b.WriteString("# Pre-opened work connections and fast heartbeats keep a brief network drop from reaching users as a 502.\n")
 	b.WriteString("transport.tcpMux = true\ntransport.poolCount = 8\ntransport.heartbeatInterval = 10\ntransport.heartbeatTimeout = 30\n\n")
-	b.WriteString("# Status page for vec-agent, on this machine only.\n")
+	b.WriteString("# Status page for deployer-agent, on this machine only.\n")
 	fmt.Fprintf(&b, "webServer.addr = \"127.0.0.1\"\nwebServer.port = %d\nwebServer.user = \"vec\"\nwebServer.password = \"%s\"\n", frpcAdminPort, adminPass)
 	for _, p := range s.Proxies {
 		fmt.Fprintf(&b, "\n[[proxies]]\nname = %q\ntype = \"http\"\nlocalIP = %q\nlocalPort = %d\nsubdomain = %q\n", p.Name, localTarget(p.LocalPort), p.LocalPort, p.Subdomain)
@@ -402,7 +402,7 @@ func frpcProxies(ctx context.Context) ([]TunnelProxyStatus, error) {
 	return out, nil
 }
 
-// collectTunnel reports vec-tunnel and any hand-installed tunnels. Nil on a server with neither (the droplets).
+// collectTunnel reports deployer-tunnel and any hand-installed tunnels. Nil on a server with neither (the droplets).
 func collectTunnel(ctx context.Context) *TunnelStatus {
 	legacy := legacyTunnels(ctx)
 	_, unitErr := os.Stat(tunnelUnitFile)
@@ -423,7 +423,7 @@ func collectTunnel(ctx context.Context) *TunnelStatus {
 				st.Error = strPtr("frpc's status page didn't answer: " + err.Error())
 			}
 		} else {
-			st.Error = strPtr("vec-tunnel isn't running (journalctl -u vec-tunnel shows why)")
+			st.Error = strPtr("deployer-tunnel isn't running (journalctl -u deployer-tunnel shows why)")
 		}
 	}
 	return st
@@ -557,7 +557,7 @@ func defaultGateway() net.IP {
 	return nil
 }
 
-// refreshWSLTargets keeps vec-tunnel pointed at the right address inside WSL. With WSL's default (NAT) networking the
+// refreshWSLTargets keeps deployer-tunnel pointed at the right address inside WSL. With WSL's default (NAT) networking the
 // Windows host's address changes on every Windows restart, so a proxy written with the old one stops working. When a
 // proxy's address no longer answers and another one does, the config is rewritten and frpc restarted. Never while the
 // app itself is down (nothing answers), so a stopped app doesn't cause restarts.

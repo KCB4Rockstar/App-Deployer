@@ -1,6 +1,6 @@
 import {z} from 'zod'
 import {and, desc, eq, inArray} from 'drizzle-orm'
-import {SetupStep, type CommandArgs, type CommandName, type Inventory} from '@vec/shared'
+import {SetupStep, type CommandArgs, type CommandName, type Inventory} from '@deployer/shared'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {serverClients} from '../deploy/usage.ts'
@@ -253,7 +253,7 @@ export const serversRouter = router({
 
   /**
    * Every server's agent: its version, what updating to the latest would add, and whether now is a safe time to
-   * update it (connected, no task running on it, no rollout running). Updating only restarts vec-agent; pm2 apps and
+   * update it (connected, no task running on it, no rollout running). Updating only restarts deployer-agent; pm2 apps and
    * containers keep running.
    */
   agents: protectedProcedure.query(async () => {

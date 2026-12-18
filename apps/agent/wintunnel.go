@@ -5,7 +5,7 @@ package main
 // Tunnels set up by hand on Windows before (vec-core-admin/tunnel/install.ps1 -Install): a Windows scheduled task
 // VarionTunnel-<name>, run as SYSTEM, that starts frpc.exe -c "<folder>\generated\frpc-<name>.toml". Inside WSL the
 // agent lists them next to the systemd ones and can take one over the same way: it stops and disables the task (not
-// deleting it, so it can be turned back on) and publishes the same names from vec-tunnel.
+// deleting it, so it can be turned back on) and publishes the same names from deployer-tunnel.
 
 import (
 	"context"

@@ -59,7 +59,7 @@ async function signOut() {
     <header class="fixed inset-x-0 top-0 z-30 flex h-12 items-center gap-2 border-b border-border bg-panel px-3 md:hidden">
       <button class="rounded p-1.5 hover:bg-muted" aria-label="Menu" @click="menuOpen = true"><Menu class="size-5" /></button>
       <img src="/favicon.svg" alt="" class="size-5" />
-      <span class="font-semibold">VEC Deploy</span>
+      <span class="font-semibold">App Deployer</span>
       <button class="ml-auto rounded p-1.5 hover:bg-muted" aria-label="Go to" @click="jumping = true"><Search class="size-5" /></button>
     </header>
     <div v-if="menuOpen" class="fixed inset-0 z-40 bg-black/40 md:hidden" @click="menuOpen = false" />
@@ -71,7 +71,7 @@ async function signOut() {
     >
       <div class="flex h-14 items-center gap-2 px-4">
         <img src="/favicon.svg" alt="" class="size-6" />
-        <span class="font-semibold">VEC Deploy</span>
+        <span class="font-semibold">App Deployer</span>
         <button class="ml-auto rounded p-1 text-fg-muted hover:bg-muted md:hidden" aria-label="Close menu" @click="menuOpen = false"><X class="size-4" /></button>
       </div>
       <button

@@ -58,7 +58,7 @@ export async function ensureAdminUser() {
   await createUser(ADMIN, 'Admin', password)
   const line = '='.repeat(72)
   console.log(
-    `\n${line}\nVEC Deploy: created the user "${ADMIN}" for this new install.\n` +
+    `\n${line}\nApp Deployer: created the user "${ADMIN}" for this new install.\n` +
       `  Username: ${ADMIN}\n  Password: ${password}\n` +
       `Sign in with it, then change the password under Settings → Security. It isn't shown again.\n${line}\n`,
   )

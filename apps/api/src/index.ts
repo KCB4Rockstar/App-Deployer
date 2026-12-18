@@ -17,10 +17,8 @@ import {startMetrics} from './deploy/metrics.ts'
 import {startBackendEvents} from './deploy/backendEvents.ts'
 import {startRequestStats} from './deploy/requests.ts'
 import {pauseInterruptedRollouts} from './deploy/rollouts.ts'
-import {seed} from './seed.ts'
 import {pool} from './db/index.ts'
 
-await seed()
 await failOrphanedJobs()
 await pauseInterruptedRollouts()
 

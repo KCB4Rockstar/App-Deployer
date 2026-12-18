@@ -3,7 +3,7 @@
 import {z} from 'zod'
 import {TRPCError} from '@trpc/server'
 import {and, desc, eq, lt, or, sql} from 'drizzle-orm'
-import type {CommandArgs} from '@vec/shared'
+import type {CommandArgs} from '@deployer/shared'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {deploymentsRouter} from './deployments.ts'

@@ -1,6 +1,6 @@
 import {z} from 'zod'
 import {eq} from 'drizzle-orm'
-import type {CommandArgs} from '@vec/shared'
+import type {CommandArgs} from '@deployer/shared'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'

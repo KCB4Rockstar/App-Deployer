@@ -126,7 +126,7 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
           <Button size="sm" variant="ghost" :loading="setGh.isPending.value" @click="setGh.mutate(null)">Remove</Button>
         </div>
         <form v-else class="grid max-w-xl gap-3" @submit.prevent="setGh.mutate(ghToken.trim())">
-          <Field label="GitHub token (fine-grained, Varion-Technologies repos)" hint="Checked against the backend repo before it's saved, then stored encrypted.">
+          <Field label="GitHub token (fine-grained, your app repos)" hint="Checked against one of your component repos before it's saved, then stored encrypted.">
             <Input v-model="ghToken" type="password" autocomplete="new-password" mono />
           </Field>
           <div class="flex gap-2">

@@ -1,4 +1,4 @@
-module github.com/Varion-Technologies/vec-deployment/apps/agent
+module app-deployer/agent
 
 go 1.24
 

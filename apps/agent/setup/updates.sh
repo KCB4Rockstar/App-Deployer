@@ -13,7 +13,7 @@ fi
 conf=/etc/needrestart/conf.d/90-vec.conf
 install -d -m 0755 /etc/needrestart/conf.d
 cat >"$conf" <<'NR'
-# Written by VEC Deploy: updates install, but these are restarted by a person, never automatically.
+# Written by App Deployer: updates install, but these are restarted by a person, never automatically.
 $nrconf{override_rc}{qr(^docker)} = 0;
 $nrconf{override_rc}{qr(^containerd)} = 0;
 $nrconf{override_rc}{qr(^pm2-)} = 0;

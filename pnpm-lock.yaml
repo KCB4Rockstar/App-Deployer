@@ -203,6 +203,9 @@ importers:
       '@better-auth/passkey':
         specifier: ^1.7.29
         version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.19)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@types/pg@8.23.1)(kysely@0.29.9)(pg@8.23.1))(pg@8.23.1)(vue@3.5.46(typescript@6.0.3)))(better-call@1.4.6(zod@4.6.7))(nanostores@1.5.5)
+      '@deployer/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@fastify/cors':
         specifier: ^11.4.3
         version: 11.4.3
@@ -215,9 +218,6 @@ importers:
       '@trpc/server':
         specifier: ^11.35.1
         version: 11.35.1(@types/ws@8.18.2)(fastify@5.12.8)(typescript@6.0.3)
-      '@vec/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       better-auth:
         specifier: ^1.7.29
         version: 1.7.29(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@types/pg@8.23.1)(kysely@0.29.9)(pg@8.23.1))(pg@8.23.1)(vue@3.5.46(typescript@6.0.3))
@@ -270,18 +270,18 @@ importers:
       '@better-auth/passkey':
         specifier: ^1.7.29
         version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.19)(kysely@0.29.9)(nanostores@1.5.5))(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-auth@1.7.29(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@types/pg@8.23.1)(kysely@0.29.9)(pg@8.23.1))(pg@8.23.1)(vue@3.5.46(typescript@6.0.3)))(better-call@1.4.6(zod@4.6.7))(nanostores@1.5.5)
+      '@deployer/api':
+        specifier: workspace:*
+        version: link:../api
+      '@deployer/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@tanstack/vue-query':
         specifier: ^5.108.4
         version: 5.108.4(vue@3.5.46(typescript@6.0.3))
       '@trpc/client':
         specifier: ^11.35.1
         version: 11.35.1(@trpc/server@11.35.1(@types/ws@8.18.2)(fastify@5.12.8)(typescript@6.0.3))(typescript@6.0.3)
-      '@vec/api':
-        specifier: workspace:*
-        version: link:../api
-      '@vec/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       better-auth:
         specifier: ^1.7.29
         version: 1.7.29(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@types/pg@8.23.1)(kysely@0.29.9)(pg@8.23.1))(pg@8.23.1)(vue@3.5.46(typescript@6.0.3))

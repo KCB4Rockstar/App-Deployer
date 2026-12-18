@@ -15,7 +15,7 @@ export async function agentRelease(): Promise<AgentRelease | null> {
   try {
     const versionFile = new URL('version.txt', binDir)
     const stats = await Promise.all(
-      [versionFile, ...ARCHES.map((a) => new URL(`vec-agent-linux-${a}`, binDir))].map((u) =>
+      [versionFile, ...ARCHES.map((a) => new URL(`deployer-agent-linux-${a}`, binDir))].map((u) =>
         stat(u).then((s) => s.mtimeMs, () => 0),
       ),
     )
@@ -26,7 +26,7 @@ export async function agentRelease(): Promise<AgentRelease | null> {
     const sha256: AgentRelease['sha256'] = {}
     for (const arch of ARCHES) {
       try {
-        sha256[arch] = createHash('sha256').update(await readFile(new URL(`vec-agent-linux-${arch}`, binDir))).digest('hex')
+        sha256[arch] = createHash('sha256').update(await readFile(new URL(`deployer-agent-linux-${arch}`, binDir))).digest('hex')
       } catch {
         // not built for this arch
       }

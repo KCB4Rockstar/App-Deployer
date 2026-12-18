@@ -1,7 +1,7 @@
 // Phase 1: builds the client list from what already exists, changing nothing. DNS says which hostnames exist and
 // which server they point at; nginx on that server says which port or folder serves each hostname; pm2 says which
 // process listens on that port and whether it's healthy. Anything that doesn't line up is reported as an issue.
-import {parseManagedHostname, type NginxSite, type Pm2Process} from '@vec/shared'
+import {parseManagedHostname, type NginxSite, type Pm2Process} from '@deployer/shared'
 
 export type DnsRecord = {type: string; name: string; data: string}
 export type DiscoveryServer = {

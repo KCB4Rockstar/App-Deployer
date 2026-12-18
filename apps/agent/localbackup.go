@@ -30,7 +30,7 @@ import (
 // first (quick, whatever the site's internet is like), and then, when the dashboard asks, uploaded to the backup
 // bucket in parts. The password never leaves the machine: the agent reads it from the .env each time.
 
-const localBackupDir = "/var/backups/vec-agent"
+const localBackupDir = "/var/backups/deployer-agent"
 
 // LocalDatabase is one database the server's pm2 apps use, reported in the inventory.
 type LocalDatabase struct {

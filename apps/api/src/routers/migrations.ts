@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {and, eq} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
-import {Codename, TableName} from '@vec/shared'
+import {Codename, TableName} from '@deployer/shared'
 import {oldSearchOn, stopOldSearch} from '../deploy/oldSearch.ts'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
@@ -448,6 +448,7 @@ async function prepareLocal(ctx: Ctx, source: Server, input: {sourceServerId: st
     fail('PRECONDITION_FAILED', `${input.pm2Name}'s database is on ${env.DB2_HOST}, not this machine; only a database on the machine itself is supported here`)
 
   const {domain} = await tunnelSettings()
+  if (!domain) fail('PRECONDITION_FAILED', 'Set the tunnel domain first (Settings → Hosting → Tunnel)')
   const components = await db.select().from(schema.components)
   const backend = components.find((c) => c.key === 'backend')!
   const admin = components.find((c) => c.key === 'admin' && c.image)

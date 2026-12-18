@@ -10,7 +10,7 @@
 // The client keeps its existing database throughout: only its settings move.
 import {randomBytes} from 'node:crypto'
 import {and, eq, inArray} from 'drizzle-orm'
-import type {Inventory} from '@vec/shared'
+import type {Inventory} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import type {MigrationSetting} from '../db/schema.ts'
 import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'

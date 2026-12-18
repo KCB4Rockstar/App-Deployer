@@ -103,7 +103,7 @@ export async function registryCredentials(): Promise<{username: string; password
 
 // ---- GHCR
 
-/** ghcr.io/varion-technologies/vec-backend -> varion-technologies/vec-backend */
+/** ghcr.io/owner/image -> owner/image */
 function repoPath(image: string) {
   const m = /^ghcr\.io\/(.+)$/.exec(image)
   if (!m) throw new Error(`${image} isn't a ghcr.io image`)

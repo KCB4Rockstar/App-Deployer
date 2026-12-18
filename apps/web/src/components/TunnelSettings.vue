@@ -40,14 +40,14 @@ const save = useMutation({
 <template>
 <Card
   title="Tunnel"
-  description="Local servers at client sites publish through the frp server, as <name>.<domain> for the front end and <name>api.<domain> for the API. Changes reach each local server the next time its tunnel is applied."
+  description="Local servers publish through your own frp server (frps), as <name>.<domain> for the front end and <name>api.<domain> for the API. Changes reach each local server the next time its tunnel is applied."
 >
   <form v-if="settings.data.value" class="grid max-w-xl gap-3" @submit.prevent="save.mutate()">
     <div class="grid grid-cols-[1fr_7rem] gap-3">
-      <Field label="Tunnel server"><Input v-model="tf.server" mono /></Field>
+      <Field label="Tunnel server"><Input v-model="tf.server" mono placeholder="frps.example.com" /></Field>
       <Field label="Port"><Input v-model="tf.serverPort" mono /></Field>
     </div>
-    <Field label="Public domain"><Input v-model="tf.domain" mono /></Field>
+    <Field label="Public domain" hint="frps's subdomain host: names are published as <name>.<domain>."><Input v-model="tf.domain" mono placeholder="tunnel.example.com" /></Field>
     <Field :label="tokenLabel" hint="The frps auth token. Kept encrypted and never shown again.">
       <Input v-model="tf.token" type="password" mono autocomplete="new-password" :placeholder="tokenPlaceholder" />
     </Field>
@@ -55,6 +55,7 @@ const save = useMutation({
       <Button type="submit" size="sm" :loading="save.isPending.value">Save</Button>
       <Badge v-if="settings.data.value.tokenSet" tone="ok">token set</Badge>
       <Badge v-else tone="warn">no token yet</Badge>
+      <Badge v-if="!settings.data.value.server || !settings.data.value.domain" tone="warn">server and domain not set</Badge>
       <span class="text-xs text-fg-muted">frpc {{ settings.data.value.frpVersion }} · agents {{ settings.data.value.agentSince }}+</span>
     </div>
     <p v-if="save.error.value" class="text-sm text-bad">{{ errorMessage(save.error.value) }}</p>

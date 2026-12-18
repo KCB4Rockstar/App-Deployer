@@ -57,7 +57,7 @@ func cleanupLegacyTunnel(ctx context.Context, s cleanupTunnelSpec, out io.Writer
 
 	// Only once the agent's own tunnel serves both names, so removing the old one can't leave the site unpublished.
 	if !unitActive(ctx, tunnelUnit) {
-		return errors.New("the agent's tunnel (vec-tunnel) isn't running, so the old one is kept")
+		return errors.New("the agent's tunnel (deployer-tunnel) isn't running, so the old one is kept")
 	}
 	proxies, err := frpcProxies(ctx)
 	if err != nil {

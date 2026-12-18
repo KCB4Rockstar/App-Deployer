@@ -1,5 +1,5 @@
 {
-  "name": "@vec/web",
+  "name": "@deployer/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "@better-auth/passkey": "^1.7.29",
     "@tanstack/vue-query": "^5.108.4",
     "@trpc/client": "^11.35.1",
-    "@vec/api": "workspace:*",
-    "@vec/shared": "workspace:*",
+    "@deployer/api": "workspace:*",
+    "@deployer/shared": "workspace:*",
     "better-auth": "^1.7.29",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

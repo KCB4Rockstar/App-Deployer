@@ -3,7 +3,7 @@
 // buckets per hostname, kept 30 days. Only counts are stored, never log lines.
 import {randomUUID} from 'node:crypto'
 import {and, eq, gte, inArray, like, lt, sql} from 'drizzle-orm'
-import {parseManagedHostname, RequestStats} from '@vec/shared'
+import {parseManagedHostname, RequestStats} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
 import {isConnected, runCommand} from '../agent/hub.ts'
@@ -154,7 +154,7 @@ async function hostOwners() {
     .select({name: schema.tunnels.name, codename: schema.clients.codename})
     .from(schema.tunnels)
     .innerJoin(schema.clients, eq(schema.clients.id, schema.tunnels.clientId))
-  for (const t of tunnelRows) {
+  for (const t of tunnelDomain ? tunnelRows : []) {
     const h = tunnelHosts(t.name, tunnelDomain)
     owners.set(h.front, {codename: t.codename, component: null})
     owners.set(h.api, {codename: t.codename, component: null})

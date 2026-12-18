@@ -11,7 +11,7 @@
 import {createHash, randomUUID} from 'node:crypto'
 import {and, desc, eq, gte, lt, or, sql} from 'drizzle-orm'
 import {z} from 'zod'
-import {LogChunk, type Inventory} from '@vec/shared'
+import {LogChunk, type Inventory} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
 import {isConnected, runCommand} from '../agent/hub.ts'

@@ -18,7 +18,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
-import type {CommandArgs, HostFacts, Heartbeat, Inventory} from '@vec/shared'
+import type {CommandArgs, HostFacts, Heartbeat, Inventory} from '@deployer/shared'
 
 const id = () => uuid('id').primaryKey().defaultRandom()
 const createdAt = () => timestamp('created_at', {withTimezone: true}).notNull().defaultNow()
@@ -408,7 +408,7 @@ export const localBackups = pgTable('local_backups', {
   databaseName: text('database_name').notNull(),
   port: integer('port').notNull(),
   reason: text('reason', {enum: ['nightly', 'manual', 'pre-restore']}).notNull(),
-  /** The dump's file name in /var/backups/vec-agent/<database>-<port>/ on the server. */
+  /** The dump's file name in /var/backups/deployer-agent/<database>-<port>/ on the server. */
   file: text('file'),
   sizeBytes: bigint('size_bytes', {mode: 'number'}),
   status: backupStatus('status').notNull().default('running'),

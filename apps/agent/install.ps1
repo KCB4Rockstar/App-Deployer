@@ -1,4 +1,4 @@
-# Installs vec-agent on a Windows machine at a client's site. Served by the control plane, which fills in its own URL.
+# Installs deployer-agent on a Windows machine at a client's site. Served by the control plane, which fills in its own URL.
 # Run in PowerShell as Administrator:
 #   & ([scriptblock]::Create((irm __CONTROL_PLANE__/agent/install.ps1))) -Token <token>
 #
@@ -6,7 +6,7 @@
 #   1. Turns on WSL 2 if it isn't (that needs one restart: run this again afterwards) and updates WSL.
 #   2. Creates its own Ubuntu 24.04 called "vec" (from Canonical's WSL image, checked against its SHA256SUMS), separate
 #      from any other WSL distro on the machine, with systemd on.
-#   3. Installs the same vec-agent the cloud servers run, inside "vec".
+#   3. Installs the same deployer-agent the cloud servers run, inside "vec".
 #   4. Adds a startup task that keeps "vec" running without anyone logged in.
 #   On Windows 11 it turns on WSL's mirrored networking, unless %USERPROFILE%\.wslconfig already sets one or Docker
 #   Desktop is installed (the file is backed up first, and only missing settings are added).
@@ -285,7 +285,7 @@ $state = (Wsl -d $Distro -u root -- sh -c "systemctl is-system-running --wait 2>
 if ($state -notmatch "running|degraded") { throw "systemd didn't start in $Distro (state: $state). Run: wsl --update, then this again." }
 
 # ---- 3. The agent
-Step "Installing vec-agent in $Distro"
+Step "Installing deployer-agent in $Distro"
 $install = "command -v curl >/dev/null || (apt-get -q update && apt-get -q -y install curl ca-certificates) && curl -fsSL $ControlPlane/agent/install.sh | bash -s -- --token $Token"
 & wsl.exe -d $Distro -u root -- bash -c $install
 if ($LASTEXITCODE -ne 0) { throw "Installing the agent failed (see above)." }

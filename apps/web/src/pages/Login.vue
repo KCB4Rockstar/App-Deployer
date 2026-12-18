@@ -56,7 +56,7 @@ const withPasskey = () =>
     <div class="w-full max-w-sm">
       <div class="mb-6 flex items-center gap-2">
         <img src="/favicon.svg" alt="" class="size-7" />
-        <span class="text-lg font-semibold">VEC Deploy</span>
+        <span class="text-lg font-semibold">App Deployer</span>
       </div>
       <div class="rounded-lg border border-border bg-panel p-5">
         <form v-if="step === 'password'" class="space-y-4" @submit.prevent="signIn">

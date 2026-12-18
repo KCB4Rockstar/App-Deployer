@@ -110,9 +110,9 @@ const save = useMutation({
             <option value="worker">Worker (no port, runs once at a time)</option>
           </select>
         </Field>
-        <Field label="Repository" hint="owner/name on GitHub"><Input v-model="form.repo" mono placeholder="Varion-Technologies/License-Plate-Reader" /></Field>
+        <Field label="Repository" hint="owner/name on GitHub"><Input v-model="form.repo" mono placeholder="owner/my-app" /></Field>
         <Field label="Image" hint="Without a tag; deploys pick one of its release tags (X.Y.Z)." class="col-span-2">
-          <Input v-model="form.image" mono placeholder="ghcr.io/varion-technologies/license-plate-reader-server" />
+          <Input v-model="form.image" mono placeholder="ghcr.io/owner/my-app" />
         </Field>
       </div>
 

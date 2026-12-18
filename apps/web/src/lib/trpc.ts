@@ -1,5 +1,5 @@
 import {createTRPCClient, httpBatchLink, TRPCClientError} from '@trpc/client'
-import type {AppRouter} from '@vec/api'
+import type {AppRouter} from '@deployer/api'
 import {router} from '@/router'
 
 export const trpc = createTRPCClient<AppRouter>({

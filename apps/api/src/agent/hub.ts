@@ -10,7 +10,7 @@ import Fastify from 'fastify'
 import websocket from '@fastify/websocket'
 import type {WebSocket} from 'ws'
 import {eq, and, lt, notInArray, sql} from 'drizzle-orm'
-import {AgentMessage, PROTOCOL_VERSION, type CommandArgs, type CommandName, type ServerMessage} from '@vec/shared'
+import {AgentMessage, PROTOCOL_VERSION, type CommandArgs, type CommandName, type ServerMessage} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {hashToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
@@ -139,7 +139,7 @@ export async function startAgentHub(port: number) {
     if (!['amd64', 'arm64'].includes(req.params.arch)) return reply.code(404).send()
     let bin: Buffer
     try {
-      bin = await readFile(new URL(`bin/vec-agent-linux-${req.params.arch}`, agentDir))
+      bin = await readFile(new URL(`bin/deployer-agent-linux-${req.params.arch}`, agentDir))
     } catch {
       return reply.code(404).send({error: 'agent binary not built; run `make` in apps/agent'})
     }

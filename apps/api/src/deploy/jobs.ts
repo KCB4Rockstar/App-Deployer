@@ -1,7 +1,7 @@
 // Jobs: work the control plane does itself (create a database, add DNS, ask the agent to deploy), recorded as one
 // server_tasks row whose output reads as a single log. Agent commands run inside a job stream into that same row.
 import {and, eq, inArray} from 'drizzle-orm'
-import type {CommandArgs, CommandName} from '@vec/shared'
+import type {CommandArgs, CommandName} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {appendTaskOutput, isConnected, JOB_KINDS, runCommand} from '../agent/hub.ts'
 import {serverBusy} from '../agent/tasks.ts'
