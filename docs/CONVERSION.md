@@ -192,7 +192,14 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       over `fellaguy.in` and `www` (their old records were `A 181.188.24.246`, proxied: to go back, put those back in
       place of the tunnel CNAMEs) and has the three virtual directories; checked, test deployment removed. nginx's
       `fellaguy.in` site still exists and answers on the LAN (GameSync tries `http://192.168.0.50` first); remove it
-      by hand once nothing on the LAN needs it. Next: ntac, then jar (see above).
+      by hand once nothing on the LAN needs it.
+- [x] ntac off nginx (2026-12-18): deployment `ntac` (NTac 1.0.1, main name `ntac`) took over `ntac.fellaguy.in`
+      (held only by nginx through the `*` record, so a CNAME was added and nothing removed). Its Firebase config was
+      copied from ntac-test with the deploy form's "Copy environment from" (copied on the server). nginx's
+      `ntac.fellaguy.in` site can go once nothing needs it; ntac-test can be removed. Firebase Auth needs
+      `ntac.fellaguy.in` in its authorized domains (likely already, from nginx days).
+- [ ] jar: `jar.fellaguy.in` is also the Minecraft server's SRV target, so the site needs another name, or the SRV
+      another target (an unproxied `mc-jar` A record; Java clients follow the SRV, `:port` and Bedrock users don't).
 - [ ] Local backup, restore, and upload to the off-site bucket (R2).
 - [ ] Heartbeat, metrics, logs and alerts all show for it.
 
