@@ -1,6 +1,6 @@
 # Builds deployer-agent for Linux servers from Windows (same as `make` on Linux/macOS).
 #   .\build.ps1            -> bin\deployer-agent-linux-amd64, bin\deployer-agent-linux-arm64
-param([string]$Version = "0.37.0")
+param([string]$Version = "0.37.1")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 go mod tidy

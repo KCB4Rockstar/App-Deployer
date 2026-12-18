@@ -43,6 +43,8 @@ fi
 echo "==> Pulling caddy:2"
 docker pull -q caddy:2
 docker rm -f deployer-caddy >/dev/null 2>&1 || true
+# The old Caddy's socket is left behind; the wait below must see the new one answer.
+rm -f /opt/deployer/caddy/run/admin.sock
 # A Caddy from before the server folders were mounted is started again here; --resume brings its routes back.
 
 echo "==> Starting deployer-caddy"
@@ -57,8 +59,8 @@ docker run -d --name deployer-caddy --restart unless-stopped --network deployer 
   -v deployer_caddy_config:/config \
   caddy:2 caddy run --config /etc/caddy/caddy.json --resume
 
-for _ in $(seq 1 15); do
-  [ -S /opt/deployer/caddy/run/admin.sock ] && break
+for _ in $(seq 1 30); do
+  curl -fsS --unix-socket /opt/deployer/caddy/run/admin.sock http://localhost/config/ >/dev/null 2>&1 && break
   sleep 1
 done
 docker ps --filter name=deployer-caddy --format '{{.Names}}: {{.Status}}'
