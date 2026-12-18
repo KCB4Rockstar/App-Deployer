@@ -28,7 +28,6 @@ import TunnelPanel from '@/components/TunnelPanel.vue'
 import CloudflareTunnelPanel from '@/components/CloudflareTunnelPanel.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
 import ServerClients from '@/components/ServerClients.vue'
-import ServerCleanup from '@/components/ServerCleanup.vue'
 
 const props = defineProps<{id: string}>()
 const usageHours = ref<6 | 24 | 168 | 720>(24)
@@ -208,7 +207,6 @@ const sortedSites = computed(() =>
     </div>
 
     <div v-if="hasLegacy" class="mb-6">
-      <ServerCleanup :server-id="s.id" :online="s.connected" />
     </div>
 
     <Card v-if="s.agentStatus !== 'never_connected'" class="mb-6" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">
