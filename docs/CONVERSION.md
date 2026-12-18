@@ -104,8 +104,8 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
       exact domain.
 - [x] Cloudflare account added with the real token (2026-12-18): it sees `fellaguy.in`, and `apps.fellaguy.in`
       resolves into it (read-only check).
-- [ ] Add `fellaguy.in` as the base zone (Settings → Providers → Add zone), then create a first record through
-      a deployment.
+- [x] Add `fellaguy.in` as the base zone, then create a first record through a deployment (done: ntac-test, then
+      fellaguy.in and ntac, 2026-12-18).
 - [x] App hostnames are one level under the base zone, from a **main name** given when deploying (2026-12-18): the
       first web component gets `<main>.fellaguy.in`, the others `<main>-<prefix>.fellaguy.in`, workers none
       (`deploy/hostnameLabels.ts`, `deploy/hostnames.ts`, `deployments.mainName`, migration 0039). The deploy form
@@ -146,12 +146,12 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
 ### 4. Ubuntu server end to end
 Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`, `winfirewall.go`,
 `hostmode.go`). Check and fix the native Linux path:
-- [ ] `install.sh` on Ubuntu, agent as a systemd service, connects to the dashboard. For now the dashboard runs on my
+- [x] `install.sh` on Ubuntu, agent as a systemd service, connects to the dashboard (agent 0.37.1 running, 2026-12-18). For now the dashboard runs on my
       Windows PC and the agent reaches it over the LAN (`AGENT_PUBLIC_URL=ws://192.168.0.20:4101/agent/ws`; Node is
       allowed on private networks in Windows Firewall). `install.sh` itself needs nothing for native Ubuntu
       (systemd, amd64/arm64, checksum-checked download).
-- [ ] Setup steps on a local Linux server: `docker.sh`, `caddy-local.sh`, `postgres-local.sh`, `updates.sh`
-      (`swap.sh` assumes a droplet; check whether it should run on a local server).
+- [ ] Setup steps on a local Linux server: Docker, Caddy (local), updates and swap are in place and used. Still to try:
+      `postgres-local.sh`, with the first app that has a database (TTRL).
 - [x] Deploy one real app (2026-12-18): NTac 1.0.1 as `ntac-test.fellaguy.in`, image pulled, health checked, routed by
       the local Caddy, published on the tunnel, Firebase config from the deployment's Environment. Still to try with
       an app that has a database (TTRL). Original item: image pulled, Caddy route, local Postgres database, tunnel hostname and DNS record on my
