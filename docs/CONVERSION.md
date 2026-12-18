@@ -139,7 +139,8 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
       the Ubuntu server (step 4): its two hostnames (web and agent) become ingress rules on that server's tunnel.
 - [x] Certificates for proxied hostnames: decided 2026-12-18, see Decisions made. App names are one level under
       `fellaguy.in`, which the free Universal SSL certificate covers.
-- [ ] Try it on the Ubuntu server (step 4): first deploy creates the tunnel; check the CNAMEs, `journalctl -u
+- [x] Try it on the Ubuntu server (step 4). Done 2026-12-18 with ntac-test: tunnel, CNAME, `cloudflared` 2026.12.2
+      connected, HTTPS through Cloudflare. Original note:: first deploy creates the tunnel; check the CNAMEs, `journalctl -u
       deployer-cloudflared`, and that a removed app's CNAME goes.
 
 ### 4. Ubuntu server end to end
@@ -151,7 +152,9 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       (systemd, amd64/arm64, checksum-checked download).
 - [ ] Setup steps on a local Linux server: `docker.sh`, `caddy-local.sh`, `postgres-local.sh`, `updates.sh`
       (`swap.sh` assumes a droplet; check whether it should run on a local server).
-- [ ] Deploy one real app: image pulled, Caddy route, local Postgres database, tunnel hostname and DNS record on my
+- [x] Deploy one real app (2026-12-18): NTac 1.0.1 as `ntac-test.fellaguy.in`, image pulled, health checked, routed by
+      the local Caddy, published on the tunnel, Firebase config from the deployment's Environment. Still to try with
+      an app that has a database (TTRL). Original item: image pulled, Caddy route, local Postgres database, tunnel hostname and DNS record on my
       domain, working over HTTPS.
       My apps (2026-12-18), replacing what nginx serves on the server today:
       - fellaguy-site (`KCB4Rockstar/fellaguy-site`, image `fellaguy-site`): today `fellaguy.in` (the apex: naming
@@ -195,6 +198,12 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
 - [ ] `BackupSettings.vue`: provider preset plus the generic fields.
 
 ### 7. Remove VEC-only features
+Raised 2026-12-18 after the first deploy: the dashboard still reads as VEC's (clients everywhere, Settings → Deploy
+lists VEC's shared values). Do 7 and 8 next, before more apps.
+- [ ] Shared values (`deploy/settings.ts`): `KNOWN_SHARED` is VEC's backend's list (DEV1_PWD, IMAGE_CDN_*, OPENAI,
+      ECOM_AI_*, VEC_TIMEZONE/LOCALE/CURRENCY); `REGION_DEFAULTS`, `regionValueProblem` and `web/src/lib/region.ts`
+      are VEC's region settings; `MANAGED_KEYS` lists VEC's (ACCESS_TOKEN_SECRET, MEILI_HOST, SEARCHKEY, ADMIN_URI…).
+      Shared values become plain user-defined ones (optionally per app), with nothing pre-listed.
 - [ ] Report seeds: `agent/reportseeds.go`, `deploy/reportSeeds.ts`, `ReportSeeds.vue`, protocol messages, schema
       columns.
 - [ ] Legacy nginx + pm2 discovery and migration to Docker: `discovery.ts`, `agent/legacy.go`,
