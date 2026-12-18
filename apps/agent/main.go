@@ -67,7 +67,7 @@ const configPath = "/etc/deployer-agent/config.json"
 
 type config struct {
 	URL   string `json:"url"`   // wss://…/agent/ws
-	Token string `json:"token"` // vecagt_…
+	Token string `json:"token"` // dpagt_… (vecagt_… from before the rename)
 	// Other addresses of the control plane, tried in turn when `url` can't be reached. Set with setControlUrls
 	// before the dashboard moves to a new address, so agents follow it without anyone logging in to the servers.
 	FallbackURLs []string `json:"fallbackUrls,omitempty"`

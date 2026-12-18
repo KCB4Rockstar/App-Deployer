@@ -14,7 +14,7 @@ import {type Job, JobError} from './jobs.ts'
 import {LOCAL_CADDY_PORT} from './tunnels.ts'
 import {dnsJobError} from './deployments.ts'
 
-export const CF_TUNNEL_AGENT_SINCE = '0.35.0'
+export const CF_TUNNEL_AGENT_SINCE = '0.35.1'
 const SERVICE = `http://127.0.0.1:${LOCAL_CADDY_PORT}`
 const TUNNEL_PERMISSION = 'Account → Cloudflare Tunnel → Edit'
 export const tunnelTarget = (tunnelId: string) => `${tunnelId}.cfargotunnel.com`

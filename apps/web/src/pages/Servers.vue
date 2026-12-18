@@ -108,10 +108,10 @@ function refreshAfterUpdate() {
   void qc.invalidateQueries({queryKey: ['servers.list']})
 }
 
-// Cloud servers (droplets) and local servers (machines at client sites) are listed apart, here and on every page.
+// Cloud servers (droplets) and local servers (machines behind a router) are listed apart, here and on every page.
 const GROUPS = [
   {kind: 'droplet', title: 'Cloud servers', description: 'Droplets the dashboard deploys clients to.', empty: 'No cloud servers yet.'},
-  {kind: 'local', title: 'Local servers', description: "Machines at a client's site, reached through the tunnel.", empty: 'No local servers yet. Register one with "Local" chosen.'},
+  {kind: 'local', title: 'Local servers', description: 'Machines behind a router, such as a home server, reached through the tunnel.', empty: 'No local servers yet. Register one with "Local" chosen.'},
 ] as const
 const search = useSearchParam()
 const groups = computed(() =>
@@ -133,7 +133,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
 </script>
 
 <template>
-  <PageHeader title="Servers" description="Cloud servers (droplets) and local servers at client sites. Each runs deployer-agent, which reports its health, apps and sites.">
+  <PageHeader title="Servers" description="Cloud servers (droplets) and local servers behind a router. Each runs deployer-agent, which reports its health, apps and sites.">
     <Button @click="registering = true"><Plus class="size-4" />Register server</Button>
   </PageHeader>
 

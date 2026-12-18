@@ -21,7 +21,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -48,13 +47,6 @@ type CloudflaredStatus struct {
 	Error       *string `json:"error"`
 }
 
-var (
-	reCfVersion = regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d{1,3}$`)
-	reCfURL     = regexp.MustCompile(`^https://github\.com/cloudflare/cloudflared/releases/download/[0-9.]+/cloudflared-linux-(amd64|arm64)$`)
-	reCfToken   = regexp.MustCompile(`^[A-Za-z0-9+/=_-]{20,4000}$`)
-	reCfVerOut  = regexp.MustCompile(`version (\d{4}\.\d{1,2}\.\d{1,3})`)
-)
-
 func applyCloudflared(ctx context.Context, s applyCloudflaredSpec, out io.Writer) error {
 	if s.Token == nil {
 		fmt.Fprintln(out, "No hostnames left for this server: stopping and removing deployer-cloudflared.")
@@ -64,7 +56,7 @@ func applyCloudflared(ctx context.Context, s applyCloudflaredSpec, out io.Writer
 		_, _ = run(ctx, 30*time.Second, "systemctl", "daemon-reload")
 		return nil
 	}
-	if !reCfToken.MatchString(*s.Token) {
+	if !validCfToken(*s.Token) {
 		return errors.New("the tunnel token is empty or has unexpected characters")
 	}
 	if err := ensureCloudflared(ctx, s, out); err != nil {

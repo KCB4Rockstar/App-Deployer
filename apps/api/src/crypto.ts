@@ -47,5 +47,5 @@ export function tokensEqual(a: string, b: string): boolean {
 }
 
 export function newAgentToken(): string {
-  return 'vecagt_' + randomBytes(32).toString('base64url')
+  return 'dpagt_' + randomBytes(32).toString('base64url')
 }

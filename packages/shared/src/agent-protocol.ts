@@ -128,7 +128,7 @@ export const Inventory = z.object({
   deployments: z.array(DeployedContainer).optional(),
   /** The frp tunnel the agent runs (deployer-tunnel) and any older tunnels found on the machine. From 0.10.0. */
   tunnel: z.lazy(() => TunnelStatus).optional(),
-  /** The Cloudflare Tunnel the agent runs (deployer-cloudflared), when it's installed. From 0.35.0. */
+  /** The Cloudflare Tunnel the agent runs (deployer-cloudflared), when it's installed. From 0.35.1. */
   cloudflared: z.lazy(() => CloudflaredStatus).optional(),
   /** Databases named in the pm2 apps' .env files (DB2_*), with the dumps kept on the machine. From 0.11.0. */
   databases: z.array(z.lazy(() => LocalDatabase)).nullable().optional(),
@@ -526,7 +526,7 @@ export const ApplyTunnel = z.object({
 export type ApplyTunnel = z.infer<typeof ApplyTunnel>
 
 /**
- * applyCloudflared (agents from 0.35.0): runs Cloudflare Tunnel on a local server as deployer-cloudflared, with the
+ * applyCloudflared (agents from 0.35.1): runs Cloudflare Tunnel on a local server as deployer-cloudflared, with the
  * tunnel's token. Which hostname goes where is set at Cloudflare by the dashboard, not here. Installs cloudflared first
  * if it isn't there or is another version: the release's Linux binary from GitHub, which must match `sha256`. A null
  * token stops and removes the service.
