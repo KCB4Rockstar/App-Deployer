@@ -214,7 +214,7 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
                 :aria-label="`Include ${c.codename}`"
               />
             </td>
-            <td class="px-4 py-2"><RouterLink :to="`/clients/${c.codename}`" class="font-mono hover:underline">{{ c.codename }}</RouterLink></td>
+            <td class="px-4 py-2"><RouterLink :to="`/deployments/${c.codename}`" class="font-mono hover:underline">{{ c.codename }}</RouterLink></td>
             <td class="px-4 py-2 text-xs">{{ c.serverName }}</td>
             <td class="px-4 py-2 font-mono text-xs">{{ c.version ?? '—' }}</td>
             <td class="px-4 py-2">
@@ -241,7 +241,7 @@ const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm o
         <h3 class="bg-muted/40 px-4 py-1.5 text-xs font-medium text-fg-muted">Wave {{ wave }}</h3>
         <ul class="divide-y divide-border">
           <li v-for="t in targets" :key="t.deploymentId" class="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
-            <RouterLink :to="`/clients/${t.codename}`" class="font-mono hover:underline">{{ t.codename }}</RouterLink>
+            <RouterLink :to="`/deployments/${t.codename}`" class="font-mono hover:underline">{{ t.codename }}</RouterLink>
             <span class="text-xs text-fg-muted">{{ t.serverName }} · from {{ t.fromVersion ?? '?' }}</span>
             <Badge class="ml-auto" :tone="STATUS_TONE[t.status]">{{ t.status }}</Badge>
             <Button v-if="t.taskId" size="sm" variant="ghost" @click="openTaskId = t.taskId">Log</Button>

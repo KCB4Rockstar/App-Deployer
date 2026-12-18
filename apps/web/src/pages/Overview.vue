@@ -78,9 +78,7 @@ const TONE = {bad: 'border-bad/40 bg-bad/8 text-bad', warn: 'border-warn/40 bg-w
             <p class="text-xs text-fg-muted">
               <span v-if="s.kind === 'local'">{{ s.location ?? 'local' }}<template v-if="s.wsl"> · Windows</template></span>
               <span v-else class="font-mono">{{ s.publicIp ?? 'no IP yet' }}</span> ·
-              <RouterLink :to="{path: '/clients'}" class="hover:underline">
-                {{ s.clients }} client{{ s.clients === 1 ? '' : 's' }}<template v-if="s.onPm2"> ({{ s.onPm2 }} on pm2)</template>
-              </RouterLink>
+              <RouterLink :to="{path: '/apps'}" class="hover:underline">{{ s.clients }} deployment{{ s.clients === 1 ? '' : 's' }}</RouterLink>
             </p>
           </div>
           <AgentStatus :status="s.status" />

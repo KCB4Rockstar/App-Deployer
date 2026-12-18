@@ -8,11 +8,7 @@ import {ago, bytes} from '@/lib/format'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
 
-const props = defineProps<{
-  serverId: string
-  /** Found clients each pm2 app serves (from the Clients page's discovery), for linking pm2 apps to a client page. */
-  pm2Clients: Map<string, string[]>
-}>()
+const props = defineProps<{serverId: string}>()
 const q = useQuery({
   queryKey: computed(() => ['servers.clients', props.serverId]),
   queryFn: () => trpc.servers.clients.query({id: props.serverId}),
@@ -20,12 +16,8 @@ const q = useQuery({
 })
 
 type Row = NonNullable<typeof q.data.value>['rows'][number]
-/** Where a row's client page is: the dashboard's client, or the found client a pm2 app serves. */
-function linkOf(r: Row) {
-  if (r.codename) return `/clients/${r.codename}`
-  const found = r.pm2Name ? props.pm2Clients.get(r.pm2Name) : undefined
-  return found?.length === 1 ? `/clients/found/${found[0]}` : null
-}
+/** A row's page: the deployment's (pm2 apps have none). */
+const linkOf = (r: Row) => (r.codename ? `/deployments/${r.codename}` : null)
 const rows = computed(() =>
   [...(q.data.value?.rows ?? [])].sort((a, b) => (a.codename ?? a.displayName).localeCompare(b.codename ?? b.displayName) || a.kind.localeCompare(b.kind)),
 )

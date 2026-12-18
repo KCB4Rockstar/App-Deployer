@@ -104,7 +104,7 @@ const moveOpen = computed({get: () => !!moving.value, set: (v) => !v && (moving.
 function moveStarted(r: {taskId: string}) {
   const codename = moving.value?.codename
   moving.value = null
-  if (codename) router.push({name: 'client', params: {codename}, query: {task: r.taskId}})
+  if (codename) router.push({name: 'deployment', params: {codename}, query: {task: r.taskId}})
 }
 
 // ---- backups of one database: its list, and backing it up now (as its client's if it has one)
@@ -139,7 +139,7 @@ const backupNow = useMutation({
     backingUp.value = null
     qc.invalidateQueries({queryKey: ['backups.list']})
     // A client's backup shows on its page with the rest of its tasks; any other in the task window here.
-    if (r.codename) router.push({name: 'client', params: {codename: r.codename}, query: {task: r.taskId}})
+    if (r.codename) router.push({name: 'deployment', params: {codename: r.codename}, query: {task: r.taskId}})
     else openTaskId.value = r.taskId
   },
 })
@@ -262,7 +262,7 @@ const remove = useMutation({
                 <td class="tabular py-1.5 text-right">{{ bytes(d.sizeBytes) }}</td>
                 <td class="tabular py-1.5 text-right">{{ d.connections }}</td>
                 <td class="py-1.5 pl-4 text-xs">
-                  <RouterLink v-if="d.client" :to="{name: 'client', params: {codename: d.client.codename}}" class="underline">{{ d.client.codename }}</RouterLink>
+                  <RouterLink v-if="d.client" :to="{name: 'deployment', params: {codename: d.client.codename}}" class="underline">{{ d.client.codename }}</RouterLink>
                   <span v-else class="text-fg-muted">—</span>
                 </td>
                 <td class="py-1 text-right whitespace-nowrap">

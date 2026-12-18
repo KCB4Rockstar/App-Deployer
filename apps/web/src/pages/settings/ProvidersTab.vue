@@ -147,7 +147,6 @@ const addZone = useMutation({
   onSuccess: () => {
     addingZone.value = false
     qc.invalidateQueries({queryKey: ['dns.zones']})
-    qc.invalidateQueries({queryKey: ['dns.discovery']})
   },
 })
 const removeZone = useMutation({

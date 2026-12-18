@@ -80,7 +80,7 @@ const thClass = 'px-3 py-2 text-right font-medium'
     <tbody>
       <tr v-for="r in rows" :key="r.key" class="border-b border-border last:border-0">
         <td class="px-4 py-1.5">
-          <RouterLink v-if="r.codename" :to="`/clients/${r.codename}`" class="font-medium hover:underline">{{ r.codename }}</RouterLink>
+          <RouterLink v-if="r.codename" :to="`/deployments/${r.codename}`" class="font-medium hover:underline">{{ r.codename }}</RouterLink>
           <span v-else class="text-xs text-fg-muted" title="Not matched to a client">{{ r.host ?? r.key }}</span>
         </td>
         <td class="px-3 py-1.5 text-right">

@@ -20,7 +20,6 @@ import Modal from '@/components/ui/Modal.vue'
 import BackupList from '@/components/BackupList.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
 import DatabaseMove from '@/components/DatabaseMove.vue'
-import MigrationPanel from '@/components/MigrationPanel.vue'
 import LanAccessPanel from '@/components/LanAccessPanel.vue'
 import DomainList from '@/components/DomainList.vue'
 import DnsPropagation from '@/components/DnsPropagation.vue'
@@ -54,7 +53,7 @@ function openRename(current: string) {
 }
 
 const busy = ref(false) // a task is running; set from `tasks` below
-// Where to go once a task that removes this client finishes (a delete, or cancelling its migration).
+// Where to go once a task that removes this deployment finishes.
 const removing = ref<string | null>(null)
 // Which of the client's apps this page shows (?app=lpr); VEC when left out.
 const appKey = computed(() => (typeof route.query.app === 'string' ? route.query.app : undefined))
@@ -92,7 +91,6 @@ function reload() {
   qc.invalidateQueries({queryKey: ['deployments.health']})
   qc.invalidateQueries({queryKey: ['deployments.settings']})
   qc.invalidateQueries({queryKey: ['backups.list']})
-  qc.invalidateQueries({queryKey: ['migrations.get']})
   qc.invalidateQueries({queryKey: ['lan.get']})
   qc.invalidateQueries({queryKey: ['domains.list']})
   qc.invalidateQueries({queryKey: ['deployments.reportSeeds']})
@@ -314,18 +312,10 @@ const remove = useMutation({
   mutationFn: () => trpc.deployments.remove.mutate({id: d.data.value!.id, confirm: confirmText.value}),
   onSuccess: (r) => {
     deleteOpen.value = false
-    removing.value = '/clients'
+    removing.value = '/apps'
     started(r)
   },
 })
-
-// Its migration from pm2, if any (the panel loads the same query): dismissed once finished, it moves to the bottom.
-const migration = useQuery({
-  queryKey: computed(() => ['migrations.get', d.data.value?.id]),
-  queryFn: () => trpc.migrations.get.query({deploymentId: d.data.value!.id}),
-  enabled: computed(() => !!d.data.value),
-})
-const migrationDismissed = computed(() => migration.data.value?.stage === 'live' && !!migration.data.value.dismissedAt)
 
 // What it takes on its server: memory, its own files, its database.
 const usage = useQuery({
@@ -350,7 +340,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
   <template v-else-if="d.data.value">
     <p v-if="d.error.value" class="mb-3 text-xs text-warn">Couldn't refresh: {{ errorMessage(d.error.value) }}. Showing the last loaded state.</p>
     <PageHeader :title="d.data.value.client.displayName" :description="`${d.data.value.client.codename} · created ${ago(d.data.value.createdAt)}`">
-      <template #crumbs><RouterLink to="/clients" class="text-xs text-fg-muted hover:text-fg">Clients /</RouterLink></template>
+      <template #crumbs><RouterLink to="/apps" class="text-xs text-fg-muted hover:text-fg">Apps /</RouterLink></template>
       <Badge :tone="statusTone(d.data.value.status)">{{ d.data.value.status }}</Badge>
       <Button
         v-if="!neverDeployed"
@@ -407,7 +397,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       <RouterLink
         v-for="a in d.data.value.apps"
         :key="a.key"
-        :to="{name: 'client', params: {codename: d.data.value.client.codename}, query: a.key === 'vec' ? {} : {app: a.key}}"
+        :to="{name: 'deployment', params: {codename: d.data.value.client.codename}, query: a.key === 'vec' ? {} : {app: a.key}}"
         :class="[
           'rounded-md border px-2.5 py-1 text-xs',
           a.key === d.data.value.app.key ? 'border-fg bg-fg text-bg' : 'border-border text-fg-muted hover:text-fg',
@@ -419,16 +409,6 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
       <div class="min-w-0 space-y-6 lg:col-span-2" data-section-group="main">
-        <MigrationPanel
-          v-if="vec && !migrationDismissed"
-          :deployment-id="d.data.value.id"
-          :codename="d.data.value.client.codename"
-          :components="d.data.value.components"
-          :busy="!!running || !d.data.value.server.online"
-          @started="started"
-          @cancelled="(r) => ((removing = '/migrations'), started(r))"
-        />
-
         <Card title="Components" flush>
           <ul class="divide-y divide-border">
             <li v-for="c in d.data.value.components" :key="c.key" class="space-y-2 px-4 py-3">
@@ -631,16 +611,6 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <RequestUsage :hours="24" :client="d.data.value.client.codename" compact />
         </Card>
 
-        <!-- A finished migration that was dismissed: kept here at the bottom (switching back is still in it). -->
-        <MigrationPanel
-          v-if="vec && migrationDismissed"
-          :deployment-id="d.data.value.id"
-          :codename="d.data.value.client.codename"
-          :components="d.data.value.components"
-          :busy="!!running || !d.data.value.server.online"
-          @started="started"
-          @cancelled="(r) => ((removing = '/migrations'), started(r))"
-        />
       </div>
 
       <div class="min-w-0 space-y-6" data-section-group="side">

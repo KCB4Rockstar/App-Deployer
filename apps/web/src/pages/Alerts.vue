@@ -199,7 +199,7 @@ const dismiss = useMutation({
               <span v-for="x in a.deliveries" :key="x.channel" :class="x.ok ? 'text-ok' : 'text-bad'">{{ x.channel }}: {{ x.ok ? 'sent' : x.error }}</span>
             </p>
             <p v-else class="text-fg-muted">Not sent to any channel.</p>
-            <RouterLink v-if="a.link" :to="a.link" class="inline-block underline">Open {{ a.link.startsWith('/clients') ? 'the client' : a.link.startsWith('/servers') ? 'the server' : 'it' }}</RouterLink>
+            <RouterLink v-if="a.link" :to="a.link" class="inline-block underline">Open {{ a.link.startsWith('/deployments') || a.link.startsWith('/clients') ? 'the deployment' : a.link.startsWith('/servers') ? 'the server' : 'it' }}</RouterLink>
           </div>
         </li>
       </ul>

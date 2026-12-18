@@ -2,7 +2,7 @@
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useIsFetching, useQuery} from '@tanstack/vue-query'
-import {LayoutDashboard, Users, Server, Database, Settings, ScrollText, LogOut, ShieldAlert, ArrowRightLeft, Rocket, Bell, ChartLine, Bug, Eraser, ListChecks, Search, Menu, X, Tag, Archive} from 'lucide-vue-next'
+import {LayoutDashboard, Boxes, Server, Database, Settings, ScrollText, LogOut, ShieldAlert, Rocket, Bell, ChartLine, Bug, ListChecks, Search, Menu, X, Tag, Archive} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 import {authClient} from '@/lib/auth'
 import QuickJump from '@/components/QuickJump.vue'
@@ -16,7 +16,7 @@ const firing = useQuery({queryKey: ['alerts.firing'], queryFn: () => trpc.alerts
 
 const nav = [
   {to: '/', label: 'Overview', icon: LayoutDashboard, exact: true},
-  {to: '/clients', label: 'Clients', icon: Users},
+  {to: '/apps', label: 'Apps', icon: Boxes},
   {to: '/servers', label: 'Servers', icon: Server},
   {to: '/alerts', label: 'Alerts', icon: Bell},
   {to: '/tasks', label: 'Tasks', icon: ListChecks},
@@ -24,8 +24,6 @@ const nav = [
   {to: '/analytics', label: 'Analytics', icon: ChartLine},
   {to: '/releases', label: 'Releases', icon: Tag},
   {to: '/rollouts', label: 'Rollouts', icon: Rocket},
-  {to: '/migrations', label: 'Migrations', icon: ArrowRightLeft},
-  {to: '/cleanup', label: 'Cleanup', icon: Eraser},
   {to: '/clusters', label: 'DB clusters', icon: Database},
   {to: '/backups', label: 'Backups', icon: Archive},
   {to: '/audit', label: 'Audit log', icon: ScrollText},

@@ -96,7 +96,7 @@ function sort(k: typeof sortBy.value) {
   }
 }
 const ariaSort = (k: typeof sortBy.value) => (sortBy.value === k ? (desc.value ? 'descending' : 'ascending') : 'none')
-const link = (r: Row) => (r.codename ? `/clients/${r.codename}` : `/servers/${r.serverId}`)
+const link = (r: Row) => (r.codename ? `/deployments/${r.codename}` : `/servers/${r.serverId}`)
 </script>
 
 <template>

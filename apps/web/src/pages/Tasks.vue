@@ -133,7 +133,7 @@ const selectClass = 'h-8 rounded-md border border-border bg-panel px-2 text-xs'
             <p v-if="retryError[t.id]" class="mt-0.5 text-xs text-bad">Retry: {{ retryError[t.id] }}</p>
           </td>
           <td class="px-3 py-2 text-xs">
-            <RouterLink v-if="taskClient(t) && t.client" :to="`/clients/${t.client}`" class="hover:underline" @click.stop>{{ t.client }}</RouterLink>
+            <RouterLink v-if="taskClient(t) && t.client" :to="`/deployments/${t.client}`" class="hover:underline" @click.stop>{{ t.client }}</RouterLink>
             <span v-else class="text-fg-muted">{{ taskClient(t) ?? '—' }}</span>
           </td>
           <td class="px-3 py-2 text-xs">

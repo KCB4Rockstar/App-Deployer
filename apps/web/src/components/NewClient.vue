@@ -119,7 +119,7 @@ const create = useMutation({
     }),
   onSuccess: (r) => {
     open.value = false
-    router.push({name: 'client', params: {codename: codename.value}, query: {task: r.taskId}})
+    router.push({name: 'deployment', params: {codename: codename.value}, query: {task: r.taskId}})
   },
 })
 const confirming = ref(false)

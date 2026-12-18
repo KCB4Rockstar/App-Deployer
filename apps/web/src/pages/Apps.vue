@@ -1,0 +1,119 @@
+<script setup lang="ts">
+import {computed, ref} from 'vue'
+import {useQuery} from '@tanstack/vue-query'
+import {Plus, Settings2} from 'lucide-vue-next'
+import {trpc, errorMessage} from '@/lib/trpc'
+import PageHeader from '@/components/PageHeader.vue'
+import Button from '@/components/ui/Button.vue'
+import Card from '@/components/ui/Card.vue'
+import Badge from '@/components/ui/Badge.vue'
+import Empty from '@/components/ui/Empty.vue'
+import SearchBox from '@/components/SearchBox.vue'
+import {matches, useSearchParam} from '@/lib/search'
+import NewAppDeployment from '@/components/NewAppDeployment.vue'
+
+// The apps (Settings → Components defines them) and where each is deployed.
+const apps = useQuery({queryKey: ['components.apps'], queryFn: () => trpc.components.apps.query()})
+const deployments = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), refetchInterval: 30_000})
+
+type Deployment = NonNullable<typeof deployments.data.value>[number]
+const search = useSearchParam()
+const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'bad' : s === 'stopped' ? 'neutral' : 'warn')
+const matchesDeployment = (d: Deployment) =>
+  matches(search.value, d.displayName, d.codename, d.appName, d.serverName, d.status, d.databaseName, ...d.components.flatMap((c) => [c.name, ...c.hostnames]))
+
+const cards = computed(() =>
+  (apps.data.value ?? [])
+    // VEC is the product this dashboard came from: shown only while something of it is still deployed.
+    .filter((a) => !a.vec || a.deployments > 0)
+    .map((a) => {
+      const all = (deployments.data.value ?? []).filter((d) => d.appKey === a.key)
+      const shown = all.filter(matchesDeployment)
+      return {app: a, all, shown, hit: !search.value || shown.length > 0 || matches(search.value, a.name, a.key)}
+    })
+    .filter((c) => c.hit),
+)
+
+/** Where a deployment's database is: its cluster, or the local machine's own Postgres. */
+function dbPlace(d: Deployment) {
+  if (d.clusterName) return `${d.clusterName} · ${d.databaseName}`
+  if (d.serverKind === 'local' && d.databaseName) return `${d.serverName ?? 'the machine'}'s Postgres · ${d.databaseName}`
+  return null
+}
+
+const deployOpen = ref(false)
+const deployApp = ref<string | undefined>()
+function deploy(appId?: string) {
+  deployApp.value = appId
+  deployOpen.value = true
+}
+</script>
+
+<template>
+  <PageHeader title="Apps" description="Your apps and where each one is deployed.">
+    <RouterLink :to="{name: 'settings', params: {tab: 'components'}}"><Button variant="secondary"><Settings2 class="size-4" />Edit apps</Button></RouterLink>
+    <Button @click="deploy()"><Plus class="size-4" />Deploy</Button>
+  </PageHeader>
+  <NewAppDeployment v-model:open="deployOpen" :app-id="deployApp" />
+  <div class="mb-4"><SearchBox v-model="search" placeholder="Search apps, deployments, hostnames, servers" /></div>
+
+  <p v-if="apps.error.value || deployments.error.value" class="text-sm text-bad">{{ errorMessage(apps.error.value ?? deployments.error.value) }}</p>
+  <Empty
+    v-else-if="apps.data.value && !cards.length && !search"
+    title="No apps yet"
+    body="Add an app and its components (image, port, health path) in Settings → Components, then deploy it from here."
+  />
+  <p v-else-if="apps.data.value && !cards.length" class="text-sm text-fg-muted">Nothing matches "{{ search }}".</p>
+
+  <div class="space-y-6">
+    <Card v-for="c in cards" :key="c.app.id" :title="c.app.name" :description="c.app.notes ?? undefined" flush :data-subsection="c.app.name">
+      <template #actions>
+        <Button size="sm" variant="secondary" @click="deploy(c.app.id)"><Plus class="size-4" />Deploy</Button>
+      </template>
+      <p class="border-b border-border px-4 py-2 text-xs text-fg-muted">
+        <template v-if="c.app.components.length">
+          <span v-for="k in c.app.components" :key="k.key" class="mr-3">{{ k.name }} <span class="font-mono">{{ k.image ?? 'no image' }}</span></span>
+        </template>
+        <template v-else>No components yet: add them in Settings → Components.</template>
+      </p>
+      <p v-if="!c.all.length" class="px-4 py-3 text-sm text-fg-muted">Not deployed anywhere yet.</p>
+      <table v-else class="w-full text-sm">
+        <thead class="text-left text-xs text-fg-muted">
+          <tr class="border-b border-border">
+            <th class="px-4 py-2 font-medium">Deployment</th>
+            <th class="px-4 py-2 font-medium">Status</th>
+            <th class="px-4 py-2 font-medium">Running</th>
+            <th class="px-4 py-2 font-medium">Server</th>
+            <th class="px-4 py-2 font-medium">Database</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="d in c.shown"
+            :key="d.id"
+            class="border-b border-border last:border-0 hover:bg-muted/60"
+            :data-subsection="`${c.app.name} · ${d.displayName}`"
+            data-subsection-level="3"
+            :data-subsection-href="`/deployments/${d.codename}?app=${d.appKey}`"
+          >
+            <td class="px-4 py-2.5">
+              <RouterLink :to="{name: 'deployment', params: {codename: d.codename}, query: {app: d.appKey}}" class="font-medium hover:underline">{{ d.displayName }}</RouterLink>
+              <div class="mt-0.5 space-x-3 text-xs">
+                <a v-for="h in d.components.flatMap((k) => k.hostnames)" :key="h" :href="`https://${h}`" target="_blank" rel="noopener" class="font-mono text-fg-muted hover:underline">{{ h }}</a>
+              </div>
+            </td>
+            <td class="px-4 py-2.5"><Badge :tone="statusTone(d.status)">{{ d.status }}</Badge></td>
+            <td class="px-4 py-2.5 text-xs">
+              <span v-for="k in d.components" :key="k.key" class="mr-3">{{ k.name }} <span class="font-mono text-fg-muted">{{ k.version ?? '—' }}</span></span>
+            </td>
+            <td class="px-4 py-2.5 text-xs">
+              <RouterLink v-if="d.serverId" :to="{name: 'server', params: {id: d.serverId}}" class="hover:underline">{{ d.serverName }}</RouterLink>
+              <span v-else class="text-fg-muted">—</span>
+            </td>
+            <td class="px-4 py-2.5 text-xs">{{ dbPlace(d) ?? '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </Card>
+  </div>
+</template>

@@ -127,7 +127,7 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
               <Badge :tone="tone(t.api)" class="ml-2" :title="t.api?.error || undefined">{{ label(t.api) }}</Badge>
             </td>
             <td class="py-2 pr-3">
-              <RouterLink v-if="t.client" :to="`/clients/${t.client}`" class="hover:underline">{{ t.client }}</RouterLink>
+              <RouterLink v-if="t.client" :to="`/deployments/${t.client}`" class="hover:underline">{{ t.client }}</RouterLink>
               <span v-else class="text-fg-muted">—</span>
             </td>
             <td class="py-2 text-right">

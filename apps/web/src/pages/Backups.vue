@@ -323,7 +323,7 @@ const WHERE = [
       <div :class="['flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-muted/60', g.key === NO_CLIENT && 'bg-muted/30']" @click="toggleGroup(g.key)">
         <ChevronRight :class="['size-4 text-fg-muted transition-transform', isOpen(g) && 'rotate-90']" />
         <span class="font-medium">{{ g.title }}</span>
-        <RouterLink v-if="g.code && !g.deleted" :to="{name: 'client', params: {codename: g.code}}" class="font-mono text-xs text-fg-muted hover:underline" @click.stop>{{ g.code }}</RouterLink>
+        <RouterLink v-if="g.code && !g.deleted" :to="{name: 'deployment', params: {codename: g.code}}" class="font-mono text-xs text-fg-muted hover:underline" @click.stop>{{ g.code }}</RouterLink>
         <span v-else-if="g.code" class="font-mono text-xs text-fg-muted">{{ g.code }}</span>
         <Badge v-if="g.deleted">deleted</Badge>
         <span v-if="g.key === NO_CLIENT" class="text-xs text-fg-muted">databases no client uses, and unrecorded files</span>

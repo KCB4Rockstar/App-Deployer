@@ -4,7 +4,6 @@ import {SetupStep, type CommandArgs, type CommandName, type Inventory} from '@de
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {serverClients} from '../deploy/usage.ts'
-import {legacyApps} from '../deploy/migrations.ts'
 import {db, schema} from '../db/index.ts'
 import {hashToken, newAgentToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
@@ -20,25 +19,19 @@ import {AGENT_CHANGES} from '../agent/changelog.ts'
  * Local servers are reached through the tunnel, so they get the local Caddy (127.0.0.1:8090, behind the tunnel) and
  * Meilisearch on the machine's own network instead of the cloud servers' Caddy on ports 80/443.
  */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
 /** On local servers Docker waits until clients run there in containers, so it doesn't count as missing setup. */
-const LOCAL_AUTO_STEPS = new Set(['updates', 'swap', 'print'])
+const LOCAL_AUTO_STEPS = new Set(['updates', 'swap'])
 /** Only for local servers (the agent reports them everywhere): a cloud server has its own Caddy and Meilisearch. */
 const LOCAL_ONLY_STEPS = new Set(['caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
 
-/**
- * The print service's libraries are for backends pm2 runs on the server itself (Linux's pm2: pm2 for Windows runs
- * outside it). A backend in a container has them in its image, so without such a backend the step isn't needed.
- */
-export function printNeeded(inventory: Pick<Inventory, 'pm2' | 'nginx'> | null) {
-  return legacyApps(inventory).some((a) => !a.windows)
-}
+/** VEC's print service (libraries for backends run by pm2): older agents still report the step. Never needed here. */
+const RETIRED_STEPS = new Set(['print'])
 
-function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet' | 'local' = 'droplet') {
+export function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet' | 'local' = 'droplet') {
   if (!inventory?.setup) return null
-  const print = printNeeded(inventory)
   return inventory.setup
-    .filter((c) => c.state === 'missing' && (kind === 'droplet' ? !LOCAL_ONLY_STEPS.has(c.step) : LOCAL_AUTO_STEPS.has(c.step)) && (c.step !== 'print' || print))
+    .filter((c) => c.state === 'missing' && !RETIRED_STEPS.has(c.step) && (kind === 'droplet' ? !LOCAL_ONLY_STEPS.has(c.step) : LOCAL_AUTO_STEPS.has(c.step)))
     .map((c) => c.step)
 }
 
@@ -199,8 +192,6 @@ export const serversRouter = router({
       latestAgentVersion: latest,
       agentUpdateAvailable: updateAvailable(row.agentVersion, latest),
       agentCanSelfUpdate: canSelfUpdate(row.agentVersion),
-      /** A backend runs on pm2 here, so the print service's libraries are needed on the server itself. */
-      printNeeded: printNeeded(row.inventory),
       /** Updates an installed agent in place, keeping its token. For agents too old to update themselves. */
       manualUpdateCommand: `curl -fsSL ${agentBase()}/agent/install.sh | sudo bash`,
     }

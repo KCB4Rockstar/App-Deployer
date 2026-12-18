@@ -130,16 +130,17 @@ export function startRequestStats() {
 
 // ---- the report the Analytics page shows
 
-/** hostname -> the client (and component) it belongs to: dashboard deployments, the old nginx sites, own domains. */
+/** hostname -> the deployment (and component) it belongs to: its hostnames and own domains. */
 async function hostOwners() {
   const owners = new Map<string, {codename: string; component: string | null}>()
-  const [{discoverClients}, zone] = await Promise.all([
-    import('../routers/dns.ts'),
-    db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base')).then((r) => r[0]),
-  ])
-  const discovery = await discoverClients(false).catch(() => null)
-  for (const c of discovery?.result?.clients ?? [])
-    for (const h of c.hostnames) owners.set(h.hostname.toLowerCase(), {codename: c.codename, component: h.componentKey})
+  const zone = (await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base')))[0]
+  const deployed = await db
+    .select({hostnames: schema.deploymentComponents.hostnames, codename: schema.clients.codename, component: schema.components.key})
+    .from(schema.deploymentComponents)
+    .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
+    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+    .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
+  for (const d of deployed) for (const h of d.hostnames) owners.set(h.toLowerCase(), {codename: d.codename, component: d.component})
   const aliases = await db
     .select({hostname: schema.domainAliases.hostname, codename: schema.clients.codename, component: schema.components.key})
     .from(schema.domainAliases)
@@ -168,7 +169,7 @@ async function hostOwners() {
   }
 }
 
-/** The clients whose database is on a cluster: dashboard deployments, and old pm2 clients by database name. */
+/** The deployments whose database is on a cluster. */
 const clusterCache = new Map<string, {at: number; codes: Set<string>}>()
 async function clusterClients(clusterId: string) {
   const hit = clusterCache.get(clusterId)
@@ -182,22 +183,6 @@ async function clusterClients(clusterId: string) {
         .where(eq(schema.deployments.dbClusterId, clusterId))
     ).map((r) => r.codename),
   )
-  const [{discoverClients}, {connect}] = await Promise.all([import('../routers/dns.ts'), import('../routers/clusters.ts')])
-  const known = new Set(((await discoverClients(false).catch(() => null))?.result?.clients ?? []).map((c) => c.codename))
-  let client
-  try {
-    client = await connect(clusterId)
-    const r = await client.query<{name: string}>(`select datname as name from pg_database where not datistemplate`)
-    // Old databases are usually named after the client, often with "db" on the end (athdb).
-    for (const d of r.rows) {
-      const code = [d.name, d.name.replace(/_?db$/i, '')].map((n) => n.toLowerCase().replace(/_/g, '-')).find((n) => known.has(n))
-      if (code) codes.add(code)
-    }
-  } catch {
-    // Unreachable cluster: only the dashboard's own deployments are counted.
-  } finally {
-    await client?.end().catch(() => {})
-  }
   clusterCache.set(clusterId, {at: Date.now(), codes})
   return codes
 }

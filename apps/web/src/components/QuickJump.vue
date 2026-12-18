@@ -4,7 +4,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Compone
 import {useRouter} from 'vue-router'
 import {useQuery} from '@tanstack/vue-query'
 import {DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle} from 'reka-ui'
-import {Search, Users, Server, Database, Settings} from 'lucide-vue-next'
+import {Search, Boxes, Server, Database, Settings} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 
 const props = defineProps<{pages: {to: string; label: string; icon: Component}[]}>()
@@ -16,7 +16,6 @@ const input = ref<HTMLInputElement | null>(null)
 
 const enabled = computed(() => open.value)
 const deployments = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), enabled})
-const found = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discovery.query({fresh: false}), enabled})
 const servers = useQuery({queryKey: ['servers.list'], queryFn: () => trpc.servers.list.query(), enabled})
 const clusters = useQuery({queryKey: ['clusters.list'], queryFn: () => trpc.clusters.list.query(), enabled})
 
@@ -31,14 +30,9 @@ const SETTINGS = [
 
 const all = computed<Item[]>(() => {
   const out: Item[] = props.pages.map((p) => ({key: `page:${p.to}`, label: p.label, hint: 'Page', to: p.to, icon: p.icon, words: p.label}))
-  const managed = new Set<string>()
   for (const d of deployments.data.value ?? []) {
-    managed.add(d.codename)
-    out.push({key: `client:${d.codename}`, label: d.codename, hint: `Client · ${d.displayName ?? ''}`.trim(), to: `/clients/${d.codename}`, icon: Users, words: `${d.codename} ${d.displayName ?? ''}`})
-  }
-  for (const c of found.data.value?.result?.clients ?? []) {
-    if (managed.has(c.codename)) continue
-    out.push({key: `found:${c.codename}`, label: c.codename, hint: 'Client on pm2', to: `/clients/found/${c.codename}`, icon: Users, words: `${c.codename} ${c.hostnames.map((h) => h.hostname).join(' ')}`})
+    const hosts = d.components.flatMap((c) => c.hostnames)
+    out.push({key: `deployment:${d.id}`, label: d.displayName, hint: `${d.appName} · ${hosts[0] ?? d.codename}`, to: `/deployments/${d.codename}?app=${d.appKey}`, icon: Boxes, words: `${d.codename} ${d.displayName} ${d.appName} ${hosts.join(' ')}`})
   }
   for (const s of servers.data.value ?? [])
     out.push({key: `server:${s.id}`, label: s.name, hint: s.kind === 'local' ? `Local server · ${s.location ?? ''}` : `Cloud server · ${s.publicIp ?? ''}`, to: `/servers/${s.id}`, icon: Server, words: `${s.name} ${s.publicIp ?? ''} ${s.location ?? ''} ${s.kind === 'local' ? 'local' : 'cloud'}`})

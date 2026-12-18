@@ -15,7 +15,7 @@ import Badge from '@/components/ui/Badge.vue'
 
 const open = defineModel<boolean>('open', {required: true})
 /** Preset to an existing client (from its page). */
-const props = defineProps<{codename?: string}>()
+const props = defineProps<{codename?: string; /** The app to start with (from its card on the Apps page). */ appId?: string}>()
 const router = useRouter()
 
 const opts = useQuery({queryKey: ['deployments.formOptions'], queryFn: () => trpc.deployments.formOptions.query(), enabled: open})
@@ -50,6 +50,7 @@ const picked = reactive<Record<string, {on: boolean; version: string}>>({})
 watch(open, (o) => {
   if (!o) return
   form.codename = props.codename ?? ''
+  if (props.appId) form.appId = props.appId
   form.clientMode = props.codename ? 'existing' : form.clientMode
 })
 watch(
@@ -154,7 +155,7 @@ const create = useMutation({
     }),
   onSuccess: (r) => {
     open.value = false
-    router.push({name: 'client', params: {codename: codename.value}, query: {app: r.app, task: r.taskId}})
+    router.push({name: 'deployment', params: {codename: codename.value}, query: {app: r.app, task: r.taskId}})
   },
 })
 const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 text-sm outline-none focus:border-fg-muted'

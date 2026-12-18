@@ -364,14 +364,6 @@ async function backupBeforeUpdate(
   to: string,
   by: string,
 ) {
-  const [migrating] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, d.deployment.id))
-  if (migrating && migrating.stage !== 'live') return
-  // A client in containers on a local server: its database is the machine's own, backed up on the machine.
-  if (d.server.kind === 'local' && migrating && d.deployment.databaseName) {
-    const {backupLocalForDeployment} = await import('./localMigrations.ts')
-    await backupLocalForDeployment(job, migrating, d, by)
-    return
-  }
   // One whose database moved onto the machine (it never ran on pm2 there).
   if (d.server.kind === 'local' && !d.deployment.dbClusterId && d.deployment.databaseName) {
     await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${name} from ${from} to ${to}`)

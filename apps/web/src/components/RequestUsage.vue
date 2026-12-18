@@ -114,7 +114,7 @@ const busier = (r: {perMinute: number; lastHourPerMinute: number}) => r.perMinut
         <tbody>
           <tr v-for="r in d.top.slice(0, compact ? 10 : 50)" :key="r.key" class="border-b border-border last:border-0">
             <td class="px-4 py-1.5">
-              <RouterLink v-if="r.codename && !client" :to="`/clients/${r.codename}`" class="font-medium hover:underline">{{ r.codename }}</RouterLink>
+              <RouterLink v-if="r.codename && !client" :to="`/deployments/${r.codename}`" class="font-medium hover:underline">{{ r.codename }}</RouterLink>
               <span v-else class="text-xs">{{ r.host ?? r.key }}</span>
               <span class="ml-2 text-xs text-fg-muted">{{ r.servers.join(', ') }}</span>
             </td>

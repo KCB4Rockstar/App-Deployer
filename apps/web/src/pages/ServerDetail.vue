@@ -6,7 +6,6 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {RefreshCw, KeyRound, Pencil, Trash2, ScrollText} from 'lucide-vue-next'
 import {openLog} from '@/lib/logs'
 import {trpc, errorMessage} from '@/lib/trpc'
-import {pm2ClientsOn} from '@/lib/pm2Clients'
 import {ago, bytes, duration, pct} from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
 import OsIcon from '@/components/OsIcon.vue'
@@ -101,14 +100,12 @@ const remove = useMutation({
 })
 
 /** Local servers don't get Caddy or the shared Meilisearch yet: they're reached through the tunnel, not ports 80/443. */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'print', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
 const setupChecks = computed((): SetupCheck[] | undefined => {
   const all = inv.value?.setup
   if (!all) return all
-  // Agents before 0.17.0 don't know the print service's libraries; show the step waiting for the update.
-  const withPrint = all.some((c) => c.step === 'print')
-    ? all
-    : [...all, {step: 'print' as const, state: 'blocked' as const, detail: 'Needs agent 0.17.0 or later. Update the agent first.'}]
+  // VEC's print service (libraries for pm2 backends) isn't needed here; older agents still report it.
+  const withPrint = all.filter((c) => c.step !== 'print')
   // The local-machine steps are reported everywhere, but a cloud server has its own Caddy and Meilisearch.
   if (s.value?.kind !== 'local') return withPrint.filter((c) => !['caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'].includes(c.step))
   const checks = withPrint.filter((c) => LOCAL_STEPS.has(c.step))
@@ -123,9 +120,6 @@ const setupChecks = computed((): SetupCheck[] | undefined => {
   return checks
 })
 
-/** Which found clients each pm2 app here serves (from DNS + nginx, the same list as the Clients page), by app name. */
-const discovery = useQuery({queryKey: ['dns.discovery'], queryFn: () => trpc.dns.discovery.query({fresh: false})})
-const pm2Clients = computed(() => pm2ClientsOn(discovery.data.value?.result?.clients, props.id, (inv.value?.pm2 ?? []).map((p) => p.name)))
 /** pm2 apps or nginx sites (besides the default) left on the server: what the cleanup card is for. */
 const hasLegacy = computed(() => !!inv.value?.pm2.length || !!inv.value?.nginx.some((x) => !x.file.endsWith('/default')))
 const sortedPm2 = computed(() => [...(inv.value?.pm2 ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
@@ -184,7 +178,7 @@ const sortedSites = computed(() =>
       </div>
     </div>
 
-    <ServerClients v-if="s.agentStatus !== 'never_connected'" class="mb-6" :server-id="s.id" :pm2-clients="pm2Clients" />
+    <ServerClients v-if="s.agentStatus !== 'never_connected'" class="mb-6" :server-id="s.id" />
 
     <ServerSetup
       v-if="s.agentStatus !== 'never_connected'"
@@ -199,7 +193,6 @@ const sortedSites = computed(() =>
       :local="s.kind === 'local'"
       :local-name="inv?.localName ?? null"
       :wsl="!!s.facts?.wsl"
-      :print-needed="s.printNeeded"
       :manual-update-command="s.manualUpdateCommand"
     />
 
@@ -278,23 +271,7 @@ const sortedSites = computed(() =>
           <tbody>
             <tr v-for="p in sortedPm2" :key="p.pmId" class="border-b border-border last:border-0">
               <td class="px-4 py-2 font-medium">
-                <RouterLink
-                  v-if="pm2Clients.get(p.name)?.length === 1"
-                  :to="{name: 'foundClient', params: {codename: pm2Clients.get(p.name)![0]}}"
-                  class="hover:underline"
-                  :title="`Open ${pm2Clients.get(p.name)![0]}'s client page`"
-                  >{{ p.name }}</RouterLink
-                >
-                <template v-else>
-                  {{ p.name }}
-                  <span v-if="pm2Clients.get(p.name)?.length" class="text-xs font-normal text-fg-muted">
-                    ·
-                    <template v-for="(c, i) in pm2Clients.get(p.name)" :key="c"
-                      ><RouterLink :to="{name: 'foundClient', params: {codename: c}}" class="hover:underline">{{ c }}</RouterLink
-                      ><template v-if="i < pm2Clients.get(p.name)!.length - 1">, </template></template
-                    >
-                  </span>
-                </template>
+                {{ p.name }}
               </td>
               <td class="px-4 py-2 whitespace-nowrap">
                 <Badge :tone="p.status === 'online' ? 'ok' : 'bad'">{{ p.status }}</Badge>

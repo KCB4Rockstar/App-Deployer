@@ -58,3 +58,9 @@ export function sameSiteApiHost(front: string, apiHosts: string[]) {
 
 /** The API name to suggest next to a frontend's custom domain: admin.clientdomain.com → api.clientdomain.com. */
 export const suggestedApiHost = (front: string) => 'api.' + front.split('.').slice(1).join('.')
+
+/** The port in an nginx proxy_pass (http://127.0.0.1:3015/ → 3015), or null. */
+export function portOf(proxyPass: string | null): number | null {
+  const m = proxyPass?.match(/:(\d{2,5})(\/|$)/)
+  return m ? Number(m[1]) : null
+}

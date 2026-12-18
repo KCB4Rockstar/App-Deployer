@@ -16,7 +16,6 @@ import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
 import {isConnected, runCommand} from '../agent/hub.ts'
 import {connect} from '../routers/clusters.ts'
-import {discoverClients} from '../routers/dns.ts'
 import {normalise, parseErrorLog} from './logparse.ts'
 
 export const LOGS_AGENT_SINCE = '0.8.0'
@@ -95,12 +94,6 @@ let names: {at: number; pm2: Map<string, string>; dbs: Map<string, string>; code
 async function clientNames() {
   if (names && Date.now() - names.at < 10 * 60_000) return names
   const pm2 = new Map<string, string>()
-  try {
-    const {result} = await discoverClients(false)
-    for (const c of result?.clients ?? []) for (const h of c.hostnames) if (h.serverId && h.pm2) pm2.set(`${h.serverId}:${h.pm2.name}`, c.codename)
-  } catch {
-    // DNS unreadable: events are still kept, just without the client.
-  }
   const dbs = new Map<string, string>()
   const rows = await db
     .select({clusterId: schema.deployments.dbClusterId, database: schema.deployments.databaseName, codename: schema.clients.codename})
