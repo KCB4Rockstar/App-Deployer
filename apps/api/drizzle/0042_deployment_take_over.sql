@@ -1,0 +1,1 @@
+ALTER TABLE "deployments" ADD COLUMN "take_over" text[] DEFAULT '{}'::text[] NOT NULL;

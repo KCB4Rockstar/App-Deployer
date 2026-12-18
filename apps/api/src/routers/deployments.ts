@@ -35,7 +35,7 @@ import {
 } from '../deploy/deployments.ts'
 import {backupTarget} from '../deploy/spaces.ts'
 import {APP_AGENT_SINCE, appDatabaseName, initialAppSettings, localDatabasePlace, provisionApp} from '../deploy/appDeploy.ts'
-import {LABEL, appLabels, hostDomain, hostnameProblems} from '../deploy/hostnames.ts'
+import {APEX, appLabels, hostDomain, hostnameProblems, isMainName, labelHosts} from '../deploy/hostnames.ts'
 
 /** The domain an app's hostnames go under on this server (see hostDomain), as a request error when there's none. */
 const appDomain = (server: {kind: string}, baseDomain: string) =>
@@ -43,10 +43,15 @@ const appDomain = (server: {kind: string}, baseDomain: string) =>
     throw new TRPCError({code: 'PRECONDITION_FAILED', message: e.message})
   })
 
-/** Refuses hostnames that don't fit (see hostnameProblems). */
-async function assertHostnamesFit(...args: Parameters<typeof hostnameProblems>) {
-  const problems = await hostnameProblems(...args)
+/**
+ * Refuses hostnames that don't fit (see hostnameProblems). Names that can be taken over are refused too unless
+ * `takeOver` is set; returns them (to keep on the deployment, for the tunnel step).
+ */
+async function assertHostnamesFit(hosts: string[], opts: Parameters<typeof hostnameProblems>[1], takeOver = false) {
+  const {problems, takeOver: names} = await hostnameProblems(hosts, opts)
+  if (!takeOver) problems.push(...names.map((t) => `${t.hostname} is ${t.now.join(' and ')}`))
   if (problems.length) throw new TRPCError({code: 'CONFLICT', message: problems.join('; ')})
+  return names.map((t) => t.hostname)
 }
 import {compareVersions} from '../agent/release.ts'
 
@@ -376,7 +381,7 @@ export const deploymentsRouter = router({
           const main = d.deployment.mainName ?? d.client.codename
           const taken = d.components.some((c) => c.link.hostnames.length > 0)
           const label = appLabels(main, [comp], taken).get(comp.id)!
-          hostnames = [`${label}.${await appDomain(d.server, zone.domain)}`]
+          hostnames = labelHosts(label, await appDomain(d.server, zone.domain))
           await assertHostnamesFit(hostnames, {zone, server: d.server, exceptDeploymentId: input.id})
         }
         await db.insert(schema.deploymentComponents).values({deploymentId: input.id, componentId: comp.id, hostnames})
@@ -425,22 +430,28 @@ export const deploymentsRouter = router({
     .query(async ({input}) => {
       const mainName = input.mainName.toLowerCase().trim()
       const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
-      if (!zone) return {hosts: [], problems: ['Set a base DNS zone in Settings → Providers first']}
+      if (!zone) return {hosts: [], takeOver: [], problems: ['Set a base DNS zone in Settings → Providers first']}
       const [server] = input.serverId ? await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId)) : []
       const place = server ?? {kind: 'droplet'}
       const comps = (await db.select().from(schema.components).where(eq(schema.components.appId, input.appId)))
         .filter((c) => input.components.includes(c.key))
         .sort((a, b) => input.components.indexOf(a.key) - input.components.indexOf(b.key))
-      if (!LABEL.test(mainName)) return {hosts: [], problems: ['Letters, digits and dashes, up to 63, starting and ending with a letter or digit']}
+      const none = {hosts: [], takeOver: []}
+      if (!isMainName(mainName))
+        return {...none, problems: ['Letters, digits and dashes, up to 63, starting and ending with a letter or digit; or @ for the zone itself']}
       let domain: string
       try {
         domain = await hostDomain(place, zone.domain)
       } catch (e) {
-        return {hosts: [], problems: [(e as Error).message]}
+        return {...none, problems: [(e as Error).message]}
       }
+      if (mainName === APEX && domain !== zone.domain) return {...none, problems: [`@ is only for the base zone (${zone.domain}), and this server publishes under ${domain}`]}
       const labels = appLabels(mainName, comps)
-      const hosts = comps.flatMap((c) => (labels.get(c.id) ? [{key: c.key, name: c.name, hostname: `${labels.get(c.id)}.${domain}`}] : []))
-      return {hosts, problems: await hostnameProblems(hosts.map((h) => h.hostname), {zone, server: place})}
+      const hosts = comps.flatMap((c) => {
+        const l = labels.get(c.id)
+        return l ? labelHosts(l, domain).map((hostname) => ({key: c.key, name: c.name, hostname})) : []
+      })
+      return {hosts, ...(await hostnameProblems(hosts.map((h) => h.hostname), {zone, server: place}))}
     }),
 
   /**
@@ -453,8 +464,10 @@ export const deploymentsRouter = router({
       z.object({
         appId: z.string().uuid(),
         codename: Codename,
-        /** Its hostnames' main name (shop → shop.fellaguy.in, shop-api.fellaguy.in). Default: the codename. */
-        mainName: z.string().regex(LABEL).optional(),
+        /** Its hostnames' main name (shop → shop.fellaguy.in, shop-api.fellaguy.in; @ → fellaguy.in). Default: the codename. */
+        mainName: z.string().refine(isMainName, 'a DNS label, or @').optional(),
+        /** Take over names that only nginx or their own A/AAAA/CNAME records hold (see deploy/hostnames.ts). */
+        takeOver: z.boolean().default(false),
         /** What the deployment is called on the dashboard ("NTac test"). */
         displayName: z.string().trim().min(1).max(100),
         serverId: z.string().uuid(),
@@ -521,14 +534,15 @@ export const deploymentsRouter = router({
       const databaseName = needsDb ? appDatabaseName(app.key, input.codename) : null
       const mainName = input.mainName ?? input.codename
       const domain = await appDomain(server, zone.domain)
+      if (mainName === APEX && domain !== zone.domain) throw new TRPCError({code: 'BAD_REQUEST', message: `@ is only for the base zone (${zone.domain})`})
       const labels = appLabels(mainName, chosen.map((c) => c.comp))
-      const hosts = new Map(chosen.map((c) => [c.comp.id, labels.get(c.comp.id) ? [`${labels.get(c.comp.id)}.${domain}`] : []]))
-      await assertHostnamesFit([...hosts.values()].flat(), {zone, server})
+      const hosts = new Map(chosen.map((c) => [c.comp.id, labels.get(c.comp.id) ? labelHosts(labels.get(c.comp.id)!, domain) : []]))
+      const takeOver = await assertHostnamesFit([...hosts.values()].flat(), {zone, server}, input.takeOver)
       const deploymentId = await db.transaction(async (tx) => {
         const clientId = (await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName}).returning({id: schema.clients.id}))[0]!.id
         const [dep] = await tx
           .insert(schema.deployments)
-          .values({clientId, appId: app.id, serverId: server.id, dbClusterId: clusterId, databaseName, mainName, status: 'provisioning'})
+          .values({clientId, appId: app.id, serverId: server.id, dbClusterId: clusterId, databaseName, mainName, takeOver, status: 'provisioning'})
           .returning({id: schema.deployments.id})
         for (const c of chosen)
           await tx.insert(schema.deploymentComponents).values({
@@ -546,7 +560,7 @@ export const deploymentsRouter = router({
         {serverId: server.id, deploymentId, kind: 'provision', args: {}, requestedBy: ctx.user.label},
         (job) => provisionApp(job, deploymentId, versions, ctx.user.label),
       )
-      await audit(ctx.user, 'app.deploy', `deployment:${deploymentId}`, {app: app.key, codename: input.codename, server: server.name, versions}, ctx.ip)
+      await audit(ctx.user, 'app.deploy', `deployment:${deploymentId}`, {app: app.key, codename: input.codename, server: server.name, versions, takeOver}, ctx.ip)
       return {deploymentId, taskId: r.taskId, app: app.key}
     }),
 

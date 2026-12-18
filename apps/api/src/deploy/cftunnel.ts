@@ -12,6 +12,7 @@ import {compareVersions} from '../agent/release.ts'
 import {vecAppId} from '../apps.ts'
 import {type Job, JobError} from './jobs.ts'
 import {LOCAL_CADDY_PORT} from './tunnels.ts'
+import {inZone, recordTarget, relativeName} from './hostnameLabels.ts'
 import {dnsJobError} from './deployments.ts'
 
 export const CF_TUNNEL_AGENT_SINCE = '0.35.1'
@@ -73,7 +74,13 @@ export async function serverAppHostnames(serverId: string, zoneDomain: string) {
     .from(schema.deploymentComponents)
     .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
     .where(and(eq(schema.deployments.serverId, serverId), ne(schema.deployments.appId, await vecAppId())))
-  return [...new Set(rows.flatMap((r) => r.hostnames).filter((h) => h.endsWith('.' + zoneDomain)))].sort()
+  return [...new Set(rows.flatMap((r) => r.hostnames).filter((h) => inZone(h, zoneDomain)))].sort()
+}
+
+/** Hostnames deployments on a server were allowed to take over (their existing records replaced, see hostnames.ts). */
+async function serverTakeOvers(serverId: string) {
+  const rows = await db.select({takeOver: schema.deployments.takeOver}).from(schema.deployments).where(eq(schema.deployments.serverId, serverId))
+  return new Set(rows.flatMap((r) => r.takeOver))
 }
 
 const slug = (s: string) =>
@@ -104,8 +111,9 @@ async function serverTunnel(job: Job, server: {id: string; name: string}, provid
 
 /**
  * Publishes every app hostname of a server through its Cloudflare Tunnel: the ingress rules, a proxied CNAME per
- * hostname (an existing record of another kind is left alone and fails the step), CNAMEs of hostnames no longer there
- * taken off, then cloudflared on the machine. No hostnames left: cloudflared is stopped; the tunnel stays.
+ * hostname, CNAMEs of hostnames no longer there taken off, then cloudflared on the machine. An existing A/AAAA/CNAME
+ * record is replaced only for a name its deployment was allowed to take over (and nothing points at it); otherwise it
+ * is left alone and fails the step. No hostnames left: cloudflared is stopped; the tunnel stays.
  */
 export async function applyCloudflareTunnel(job: Job, serverId: string) {
   const [server] = await db.select().from(schema.servers).where(eq(schema.servers.id, serverId))
@@ -132,7 +140,8 @@ export async function applyCloudflareTunnel(job: Job, serverId: string) {
 
   const dns = await zoneDns(zone)
   const records = await dns.records(zone.domain).catch(dnsJobError)
-  const rel = (h: string) => h.slice(0, -(zone.domain.length + 1))
+  const rel = (h: string) => relativeName(h, zone.domain)
+  const takeOvers = await serverTakeOvers(serverId)
   for (const h of hosts) {
     const same = records.filter((r) => r.name === rel(h) && ['A', 'AAAA', 'CNAME'].includes(r.type))
     const ours = same.length === 1 && same[0]!.type === 'CNAME' && same[0]!.data === target ? same[0]! : null
@@ -140,13 +149,21 @@ export async function applyCloudflareTunnel(job: Job, serverId: string) {
       if (!ours.proxied) await dns.update(zone.domain, ours.id, {proxied: true}).catch(dnsJobError)
       continue
     }
-    if (same.length) throw new JobError(`DNS ${h} already points to ${same.map((r) => `${r.type} ${r.data}`).join(', ')}; not changing it`)
+    if (same.length) {
+      const was = same.map((r) => `${r.type} ${r.data}${r.proxied ? ' (proxied)' : ''}`).join(', ')
+      const pointing = records.filter((r) => recordTarget(r) === h)
+      if (!takeOvers.has(h) || pointing.length)
+        throw new JobError(`DNS ${h} already points to ${was}${pointing.length ? `, and ${pointing.map((r) => `${r.type} ${r.name}`).join(', ')} points at it` : ''}; not changing it`)
+      // Taken over: the old records go (logged, to put back by hand if wanted), then the tunnel's CNAME.
+      for (const r of same) await dns.remove(zone.domain, r.id).catch(dnsJobError)
+      await job.log(`Took over ${h}: removed its DNS ${was}`)
+    }
     await dns.create(zone.domain, {type: 'CNAME', name: rel(h), data: target, ttl: 1, proxied: true}).catch((e) => {
       throw e instanceof DnsPermissionError ? new JobError(e.message) : e
     })
     await job.log(`Created DNS ${h} → tunnel`)
   }
-  for (const h of row.hostnames.filter((h) => !hosts.includes(h) && h.endsWith('.' + zone.domain))) {
+  for (const h of row.hostnames.filter((h) => !hosts.includes(h) && inZone(h, zone.domain))) {
     for (const r of records.filter((r) => r.name === rel(h) && r.type === 'CNAME' && r.data === target)) {
       await dns.remove(zone.domain, r.id).catch(dnsJobError)
       await job.log(`Deleted DNS ${h}`)

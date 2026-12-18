@@ -127,7 +127,17 @@ const nameCheck = useQuery({
     trpc.deployments.checkName.query({appId: form.appId, mainName: checkedName.value, serverId: form.serverId || null, components: chosen.value.map((c) => c.key)}),
   enabled: computed(() => open.value && !!form.appId && !!checkedName.value && chosen.value.length > 0),
 })
-const nameFits = computed(() => checkedName.value === mainName.value && !nameCheck.isFetching.value && nameCheck.data.value?.problems.length === 0)
+// Names only held by nginx or their own DNS records can be taken over, once the box is ticked.
+const takeOver = ref(false)
+const takeOverNames = computed(() => nameCheck.data.value?.takeOver ?? [])
+watch(checkedName, () => (takeOver.value = false))
+const nameFits = computed(
+  () =>
+    checkedName.value === mainName.value &&
+    !nameCheck.isFetching.value &&
+    nameCheck.data.value?.problems.length === 0 &&
+    (!takeOverNames.value.length || takeOver.value),
+)
 
 const canSubmit = computed(
   () =>
@@ -150,6 +160,7 @@ const create = useMutation({
       appId: form.appId,
       codename: codename.value,
       mainName: mainName.value,
+      takeOver: takeOverNames.value.length > 0 && takeOver.value,
       displayName: form.displayName.trim(),
       serverId: form.serverId,
       clusterId: needsDb.value && form.serverKind === 'droplet' ? form.clusterId : null,
@@ -201,7 +212,7 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
           </Field>
         </div>
         <div class="space-y-1.5">
-          <Field label="Main name" hint="Its web address: the first web component gets <name>.<zone>, the others <name>-<prefix>.<zone>.">
+          <Field label="Main name" hint="Its web address: the first web component gets <name>.<zone>, the others <name>-<prefix>.<zone>. @ is the zone itself (and www).">
             <Input v-model="form.mainName" mono placeholder="shop" @input="mainEdited = true" />
           </Field>
           <ul v-if="nameCheck.data.value?.hosts.length" class="space-y-0.5 text-xs">
@@ -213,7 +224,17 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
           <ul v-else-if="nameCheck.data.value?.problems.length" class="space-y-0.5 text-xs text-bad">
             <li v-for="p in nameCheck.data.value.problems" :key="p">{{ p }}</li>
           </ul>
-          <p v-else-if="nameFits" class="flex items-center gap-1 text-xs text-ok"><Check class="size-3.5" />Fits: free in DNS and not used by another deployment.</p>
+          <div v-else-if="takeOverNames.length" class="space-y-1.5 rounded-md border border-warn/40 bg-warn/8 p-2.5 text-xs">
+            <p>In use today, and can be taken over:</p>
+            <ul class="space-y-0.5">
+              <li v-for="t in takeOverNames" :key="t.hostname"><span class="font-mono">{{ t.hostname }}</span> is {{ t.now.join(' and ') }}</li>
+            </ul>
+            <label class="flex items-start gap-2">
+              <input v-model="takeOver" type="checkbox" class="mt-0.5" />
+              <span>Take them over: the deploy replaces their DNS records with this server's tunnel (the old records are in the task's log). nginx keeps its site but stops getting their traffic.</span>
+            </label>
+          </div>
+          <p v-if="nameFits && !takeOverNames.length" class="flex items-center gap-1 text-xs text-ok"><Check class="size-3.5" />Fits: free in DNS and not used by another deployment.</p>
           <p v-else-if="nameCheck.error.value" class="text-xs text-bad">{{ errorMessage(nameCheck.error.value) }}</p>
         </div>
 

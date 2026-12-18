@@ -212,6 +212,14 @@ export const deployments = pgTable(
     databaseName: text('database_name'),
     /** An app deployment's main name: its hostnames are <main>.<zone> and <main>-<prefix>.<zone>. Null: VEC, or older. */
     mainName: text('main_name'),
+    /**
+     * Hostnames the user agreed to take over when deploying (see deploy/hostnames.ts): their existing A/AAAA/CNAME
+     * records are replaced by the tunnel's. Any other name with records of its own is never changed.
+     */
+    takeOver: text('take_over')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     status: deploymentStatus('status').notNull().default('legacy'),
     pinned: boolean('pinned').notNull().default(false),
     /** The rollout wave this client goes in. Null: from its codename (test and demo clients first). */
