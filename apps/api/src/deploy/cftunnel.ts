@@ -15,7 +15,8 @@ import {LOCAL_CADDY_PORT} from './tunnels.ts'
 import {dnsJobError} from './deployments.ts'
 
 export const CF_TUNNEL_AGENT_SINCE = '0.35.1'
-const SERVICE = `http://127.0.0.1:${LOCAL_CADDY_PORT}`
+// A function, not a constant: tunnels.ts may still be loading when this module is (an import cycle through jobs).
+const service = () => `http://127.0.0.1:${LOCAL_CADDY_PORT}`
 const TUNNEL_PERMISSION = 'Account → Cloudflare Tunnel → Edit'
 export const tunnelTarget = (tunnelId: string) => `${tunnelId}.cfargotunnel.com`
 
@@ -125,7 +126,7 @@ export async function applyCloudflareTunnel(job: Job, serverId: string) {
   const hosts = await serverAppHostnames(serverId, zone.domain)
 
   await cloudflareWrite
-    .setTunnelIngress(token, row.accountId, row.tunnelId, [...hosts.map((hostname) => ({hostname, service: SERVICE})), {service: 'http_status:404'}])
+    .setTunnelIngress(token, row.accountId, row.tunnelId, [...hosts.map((hostname) => ({hostname, service: service()})), {service: 'http_status:404'}])
     .catch(tunnelError)
   await job.log(hosts.length ? `Tunnel ${row.name}: ${hosts.join(', ')} → local Caddy` : `Tunnel ${row.name}: no hostnames`)
 

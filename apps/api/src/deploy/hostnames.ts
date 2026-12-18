@@ -52,6 +52,19 @@ export async function hostnameProblems(
     else if (aliases.some((a) => a.hostname === h)) problems.push(`${h} is already a custom domain of another deployment`)
   }
 
+  // Sites a server already serves itself (nginx, as its agent reports). They may have no DNS record of their own (a
+  // wildcard record covers them), so the DNS check below wouldn't see them, and publishing the name would take it over.
+  const servers = await db.select({name: schema.servers.name, inventory: schema.servers.inventory}).from(schema.servers)
+  for (const h of hosts) {
+    for (const s of servers) {
+      const site = (s.inventory?.nginx ?? []).find((n) => n.serverNames.includes(h))
+      if (site) {
+        problems.push(`${h} is already served by nginx on ${s.name} (${site.file})`)
+        break
+      }
+    }
+  }
+
   // DNS: a record of any type with that name already in the zone.
   const inZone = hosts.filter((h) => h.endsWith('.' + opts.zone.domain))
   if (inZone.length) {
