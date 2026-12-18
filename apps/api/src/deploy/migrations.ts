@@ -13,8 +13,7 @@ import {and, eq, inArray} from 'drizzle-orm'
 import type {Inventory} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import type {MigrationSetting} from '../db/schema.ts'
-import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'
-import {providerToken} from '../routers/providers.ts'
+import {zoneDns} from '../providers/dns.ts'
 import {startOldSearch} from './oldSearch.ts'
 import {type Job, JobError} from './jobs.ts'
 import {
@@ -22,6 +21,7 @@ import {
   baseZone,
   deployComponent,
   deploymentEnv,
+  dnsJobError,
   ensureDns,
   loadDeployment,
   removeDeployment,
@@ -229,8 +229,8 @@ export async function pointDns(
   change: {from: string | null; to: string | null; ttl: number; strict?: boolean; create?: boolean},
 ) {
   const zone = await baseZone()
-  const {token} = await providerToken(zone.providerId)
-  const records = await digitalocean.records(token, zone.domain)
+  const dns = await zoneDns(zone)
+  const records = await dns.records(zone.domain).catch(dnsJobError)
   const manual: DnsChange[] = []
   for (const host of hosts) {
     if (!host.endsWith('.' + zone.domain)) {
@@ -240,17 +240,17 @@ export async function pointDns(
     const name = host.slice(0, -(zone.domain.length + 1))
     const matching = records.filter((r) => r.name === name && r.type === 'A' && (!change.from || r.data === change.from))
     if (!matching.length && change.create && change.to && !records.some((r) => r.name === name)) {
-      await digitaloceanWrite.createRecord(token, zone.domain, {type: 'A', name, data: change.to, ttl: change.ttl})
+      await dns.create(zone.domain, {type: 'A', name, data: change.to, ttl: change.ttl}).catch(dnsJobError)
       await job.log(`Created DNS ${host} → ${change.to} (TTL ${change.ttl}s)`)
       continue
     }
     if (!matching.length) {
-      if (change.strict) throw new JobError(`${host} has no A record pointing at ${change.from}, so its DNS can't be moved; check it in DigitalOcean`)
+      if (change.strict) throw new JobError(`${host} has no A record pointing at ${change.from}, so its DNS can't be moved; check it in the DNS provider`)
       await job.log(`! No A record for ${host}${change.from ? ` pointing at ${change.from}` : ''}; left alone`)
       continue
     }
     for (const r of matching) {
-      await digitaloceanWrite.updateRecord(token, zone.domain, r.id, {...(change.to ? {data: change.to} : {}), ttl: change.ttl})
+      await dns.update(zone.domain, r.id, {...(change.to ? {data: change.to} : {}), ttl: change.ttl}).catch(dnsJobError)
       await job.log(change.to ? `DNS ${host} → ${change.to} (TTL ${change.ttl}s)` : `DNS ${host}: TTL now ${change.ttl}s`)
     }
   }
@@ -259,13 +259,13 @@ export async function pointDns(
 
 async function removeDns(job: Job, hosts: string[], ip: string) {
   const zone = await baseZone()
-  const {token} = await providerToken(zone.providerId)
-  const records = await digitalocean.records(token, zone.domain)
+  const dns = await zoneDns(zone)
+  const records = await dns.records(zone.domain).catch(dnsJobError)
   for (const host of hosts) {
     if (!host.endsWith('.' + zone.domain)) continue
     const name = host.slice(0, -(zone.domain.length + 1))
     for (const r of records.filter((r) => r.name === name && r.type === 'A' && r.data === ip)) {
-      await digitaloceanWrite.deleteRecord(token, zone.domain, r.id)
+      await dns.remove(zone.domain, r.id).catch(dnsJobError)
       await job.log(`Deleted DNS ${host}`)
     }
   }

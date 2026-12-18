@@ -4,19 +4,17 @@ import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
-import {digitalocean} from '../providers/digitalocean.ts'
-import {providerToken} from './providers.ts'
+import {dnsFor} from '../providers/dns.ts'
 import {discover, type DnsRecord} from '../discovery.ts'
 
-// Zone records change rarely; cache them briefly so page loads don't hit the DO API every time.
+// Zone records change rarely; cache them briefly so page loads don't hit the provider's API every time.
 const cache = new Map<string, {at: number; records: DnsRecord[]}>()
 const CACHE_MS = 60_000
 
 async function zoneRecords(domain: string, providerId: string, fresh: boolean) {
   const hit = cache.get(domain)
   if (hit && !fresh && Date.now() - hit.at < CACHE_MS) return hit
-  const {token} = await providerToken(providerId)
-  const records = (await digitalocean.records(token, domain)).map((r) => ({type: r.type, name: r.name, data: r.data}))
+  const records = (await (await dnsFor(providerId)).records(domain)).map((r) => ({type: r.type, name: r.name, data: r.data}))
   const entry = {at: Date.now(), records}
   cache.set(domain, entry)
   return entry
@@ -45,9 +43,8 @@ export const dnsRouter = router({
         const [existing] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
         if (existing) throw new TRPCError({code: 'CONFLICT', message: `${existing.domain} is already the base zone`})
       }
-      const {token} = await providerToken(input.providerId)
-      const zones = await digitalocean.domains(token)
-      if (!zones.some((z) => z.name === domain))
+      const zones = await (await dnsFor(input.providerId)).zones()
+      if (!zones.includes(domain))
         throw new TRPCError({code: 'BAD_REQUEST', message: `${domain} isn't a zone in that provider account`})
       const [row] = await db.insert(schema.dnsZones).values({...input, domain}).returning({id: schema.dnsZones.id})
       await audit(ctx.user, 'dns.zone_add', `zone:${row!.id}`, {domain, role: input.role}, ctx.ip)

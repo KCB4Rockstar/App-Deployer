@@ -23,9 +23,9 @@ import type {CommandArgs, HostFacts, Heartbeat, Inventory} from '@deployer/share
 const id = () => uuid('id').primaryKey().defaultRandom()
 const createdAt = () => timestamp('created_at', {withTimezone: true}).notNull().defaultNow()
 
-export const providerKind = pgEnum('provider_kind', ['digitalocean', 'aws', 'manual'])
+export const providerKind = pgEnum('provider_kind', ['digitalocean', 'cloudflare', 'aws', 'manual'])
 
-/** A cloud or DNS account. `credentials_enc` holds the API token, encrypted. */
+/** A cloud or DNS account (DigitalOcean, or Cloudflare for DNS). `credentials_enc` holds the API token, encrypted. */
 export const providers = pgTable('providers', {
   id: id(),
   kind: providerKind('kind').notNull(),

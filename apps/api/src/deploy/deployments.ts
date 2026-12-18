@@ -8,6 +8,7 @@ import type {CommandArgs, DeploySpec} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret, encryptSecret} from '../crypto.ts'
 import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'
+import {DnsPermissionError, zoneDns} from '../providers/dns.ts'
 import {providerToken} from '../routers/providers.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
@@ -128,6 +129,11 @@ export const setStatus = (id: string, status: typeof schema.deployments.$inferSe
 
 // ---- provisioning: database, trusted sources, DNS
 
+/** A DNS token that isn't allowed to do something: the job fails with what to do about it. */
+export const dnsJobError = (e: unknown): never => {
+  throw e instanceof DnsPermissionError ? new JobError(e.message) : e
+}
+
 /** Turns a 403 from DigitalOcean (a token without write scope) into a message that says what to do. */
 const forbidden = (message: string) => (e: Error) => {
   throw / 403 /.test(e.message) ? new JobError(message) : e
@@ -213,8 +219,8 @@ export async function clusterAccount(cluster: typeof schema.dbClusters.$inferSel
 
 export async function ensureDns(job: Job, hostnames: string[], ip: string) {
   const zone = await baseZone()
-  const {token} = await providerToken(zone.providerId)
-  const records = await digitalocean.records(token, zone.domain)
+  const dns = await zoneDns(zone)
+  const records = await dns.records(zone.domain).catch(dnsJobError)
   for (const host of hostnames) {
     if (!host.endsWith('.' + zone.domain)) {
       await job.log(`! ${host} isn't under ${zone.domain}; add its DNS record yourself (A → ${ip})`)
@@ -229,9 +235,10 @@ export async function ensureDns(job: Job, hostnames: string[], ip: string) {
     if (same.length) {
       throw new JobError(`DNS ${host} already points to ${same.map((r) => `${r.type} ${r.data}`).join(', ')}; not changing it`)
     }
-    await digitaloceanWrite.createRecord(token, zone.domain, {type: 'A', name, data: ip, ttl: 300}).catch(forbidden(
-      `The DigitalOcean token can't create DNS records. Replace it in Settings → Providers & DNS with one that has domain write access, or add ${host} → ${ip} yourself, then run setup again.`,
-    ))
+    // DNS only (not proxied on Cloudflare): the server's Caddy gets its certificate over HTTP-01.
+    await dns.create(zone.domain, {type: 'A', name, data: ip, ttl: 300}).catch((e) => {
+      throw e instanceof DnsPermissionError ? new JobError(`${e.message} Or add ${host} → ${ip} yourself, then run setup again.`) : e
+    })
     await job.log(`Created DNS ${host} → ${ip}`)
   }
 }
@@ -495,8 +502,8 @@ export async function removeComponent(job: Job, deploymentId: string, componentK
   if (d.server.publicIp) {
     await job.log(`\n### DNS`)
     const zone = await baseZone()
-    const {token} = await providerToken(zone.providerId)
-    const records = await digitalocean.records(token, zone.domain)
+    const dns = await zoneDns(zone)
+    const records = await dns.records(zone.domain).catch(dnsJobError)
     for (const host of c.link.hostnames) {
       if (!host.endsWith('.' + zone.domain)) {
         await job.log(`${host} isn't in ${zone.domain}; remove its DNS record where it's managed`)
@@ -504,7 +511,7 @@ export async function removeComponent(job: Job, deploymentId: string, componentK
       }
       const name = host.slice(0, -(zone.domain.length + 1))
       for (const r of records.filter((r) => r.name === name && r.type === 'A' && r.data === d.server.publicIp)) {
-        await digitaloceanWrite.deleteRecord(token, zone.domain, r.id)
+        await dns.remove(zone.domain, r.id).catch(dnsJobError)
         await job.log(`Deleted DNS ${host} → ${r.data}`)
       }
     }
@@ -543,13 +550,13 @@ export async function removeDeployment(job: Job, deploymentId: string, by: strin
 
   await job.log('\n### DNS')
   const zone = await baseZone()
-  const {token} = await providerToken(zone.providerId)
-  const records = await digitalocean.records(token, zone.domain)
+  const dns = await zoneDns(zone)
+  const records = await dns.records(zone.domain).catch(dnsJobError)
   for (const host of d.components.flatMap((c) => c.link.hostnames)) {
     if (!host.endsWith('.' + zone.domain)) continue
     const name = host.slice(0, -(zone.domain.length + 1))
     for (const r of records.filter((r) => r.name === name && r.type === 'A' && r.data === server.publicIp)) {
-      await digitaloceanWrite.deleteRecord(token, zone.domain, r.id)
+      await dns.remove(zone.domain, r.id).catch(dnsJobError)
       await job.log(`Deleted DNS ${host} → ${r.data}`)
     }
   }

@@ -6,13 +6,12 @@ import {and, eq, ne} from 'drizzle-orm'
 import type {DeploySpec} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
-import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'
-import {providerToken} from '../routers/providers.ts'
+import {zoneDns} from '../providers/dns.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
 import {ensureTenantDatabase, dropTenantDatabase} from './postgres.ts'
 import {backupDeployment} from './backups.ts'
-import {baseZone, deployComponent, ensureDns, loadDeployment, setDeploymentSetting, setStatus, allowServerOnCluster} from './deployments.ts'
+import {baseZone, deployComponent, dnsJobError, ensureDns, loadDeployment, setDeploymentSetting, setStatus, allowServerOnCluster} from './deployments.ts'
 import {localPort} from './dbmoves.ts'
 import {applyTunnelsInJob, nameClash, tunnelReady, tunnelSettings} from './tunnels.ts'
 import {disableLan, lanOn} from './lan.ts'
@@ -226,13 +225,13 @@ export async function removeAppDeployment(job: Job, deploymentId: string, by: st
   if (hosts.length && server.publicIp && server.kind !== 'local') {
     await job.log('\n### DNS')
     const zone = await baseZone()
-    const {token} = await providerToken(zone.providerId)
-    const records = await digitalocean.records(token, zone.domain)
+    const dns = await zoneDns(zone)
+    const records = await dns.records(zone.domain).catch(dnsJobError)
     for (const host of hosts) {
       if (!host.endsWith('.' + zone.domain)) continue
       const name = host.slice(0, -(zone.domain.length + 1))
       for (const r of records.filter((r) => r.name === name && r.type === 'A' && r.data === server.publicIp)) {
-        await digitaloceanWrite.deleteRecord(token, zone.domain, r.id)
+        await dns.remove(zone.domain, r.id).catch(dnsJobError)
         await job.log(`Deleted DNS ${host} → ${r.data}`)
       }
     }

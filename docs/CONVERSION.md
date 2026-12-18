@@ -79,19 +79,28 @@ Record the answers in "Decisions made" at the bottom.
   `/etc/nginx/vec-disabled`, discovery and migrations (and their tests) that talk about `varion.one`. Old migrations
   0002/0003 set Varion image names, which does nothing on a fresh database.
 
-### 2. Cloudflare provider (DNS)
-DNS today: `dns_zones` (role `base` = varion.one, `custom` = a client's domain) written through the DO DNS API in
-`apps/api/src/providers/digitalocean.ts` and `routers/dns.ts`. `deploy/domains.ts` and `helpers.ts` already detect
-Cloudflare's proxy.
-- [ ] `provider_kind` enum: add `cloudflare` (keep `digitalocean`, `aws`, `manual`). New migration.
-- [ ] `providers/cloudflare.ts`: API token. Needs Zone:DNS:Edit, plus Account:Cloudflare Tunnel:Edit for decision 1,
-      plus R2 for decision 4. List zones, then list, create, update and delete records.
-- [ ] A small DNS interface that both `digitalocean` and `cloudflare` implement. `routers/dns.ts` and deployment
-      record creation go through it, picked by the zone's provider.
-- [ ] Per record, choose proxied (orange cloud) or DNS only. Records pointing at a tunnel are CNAMEs and proxied.
-      For A records, Caddy's HTTP-01 certificates need DNS only, or Caddy switches to DNS-01 with the Cloudflare
-      plugin.
-- [ ] Settings → Providers: add a Cloudflare account and pick my domain as the base zone.
+### 2. Cloudflare provider (DNS) — done 2026-12-18 (not yet tried against the real API)
+DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS API from eight places.
+`deploy/domains.ts` and `helpers.ts` already detect Cloudflare's proxy.
+- [x] `provider_kind` enum: `cloudflare` added (migration `0038_cloudflare_provider`).
+- [x] `providers/cloudflare.ts`: zones (looked up by name, ids cached per token hash) and DNS records (list, create,
+      update, delete). The token needs Zone → Zone → Read and Zone → DNS → Edit for now; Tunnel (step 3) and R2
+      (step 6) permissions get added to the same token later.
+- [x] DNS interface `providers/dnsProviders.ts` (`DnsProvider`: zones, records, create, update, remove; records
+      relative to the zone, `@` for the apex, `proxied` null on DO) with DigitalOcean and Cloudflare implementations,
+      unit-tested against a stubbed Cloudflare API. `providers/dns.ts` `dnsFor(providerId)` / `zoneDns(zone)` picks one
+      by the account's kind. `routers/dns.ts`, `ensureDns`, component and deployment removal, app removal and
+      `pointDns` / `removeDns` all go through it. A token without permission fails with `DnsPermissionError`, which
+      names the permission to add.
+- [x] Proxied or DNS only per record: `NewDnsRecord.proxied` (Cloudflare only; proxied records get TTL "auto", other
+      TTLs are at least 60 s). A records for public servers are created DNS only, so Caddy's HTTP-01 keeps working.
+      Tunnel CNAMEs (step 3) will be created proxied. No UI toggle: the kind of record decides.
+- [x] Settings → Providers: Add Cloudflare account (with the token permissions to give it), Test lists the zones it
+      sees, Replace token works for Cloudflare and DigitalOcean, the Add zone form pre-fills the account's one zone.
+      `providerToken()` is now DigitalOcean-only (droplets, clusters, monitoring) and says so for other kinds;
+      removing an account only moves servers and clusters to an account of the same kind.
+- [ ] Try it: add the Cloudflare account with a real token and `fellaguy.in` as the base zone (needs the dashboard
+      running, see "Bringing up the dashboard").
 
 ### 3. Tunnel for the Ubuntu server (after decision 1)
 - [ ] Cloudflare Tunnel: new tunnel kind next to frp, in the `tunnels` table and `deploy/tunnels.ts`. API: create

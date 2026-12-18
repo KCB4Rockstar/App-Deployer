@@ -17,8 +17,19 @@ const zones = useQuery({queryKey: ['dns.zones'], queryFn: () => trpc.dns.zones.q
 
 // ---- providers
 const addingProvider = ref(false)
-const pForm = ref({name: '', token: ''})
-watch(addingProvider, (v) => v && (pForm.value = {name: providers.data.value?.length ? '' : 'DigitalOcean', token: ''}))
+type TokenKind = 'cloudflare' | 'digitalocean'
+const KIND_LABEL: Record<string, string> = {cloudflare: 'Cloudflare', digitalocean: 'DigitalOcean', aws: 'AWS', manual: 'Manual'}
+const pForm = ref({kind: 'cloudflare' as TokenKind, name: '', token: ''})
+function startAdding(kind: TokenKind) {
+  const taken = (providers.data.value ?? []).some((p) => p.kind === kind)
+  pForm.value = {kind, name: taken ? '' : KIND_LABEL[kind]!, token: ''}
+  addingProvider.value = true
+}
+/** What a Cloudflare token needs (My Profile → API Tokens → Create Token → Custom token). Tunnel and R2 come later. */
+const CF_PERMISSIONS = [
+  {perm: 'Zone → Zone → Read', for: 'Lists your zones and finds each one by name'},
+  {perm: 'Zone → DNS → Edit', for: 'Lists, creates and removes DNS records'},
+]
 /**
  * The custom scopes a token needs (DigitalOcean → API → Generate New Token → Custom Scopes). DigitalOcean adds what
  * each one depends on (regions, sizes and actions read for the database ones) when it's ticked.
@@ -42,13 +53,13 @@ const rename = useMutation({
   },
 })
 const createProvider = useMutation({
-  mutationFn: () => trpc.providers.create.mutate({kind: 'digitalocean', name: pForm.value.name.trim(), token: pForm.value.token.trim()}),
+  mutationFn: () => trpc.providers.create.mutate({kind: pForm.value.kind, name: pForm.value.name.trim(), token: pForm.value.token.trim()}),
   onSuccess: () => {
     addingProvider.value = false
     qc.invalidateQueries({queryKey: ['providers.list']})
   },
 })
-const replacing = ref<{id: string; name: string; token: string} | null>(null)
+const replacing = ref<{id: string; name: string; kind: string; token: string} | null>(null)
 const setToken = useMutation({
   mutationFn: () => trpc.providers.setToken.mutate({id: replacing.value!.id, token: replacing.value!.token.trim()}),
   onSuccess: () => {
@@ -57,7 +68,7 @@ const setToken = useMutation({
   },
 })
 // ---- remove (moving what uses the account to another one)
-const removingProvider = ref<{id: string; name: string} | null>(null)
+const removingProvider = ref<{id: string; name: string; kind: string} | null>(null)
 const moveTo = ref('')
 const removeOpen = computed({get: () => !!removingProvider.value, set: (v) => !v && (removingProvider.value = null)})
 const others = computed(() => (providers.data.value ?? []).filter((p) => p.id !== removingProvider.value?.id))
@@ -81,7 +92,8 @@ const removeProvider = useMutation({
 const testResult = ref<Record<string, string>>({})
 const testProvider = useMutation({
   mutationFn: (id: string) => trpc.providers.test.mutate({id}),
-  onSuccess: (r, id) => (testResult.value[id] = `OK: ${r.email}${r.team ? ` (${r.team})` : ''}`),
+  onSuccess: (r, id) =>
+    (testResult.value[id] = r.zones ? `OK: zones ${r.zones.join(', ') || '(none)'}` : `OK: ${r.email}${r.team ? ` (${r.team})` : ''}`),
   onError: (e, id) => (testResult.value[id] = errorMessage(e)),
 })
 
@@ -99,6 +111,14 @@ const domains = useQuery({
   queryFn: () => trpc.providers.domains.query({id: zForm.value.providerId}),
   enabled: computed(() => addingZone.value && !!zForm.value.providerId),
 })
+// Pre-fills the domain when the account has exactly one zone not added yet.
+watch(
+  () => domains.data.value,
+  (list) => {
+    const free = (list ?? []).filter((d) => !(zones.data.value ?? []).some((z) => z.domain === d))
+    if (!zForm.value.domain && free.length === 1) zForm.value.domain = free[0]!
+  },
+)
 const addZone = useMutation({
   mutationFn: () => trpc.dns.addZone.mutate(zForm.value),
   onSuccess: () => {
@@ -117,23 +137,26 @@ const removeZone = useMutation({
   <div class="space-y-6">
     <Card
       title="Provider accounts"
-      description="API tokens are encrypted at rest. Creating clients needs a token that can also write: database (to add a server to a cluster's trusted sources) and domain (to create and delete DNS records)."
+      description="API tokens are encrypted at rest. Cloudflare manages DNS for your domain. DigitalOcean is optional: droplets, managed databases and DNS zones hosted there."
     >
-      <template #actions><Button size="sm" @click="addingProvider = true"><Plus class="size-4" />Add DigitalOcean account</Button></template>
-      <Empty v-if="providers.data.value?.length === 0" title="No accounts yet" body="Add one with Add DigitalOcean account; it lists the token scopes to pick." />
+      <template #actions>
+        <Button size="sm" @click="startAdding('cloudflare')"><Plus class="size-4" />Add Cloudflare account</Button>
+        <Button size="sm" variant="secondary" @click="startAdding('digitalocean')"><Plus class="size-4" />Add DigitalOcean account</Button>
+      </template>
+      <Empty v-if="providers.data.value?.length === 0" title="No accounts yet" body="Add your Cloudflare account to manage your domain's DNS. The form says which token permissions to give it." />
       <ul v-else class="divide-y divide-border">
         <li v-for="p in providers.data.value" :key="p.id" class="flex items-center gap-3 py-2">
           <span class="font-medium">{{ p.name }}</span>
-          <Badge>{{ p.kind }}</Badge>
+          <Badge>{{ KIND_LABEL[p.kind] ?? p.kind }}</Badge>
           <span v-if="testResult[p.id]" class="text-xs text-fg-muted">{{ testResult[p.id] }}</span>
           <Button size="sm" variant="secondary" class="ml-auto" :loading="testProvider.isPending.value && testProvider.variables.value === p.id" @click="testProvider.mutate(p.id)">Test</Button>
           <Button size="sm" variant="secondary" @click="(renaming = {id: p.id, name: p.name}), (replacing = null)">Rename</Button>
-          <Button v-if="p.kind === 'digitalocean'" size="sm" variant="secondary" @click="(replacing = {id: p.id, name: p.name, token: ''}), (renaming = null)">Replace token</Button>
-          <Button size="sm" variant="ghost" @click="removingProvider = {id: p.id, name: p.name}">Remove</Button>
+          <Button v-if="p.kind !== 'manual'" size="sm" variant="secondary" @click="(replacing = {id: p.id, name: p.name, kind: p.kind, token: ''}), (renaming = null)">Replace token</Button>
+          <Button size="sm" variant="ghost" @click="removingProvider = {id: p.id, name: p.name, kind: p.kind}">Remove</Button>
         </li>
       </ul>
       <form v-if="renaming" class="mt-3 grid max-w-xl gap-3 border-t border-border pt-3" @submit.prevent="rename.mutate()">
-        <Field label="Name" hint="Only how it's shown here; nothing in DigitalOcean changes.">
+        <Field label="Name" hint="Only how it's shown here; nothing changes at the provider.">
           <Input v-model="renaming.name" />
         </Field>
         <div class="flex gap-2">
@@ -143,12 +166,15 @@ const removeZone = useMutation({
         <p v-if="rename.error.value" class="text-sm text-bad">{{ errorMessage(rename.error.value) }}</p>
       </form>
       <form v-if="replacing" class="mt-3 grid max-w-xl gap-3 border-t border-border pt-3" @submit.prevent="setToken.mutate()">
-        <Field :label="`New API token for ${replacing.name}`" hint="Checked with DigitalOcean before it replaces the old one.">
+        <Field :label="`New API token for ${replacing.name}`" :hint="`Checked with ${KIND_LABEL[replacing.kind]} before it replaces the old one.`">
           <Input v-model="replacing.token" type="password" autocomplete="new-password" mono />
         </Field>
         <details class="text-xs text-fg-muted">
-          <summary class="cursor-pointer">Scopes the token needs</summary>
-          <ul class="mt-2 space-y-0.5">
+          <summary class="cursor-pointer">{{ replacing.kind === 'cloudflare' ? 'Permissions' : 'Scopes' }} the token needs</summary>
+          <ul v-if="replacing.kind === 'cloudflare'" class="mt-2 space-y-0.5">
+            <li v-for="s in CF_PERMISSIONS" :key="s.perm"><span class="font-mono text-fg">{{ s.perm }}</span> · {{ s.for }}</li>
+          </ul>
+          <ul v-else class="mt-2 space-y-0.5">
             <li v-for="s in SCOPES" :key="s.scope"><span class="font-mono text-fg">{{ s.scope }}</span> · {{ s.for }}</li>
           </ul>
         </details>
@@ -162,7 +188,7 @@ const removeZone = useMutation({
 
     <Card
       title="DNS zones"
-      description="The base zone (your main domain) is where every deployment gets its hostnames. Add a client's own domain as a custom zone when you manage it or have credentials for its provider; otherwise the dashboard will show the record to add by hand."
+      description="The base zone (your main domain) is where every deployment gets its hostnames. Add other domains you manage as custom zones; for a domain with no account here, the dashboard shows the record to add by hand."
     >
       <template #actions><Button size="sm" :disabled="!providers.data.value?.length" @click="addingZone = true"><Plus class="size-4" />Add zone</Button></template>
       <Empty v-if="zones.data.value?.length === 0" title="No zones yet" />
@@ -177,10 +203,21 @@ const removeZone = useMutation({
     </Card>
   </div>
 
-  <Modal v-model:open="addingProvider" title="Add a DigitalOcean account" wide>
+  <Modal v-model:open="addingProvider" :title="`Add a ${KIND_LABEL[pForm.kind]} account`" wide>
     <form class="space-y-4" @submit.prevent="createProvider.mutate()">
-      <Field label="Name" hint="How it's shown here, such as the account's or team's name. It can be renamed later."><Input v-model="pForm.name" placeholder="Personal" /></Field>
-      <div class="rounded-md border border-border bg-muted/40 p-3 text-sm">
+      <Field label="Name" hint="How it's shown here, such as the account's name. It can be renamed later."><Input v-model="pForm.name" placeholder="Personal" /></Field>
+      <div v-if="pForm.kind === 'cloudflare'" class="rounded-md border border-border bg-muted/40 p-3 text-sm">
+        <p class="font-medium">Making the token</p>
+        <p class="mt-1 text-fg-muted">
+          In Cloudflare: My Profile → API Tokens → Create Token → <b>Create Custom Token</b>. Give it these permissions, and under
+          Zone Resources pick <b>Include → Specific zone →</b> your domain (or all zones of the account).
+        </p>
+        <ul class="mt-2 space-y-0.5 text-xs">
+          <li v-for="s in CF_PERMISSIONS" :key="s.perm"><span class="font-mono">{{ s.perm }}</span> <span class="text-fg-muted">· {{ s.for }}</span></li>
+        </ul>
+        <p class="mt-2 text-xs text-fg-muted">Tunnels and R2 backups will need a few more permissions later; the token can be replaced then.</p>
+      </div>
+      <div v-else class="rounded-md border border-border bg-muted/40 p-3 text-sm">
         <p class="font-medium">Making the token</p>
         <p class="mt-1 text-fg-muted">
           In that DigitalOcean account (or team): API → Tokens → Generate New Token. Give it no expiry or a long one, pick
@@ -193,7 +230,7 @@ const removeZone = useMutation({
           Only listing things? The read scopes are enough; the dashboard then says what to add by hand in DigitalOcean. Full Access works too, but gives the dashboard more than it uses.
         </p>
       </div>
-      <Field label="API token" hint="It's checked with DigitalOcean before saving, and encrypted at rest."><Input v-model="pForm.token" type="password" mono autocomplete="off" /></Field>
+      <Field label="API token" :hint="`It's checked with ${KIND_LABEL[pForm.kind]} before saving, and encrypted at rest.`"><Input v-model="pForm.token" type="password" mono autocomplete="off" /></Field>
       <p v-if="createProvider.error.value" class="text-sm text-bad">{{ errorMessage(createProvider.error.value) }}</p>
       <div class="flex justify-end gap-2">
         <Button variant="secondary" @click="addingProvider = false">Cancel</Button>
@@ -206,7 +243,7 @@ const removeZone = useMutation({
     <form class="space-y-4" @submit.prevent="addZone.mutate()">
       <Field label="Account">
         <select v-model="zForm.providerId" class="h-9 w-full rounded-md border border-border bg-panel px-2 text-sm">
-          <option v-for="p in providers.data.value?.filter((x) => x.hasToken)" :key="p.id" :value="p.id">{{ p.name }}</option>
+          <option v-for="p in providers.data.value?.filter((x) => x.hasToken)" :key="p.id" :value="p.id">{{ p.name }} ({{ KIND_LABEL[p.kind] ?? p.kind }})</option>
         </select>
       </Field>
       <Field label="Domain" :hint="domains.data.value ? `Zones in this account: ${domains.data.value.join(', ') || 'none'}` : undefined">
@@ -215,7 +252,7 @@ const removeZone = useMutation({
       <Field label="Role">
         <select v-model="zForm.role" class="h-9 w-full rounded-md border border-border bg-panel px-2 text-sm">
           <option value="base" :disabled="hasBase">Base (deployment hostnames)</option>
-          <option value="custom">Custom (a client's own domain)</option>
+          <option value="custom">Custom (another domain)</option>
         </select>
       </Field>
       <p v-if="addZone.error.value" class="text-sm text-bad">{{ errorMessage(addZone.error.value) }}</p>
@@ -243,7 +280,7 @@ const removeZone = useMutation({
         <p v-if="!others.length" class="text-warn">Add the new account first, then remove this one.</p>
       </template>
       <p v-else class="text-fg-muted">Nothing uses this account.</p>
-      <p class="text-fg-muted">Only the dashboard's copy of the token is deleted. Revoke the token in DigitalOcean too.</p>
+      <p class="text-fg-muted">Only the dashboard's copy of the token is deleted. Revoke the token in {{ KIND_LABEL[removingProvider?.kind ?? ''] ?? 'the provider' }} too.</p>
       <div class="flex gap-2">
         <Button variant="danger" :disabled="inUse && !moveTo" :loading="removeProvider.isPending.value" @click="removeProvider.mutate()">Remove account</Button>
         <Button variant="ghost" @click="removingProvider = null">Cancel</Button>
