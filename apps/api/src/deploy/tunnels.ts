@@ -119,7 +119,7 @@ export async function applyTunnels(serverId: string, opts: {requestedBy: string}
 }
 
 /**
- * Hostnames of other apps' services on a server that sit right under the tunnel's domain (lpr-guesthouse.<domain>):
+ * Hostnames of other apps' services on a server that sit right under the tunnel's domain (<app>-<codename>.<domain>):
  * the tunnel publishes each to the local Caddy, which routes it by hostname like VEC's.
  */
 export async function appTunnelNames(serverId: string, domain: string) {

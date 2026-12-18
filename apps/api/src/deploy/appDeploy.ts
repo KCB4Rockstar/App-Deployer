@@ -1,4 +1,4 @@
-// Deployments of apps other than VEC (the License Plate Reader, say): their components are services and workers run
+// Deployments of apps (anything but VEC): their components are services and workers run
 // as each component's settings say (port, health path, folders, migrate command), with the deployment's own settings
 // as their environment. None of VEC's shared settings, search, report seeds or frontend config apply to them.
 import {randomBytes} from 'node:crypto'
@@ -25,7 +25,7 @@ type Component = Deployment['components'][number]
 
 export const isAppKind = (kind: string) => kind === 'service' || kind === 'worker'
 
-/** Database (and login) of an app's deployment: lpr_guesthouse for app lpr, client guesthouse. */
+/** Database (and login) of an app's deployment: <app key>_<codename>, e.g. ttrl_prod. */
 export const appDatabaseName = (appKey: string, codename: string) => `${appKey}_${codename}`.replace(/-/g, '_').slice(0, 63)
 
 /**

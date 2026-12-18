@@ -1,6 +1,5 @@
 // Creating, deploying and removing a client's deployment. Each runs as a job (see jobs.ts) on the deployment's
 // server, so its whole log is in one task.
-import {syncReportSeedsAfterDeploy} from './reportSeeds.ts'
 import {lanOn, lanOrigins} from './lan.ts'
 import {randomBytes} from 'node:crypto'
 import {and, eq, ne} from 'drizzle-orm'
@@ -348,7 +347,6 @@ export async function deployComponent(
     .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, c.component.id)))
   await setStatus(deploymentId, 'healthy')
   await job.log(`✓ ${c.component.name} ${version} is ${c.link.hostnames[0] ? `live on https://${c.link.hostnames[0]}` : 'running'}`)
-  if (isApi && !opts.rollback) await syncReportSeedsAfterDeploy(job, d)
 }
 
 /**

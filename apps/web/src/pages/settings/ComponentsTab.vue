@@ -141,8 +141,8 @@ const kindLabel = (k: string) => ({api: 'API', spa: 'Frontend', service: 'Servic
 
     <Modal v-model:open="newApp.open" title="New app" description="Another product deployed for clients, next to VEC. Add its components after.">
       <form class="space-y-3" @submit.prevent="createApp.mutate()">
-        <Field label="Name"><Input v-model="newApp.name" placeholder="License Plate Reader" /></Field>
-        <Field label="Key" hint="Short, lowercase; in database names (lpr_<codename>)."><Input v-model="newApp.key" mono placeholder="lpr" /></Field>
+        <Field label="Name"><Input v-model="newApp.name" placeholder="Toilet Rentals" /></Field>
+        <Field label="Key" hint="Short, lowercase; in database names (<key>_<codename>)."><Input v-model="newApp.key" mono placeholder="ttrl" /></Field>
         <Field label="Notes"><Input v-model="newApp.notes" /></Field>
         <p v-if="createApp.error.value" class="text-sm text-bad">{{ errorMessage(createApp.error.value) }}</p>
         <div class="flex justify-end gap-2">

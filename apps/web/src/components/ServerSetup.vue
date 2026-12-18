@@ -65,7 +65,7 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
   },
   'postgres-local': {
     label: 'Postgres for apps',
-    about: "PostgreSQL (Ubuntu's package) on 127.0.0.1:5432, for apps that keep their database on this machine, such as the License Plate Reader. VEC clients moved from pm2 keep the Postgres they had. Skipped if another Postgres already answers on 5432.",
+    about: "PostgreSQL (Ubuntu's package) on 127.0.0.1:5432, for apps that keep their database on this machine. Skipped if another Postgres already answers on 5432.",
   },
   'wsl-mirrored': {
     label: "WSL's mirrored networking",

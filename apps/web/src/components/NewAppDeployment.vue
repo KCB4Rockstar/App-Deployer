@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Deploys an app other than VEC (the License Plate Reader, say) for a client, new or existing: the server, where its
+// Deploys an app, new or existing: the server, where its
 // database goes (a cluster for a cloud server, the machine's own Postgres for a local one) and each component's version.
 import {computed, reactive, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
@@ -265,7 +265,7 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
             rows="5"
             spellcheck="false"
             class="w-full rounded-md border border-border bg-panel px-3 py-2 font-mono text-xs"
-            :placeholder="'API_URL={{internal:lpr-server}}/api\nWORKER_API_KEY=…\nCAMERA_HOST=192.168.0.13\nCAMERA_USER=lpr\nCAMERA_PASSWORD=…'"
+            :placeholder="'API_URL={{internal:myapp-api}}/api\nSMTP_HOST=smtp.example.com\nSMTP_PASSWORD=…'"
           />
         </Field>
 

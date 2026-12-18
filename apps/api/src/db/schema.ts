@@ -106,7 +106,7 @@ export const dnsZones = pgTable(
 
 /**
  * A product the dashboard deploys for clients: VEC (key `vec`, which every feature built for vec-core belongs to) and
- * other apps, such as the License Plate Reader. A client has at most one deployment of each app per name.
+ * other apps. A client has at most one deployment of each app per name.
  */
 export const apps = pgTable(
   'apps',
