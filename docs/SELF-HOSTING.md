@@ -51,9 +51,9 @@ BETTER_AUTH_SECRET=<the same value as before>
 WEB_ORIGIN=https://deploy.example.com
 EXTRA_ORIGINS=
 HOST=127.0.0.1
-PORT=4000
+PORT=4100
 AGENT_HOST=127.0.0.1
-AGENT_PORT=4001
+AGENT_PORT=4101
 AGENT_PUBLIC_URL=wss://deploy-agents.example.com/agent/ws
 ```
 

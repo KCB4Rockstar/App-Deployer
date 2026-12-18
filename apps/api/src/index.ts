@@ -68,7 +68,7 @@ await app.register(fastifyTRPCPlugin, {
 })
 
 // Production: serve the built dashboard (apps/web/dist) from this same port, so one address carries everything.
-// In development Vite serves the pages on 5173 and proxies /api and /trpc here instead.
+// In development Vite serves the pages on 5190 and proxies /api and /trpc here instead.
 const webDist = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 if (existsSync(webDist + 'index.html')) {
   // Files are looked up on each request (wildcard), so a rebuild of the web app is served without a restart.

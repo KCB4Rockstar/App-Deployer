@@ -7,7 +7,7 @@ import {execSync} from 'node:child_process'
 import {eq, inArray, or} from 'drizzle-orm'
 import {db, pool, schema} from '../db/index.ts'
 
-const PORT = Number(process.env.PORT ?? 4000)
+const PORT = Number(process.env.PORT ?? 4100)
 
 const busy = [
   ...(await db

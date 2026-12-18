@@ -44,8 +44,8 @@ Node 24 (`.nvmrc`), pnpm, PostgreSQL, Go 1.24+ for the agent.
 ```
 pnpm install
 pnpm db:migrate
-pnpm user:create me@example.com "Name"
-pnpm dev                      # web on :5173, API on :4000, agent endpoint on :4001
+pnpm user:create <username> "Name"   # asks for the password
+pnpm dev                      # web on :5190, API on :4100, agent endpoint on :4101
 .\apps\agent\build.ps1        # agent binaries into apps/agent/bin
 ```
 

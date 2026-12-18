@@ -33,7 +33,7 @@ Record the answers in "Decisions made" at the bottom.
      public IP. It's the simplest, but depends on a static IP or DDNS and exposes the home IP.
 2. **Where the dashboard runs.** Probably on the same Ubuntu server, published through the same tunnel (the agents'
    WSS works through Cloudflare Tunnel). Pick two hostnames: the web address (`WEB_ORIGIN`) and the agent address
-   (`AGENT_PUBLIC_URL`). Agents on the same machine can also dial `ws://127.0.0.1:4001`. Restrict the web address
+   (`AGENT_PUBLIC_URL`). Agents on the same machine can also dial `ws://127.0.0.1:4101`. Restrict the web address
    with Cloudflare Access?
 3. **Databases.** For the Ubuntu server: the per-server Postgres that already exists for local servers
    (`setup/postgres-local.sh`, `local_databases`). DO managed clusters stay supported. Later, maybe "any Postgres
@@ -177,6 +177,10 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
   unit `app-deployer`, everything the agent puts on a server `deployer` (`/opt/deployer`, containers, network).
 - 2026-12-17: Node 24 is pinned for this repo in Volta (`package.json` → `volta`), which is ahead of nvm on PATH here.
   tRPC's offered agent skills are denied in `pnpm-workspace.yaml`.
+- 2026-12-18: Dev ports are web 5190, API 4100, agent 4101, and Vite uses `strictPort`. VEC Deploy (5173/4000/4001) and
+  other projects run on this machine, and VEC Deploy's frpc forwards Varion's agents to local port 4001: on 4001 they reached
+  this API (refused with 401, no servers here). `db:migrate` failed on the space in the checkout path; fixed. The API
+  creates an `admin` user on first start and prints its password once; `pnpm user:create <username>` adds more.
 - 2026-12-17 (decision 1): **Cloudflare Tunnel.** My apps currently use port forwarding on my router. The goal is to
   move them off it, so the router can eventually close 80/443. Apps can move one at a time: a hostname switches from
   its A record (port forward) to a proxied CNAME (tunnel). Port forwarding isn't built into the dashboard as a route

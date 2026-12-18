@@ -42,9 +42,9 @@ servers.
    ```
 4. Create your account (public sign-up is disabled):
    ```
-   pnpm user:create you@example.com "Your Name"
+   pnpm user:create <username> "Your Name"   # asks for the password
    ```
-5. Start it: `pnpm dev`, then open http://localhost:5173. Add a passkey or authenticator app under
+5. Start it: `pnpm dev`, then open http://localhost:5190. Add a passkey or authenticator app under
    Settings → Security.
 6. Build the agent: `.\apps\agent\build.ps1` on Windows, or `make -C apps/agent` on Linux/macOS. It writes
    `apps/agent/bin/`, which the API serves to new servers.
@@ -53,9 +53,9 @@ servers.
 
 | Port | Serves | Exposure |
 |---|---|---|
-| 5173 | Web (dev) | You |
-| 4000 | Dashboard API (`/trpc`, `/api/auth`) and, with `pnpm start`, the built web app | Private, or behind Caddy / a tunnel |
-| 4001 | Agent WebSocket, install script, agent binaries | Reachable by the servers. Every connection needs a valid agent token. |
+| 5190 | Web (dev) | You |
+| 4100 | Dashboard API (`/trpc`, `/api/auth`) and, with `pnpm start`, the built web app | Private, or behind Caddy / a tunnel |
+| 4101 | Agent WebSocket, install script, agent binaries | Reachable by the servers. Every connection needs a valid agent token. |
 
 ## Checks
 
@@ -71,9 +71,9 @@ Until the Cloudflare Tunnel work lands (CONVERSION.md, step 3), `tunnel/tunnel.p
 server of your own:
 
 1. In `apps/api/.env` set `WEB_ORIGIN=https://deployer.<domain>`,
-   `EXTRA_ORIGINS=http://localhost:4000,http://localhost:5173` and
+   `EXTRA_ORIGINS=http://localhost:4100,http://localhost:5190` and
    `AGENT_PUBLIC_URL=wss://deployerapi.<domain>/agent/ws`.
-2. `pnpm start` builds the web app and serves it from the API on port 4000.
+2. `pnpm start` builds the web app and serves it from the API on port 4100.
 3. Put the frps token in `tunnel/.token` (gitignored), then run
    `.\tunnel\tunnel.ps1 -Server <frps host> -Domain <domain> -Frpc <path to frpc.exe>` and leave it open.
 

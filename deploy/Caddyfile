@@ -4,12 +4,12 @@
 # Where people open the dashboard (WEB_ORIGIN).
 deploy.example.com {
 	encode zstd gzip
-	reverse_proxy 127.0.0.1:4000
+	reverse_proxy 127.0.0.1:4100
 }
 
 # Where the agents connect (AGENT_PUBLIC_URL = wss://deploy-agents.example.com/agent/ws). Also serves the install
 # script and agent binaries. Kept on its own name so it can stay open to the servers while the web address could be
 # restricted later.
 deploy-agents.example.com {
-	reverse_proxy 127.0.0.1:4001
+	reverse_proxy 127.0.0.1:4101
 }

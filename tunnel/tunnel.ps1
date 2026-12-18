@@ -10,8 +10,8 @@ param(
   [Parameter(Mandatory)][string]$Domain,
   [Parameter(Mandatory)][string]$Frpc,
   [string]$Name = "deployer",
-  [int]$WebPort = 4000,
-  [int]$AgentPort = 4001,
+  [int]$WebPort = 4100,
+  [int]$AgentPort = 4101,
   [int]$ServerPort = 7000
 )
 $ErrorActionPreference = "Stop"
