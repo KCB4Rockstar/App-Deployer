@@ -1,77 +1,24 @@
-// Settings shared by every deployment (Settings → Deploy) and the GHCR pull credentials.
+// The dashboard's own stored settings (registry and GitHub credentials, backup bucket, alerts, tunnel) and the keys it
+// manages in every deployment's environment.
 import {and, eq} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret, encryptSecret} from '../crypto.ts'
 
-/** Values every backend needs that are the same for all clients. Shown on the Settings page even before they're set. */
-export const KNOWN_SHARED: {key: string; secret: boolean; about: string}[] = [
-  {key: 'DEV1_PWD', secret: true, about: 'Password of the first developer account the seeders create.'},
-  {key: 'DEV2_PWD', secret: true, about: 'Password of the second developer account.'},
-  {key: 'IMAGE_CDN_BASE_URL', secret: false, about: 'Base URL product and category images are served from.'},
-  {key: 'IMAGE_CDN_PRODUCT_PREFIX', secret: false, about: 'Folder for product images.'},
-  {key: 'IMAGE_CDN_CATEGORY_PREFIX', secret: false, about: 'Folder for category images.'},
-  {key: 'IMAGE_CDN_BUCKETNAME', secret: false, about: 'Spaces/S3 bucket for images.'},
-  {key: 'ACCESS_KEY_ID', secret: true, about: 'Spaces/S3 access key.'},
-  {key: 'SECRET_ACCESS_KEY', secret: true, about: 'Spaces/S3 secret key.'},
-  {key: 'OPENAI_API_KEY', secret: true, about: 'Used by AI features.'},
-  {key: 'ECOM_ENRICH_ENABLED', secret: false, about: 'Content Studio (AI product descriptions, photos and brand logos for the online store): "true" turns it on. Needs Node 18+ in the backend image.'},
-  {key: 'ANTHROPIC_API_KEY', secret: true, about: 'Claude API key Content Studio uses.'},
-  {key: 'ECOM_AI_MODEL', secret: false, about: 'Claude model Content Studio uses (the backend defaults to claude-opus-5-5).'},
-  {key: 'ECOM_AI_WEB_SEARCH_COST', secret: false, about: 'USD per web search, for Content Studio\'s spend against its monthly budget (the backend defaults to 0.01).'},
-  {key: 'ECOM_AI_PRICE_IN', secret: false, about: 'USD per million input tokens, for a model the backend has no price for.'},
-  {key: 'ECOM_AI_PRICE_OUT', secret: false, about: 'USD per million output tokens, for a model the backend has no price for.'},
-  {key: 'VEC_TIMEZONE', secret: false, about: "Time zone printouts, reports and receipts show times in (an IANA name: America/Port_of_Spain, America/Guyana). The backend defaults to America/Port_of_Spain. Set it on a client's own settings for one in another country."},
-  {key: 'VEC_LOCALE', secret: false, about: "How dates and money are written (en-TT: 07/12/2026; en-GY; en-US: 12/7/2026). The backend defaults to en-TT. Per client, like VEC_TIMEZONE."},
-  {key: 'VEC_CURRENCY', secret: false, about: "Currency amounts are formatted in (TTD, GYD, USD). The backend defaults to TTD. Per client, like VEC_TIMEZONE."},
-]
-
-/** Keys the dashboard sets per deployment; a shared value can't override them. */
+/** Keys the dashboard sets for each deployment; nobody can set them by hand. */
 export const MANAGED_KEYS = new Set([
+  // The deployment's database (an app gets them as DATABASE_URL).
   'DB2_HOST',
   'DB2_PORT',
   'DB2_DATABASE',
   'DB2_USERNAME',
   'DB2_PASSWORD',
   'DB2_SSL',
-  'ACCESS_TOKEN_SECRET',
-  'MEILI_HOST',
-  'SEARCHKEY',
-  'SEARCH_INDEX_NAME',
-  'ADMIN_URI',
-  'CORS_ORIGINS',
+  'DATABASE_URL',
+  // Set by the agent: the port the container listens on.
   'PORT',
-  'NODE_ENV',
 ])
 
-/** What the backend uses for a region setting nobody has set (Trinidad's). */
-export const REGION_DEFAULTS: Record<string, string> = {VEC_TIMEZONE: 'America/Port_of_Spain', VEC_LOCALE: 'en-TT', VEC_CURRENCY: 'TTD'}
-
 export const ENV_KEY = /^[A-Z][A-Z0-9_]{0,63}$/
-
-/**
- * Why a region setting's value isn't one the backend can use (an IANA time zone, a locale, a currency code), or
- * null when it's fine or the key isn't one of them. The backend would fall back to Trinidad's quietly otherwise.
- */
-export function regionValueProblem(key: string, value: string): string | null {
-  const v = value.trim()
-  if (key === 'VEC_TIMEZONE') {
-    try {
-      new Intl.DateTimeFormat('en-US', {timeZone: v})
-      return v ? null : 'Pick a time zone'
-    } catch {
-      return `${value} isn't a time zone (use a name such as America/Port_of_Spain)`
-    }
-  }
-  if (key === 'VEC_LOCALE') {
-    try {
-      if (v && Intl.DateTimeFormat.supportedLocalesOf([v]).length) return null
-    } catch {}
-    return `${value} isn't a locale (use one such as en-TT)`
-  }
-  if (key === 'VEC_CURRENCY')
-    return Intl.supportedValuesOf('currency').includes(v) ? null : `${value} isn't a currency code (use one such as TTD)`
-  return null
-}
 
 export async function sharedEnv(): Promise<Record<string, string>> {
   const rows = await db.select().from(schema.sharedSettings).where(eq(schema.sharedSettings.scope, 'env'))

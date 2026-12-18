@@ -27,7 +27,6 @@ import ErrorHistory from '@/components/ErrorHistory.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
 import NewAppDeployment from '@/components/NewAppDeployment.vue'
 import SettingValueInput from '@/components/SettingValueInput.vue'
-import {isRegionKey, REGION_KEYS} from '@/lib/region'
 
 const props = defineProps<{codename: string}>()
 const route = useRoute()
@@ -222,7 +221,7 @@ const saveSetting = useMutation({
       id: d.data.value!.id,
       key: editing.value!.key.trim(),
       value: editing.value!.value,
-      secret: isRegionKey(editing.value!.key) ? false : editing.value!.secret,
+      secret: editing.value!.secret,
     }),
   onSuccess: () => {
     delete revealed.value[editing.value!.key]
@@ -522,7 +521,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
         <DnsPropagation :deployment-id="d.data.value.id" />
 
-        <Card title="Environment" description="This deployment's own values and the shared ones it inherits. Changes apply at the next deploy." flush scroll>
+        <Card title="Environment" description="The containers' environment. Changes apply at the next deploy." flush scroll>
           <template #actions>
             <Button size="sm" variant="secondary" @click="editing = {key: '', value: '', secret: true}">Add or override</Button>
           </template>
@@ -531,12 +530,11 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
             <tbody>
               <tr v-if="editing" class="border-b border-border bg-muted/40">
                 <td class="px-4 py-2">
-                  <Input v-model="editing.key" placeholder="KEY_NAME" mono list="region-setting-keys" />
-                  <datalist id="region-setting-keys"><option v-for="k in REGION_KEYS" :key="k" :value="k" /></datalist>
+                  <Input v-model="editing.key" placeholder="KEY_NAME" mono />
                 </td>
-                <td class="px-4 py-2"><SettingValueInput v-model="editing.value" :setting-key="editing.key" :secret="editing.secret" /></td>
+                <td class="px-4 py-2"><SettingValueInput v-model="editing.value" :secret="editing.secret" /></td>
                 <td class="space-x-1 px-4 py-2 text-right whitespace-nowrap">
-                  <label v-if="!isRegionKey(editing.key)" class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
+                  <label class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
                   <Button size="sm" :disabled="!editing.key || !editing.value" :loading="saveSetting.isPending.value" @click="saveSetting.mutate()">Save</Button>
                   <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
                 </td>
@@ -545,12 +543,10 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 <td class="w-64 px-4 py-2 font-mono text-xs">
                   {{ s.key }}
                   <Badge v-if="s.source === 'shared'" class="ml-1">shared</Badge>
-                  <Badge v-else-if="s.source === 'default'" class="ml-1" title="Not set here or in Settings → Deploy; the backend uses this">backend default</Badge>
                   <Badge v-else-if="s.managed" class="ml-1">managed</Badge>
                 </td>
                 <td class="min-w-48 px-4 py-2 font-mono text-xs break-all">
-                  <span v-if="s.source === 'default'" class="text-fg-muted">{{ s.value }}</span>
-                  <template v-else-if="!s.secret">{{ s.value }}</template>
+                  <template v-if="!s.secret">{{ s.value }}</template>
                   <template v-else-if="revealed[s.key] !== undefined">{{ revealed[s.key] }}</template>
                   <span v-else class="text-fg-muted">••••••••</span>
                 </td>
@@ -565,7 +561,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                     <EyeOff v-if="revealed[s.key] !== undefined" class="size-4" /><Eye v-else class="size-4" />
                   </Button>
                   <Button v-if="!s.managed" size="sm" variant="ghost" @click="editing = {key: s.key, value: s.secret ? '' : (s.value ?? ''), secret: s.secret}">
-                    {{ s.source === 'shared' ? 'Override' : s.source === 'default' ? 'Set' : 'Change' }}
+                    {{ s.source === 'shared' ? 'Override' : 'Change' }}
                   </Button>
                   <Button v-if="s.source === 'deployment' && !s.managed" size="sm" variant="ghost" @click="removeSetting.mutate(s.key)">Remove</Button>
                 </td>

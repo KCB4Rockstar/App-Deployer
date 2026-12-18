@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// GHCR pull credentials, the backup bucket, and the environment values every deployment shares.
+// GHCR pull credentials, the GitHub token for releases, and the backup bucket. Each deployment's own values are on
+// its page.
 import {computed, ref} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {Eye, EyeOff, Lock} from 'lucide-vue-next'
@@ -11,8 +12,6 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Field from '@/components/ui/Field.vue'
 import BackupSettings from '@/components/BackupSettings.vue'
-import SettingValueInput from '@/components/SettingValueInput.vue'
-import {isRegionKey} from '@/lib/region'
 
 const qc = useQueryClient()
 const q = useQuery({queryKey: ['deploySettings.get'], queryFn: () => trpc.deploySettings.get.query()})
@@ -45,37 +44,6 @@ const setRegistry = useMutation({
   },
 })
 
-// ---- shared values
-const editing = ref<{key: string; value: string; secret: boolean; isNew: boolean} | null>(null)
-const revealed = ref<Record<string, string>>({})
-const save = useMutation({
-  mutationFn: () =>
-    trpc.deploySettings.setShared.mutate({
-      key: editing.value!.key.trim(),
-      value: editing.value!.value,
-      secret: isRegionKey(editing.value!.key) ? false : editing.value!.secret,
-    }),
-  onSuccess: () => {
-    delete revealed.value[editing.value!.key]
-    editing.value = null
-    refresh()
-  },
-})
-const remove = useMutation({
-  mutationFn: (key: string) => trpc.deploySettings.removeShared.mutate({key}),
-  onSuccess: refresh,
-})
-const reveal = useMutation({
-  mutationFn: (key: string) => trpc.deploySettings.revealShared.mutate({key}),
-  onSuccess: (r, key) => (revealed.value[key] = r.value),
-})
-function toggleReveal(key: string) {
-  if (revealed.value[key] !== undefined) delete revealed.value[key]
-  else reveal.mutate(key)
-}
-function edit(row: {key: string; secret: boolean; value: string | null}) {
-  editing.value = {key: row.key, value: row.value ?? '', secret: row.secret, isNew: false}
-}
 </script>
 
 <template>
@@ -131,65 +99,5 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
 
     <BackupSettings />
 
-    <Card
-      title="Shared environment"
-      description="Added to every backend's environment. A deployment can override a value on its own page. Changes apply at each deployment's next deploy or restart."
-      flush
-    >
-      <template #actions>
-        <Button size="sm" variant="secondary" @click="editing = {key: '', value: '', secret: true, isNew: true}">Add value</Button>
-      </template>
-      <table class="w-full text-sm">
-        <tbody>
-          <tr v-if="editing?.isNew" class="border-b border-border">
-            <td class="px-4 py-2"><Input v-model="editing.key" placeholder="KEY_NAME" mono /></td>
-            <td class="px-4 py-2"><SettingValueInput v-model="editing.value" :setting-key="editing.key" :secret="editing.secret" /></td>
-            <td class="space-x-1 px-4 py-2 text-right whitespace-nowrap">
-              <label v-if="!isRegionKey(editing.key)" class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
-              <Button size="sm" :loading="save.isPending.value" :disabled="!editing.key" @click="save.mutate()">Save</Button>
-              <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
-            </td>
-          </tr>
-          <tr v-for="row in q.data.value?.shared" :key="row.key" class="border-b border-border align-top last:border-0">
-            <td class="w-72 px-4 py-2.5">
-              <div class="font-mono text-xs font-medium">{{ row.key }}</div>
-              <div v-if="row.about" class="mt-0.5 text-xs text-fg-muted">{{ row.about }}</div>
-            </td>
-            <template v-if="editing && !editing.isNew && editing.key === row.key">
-              <td class="px-4 py-2"><SettingValueInput v-model="editing.value" :setting-key="editing.key" :secret="editing.secret" /></td>
-              <td class="space-x-1 px-4 py-2 text-right whitespace-nowrap">
-                <label v-if="!isRegionKey(editing.key)" class="mr-2 text-xs"><input v-model="editing.secret" type="checkbox" class="mr-1" />secret</label>
-                <Button size="sm" :loading="save.isPending.value" @click="save.mutate()">Save</Button>
-                <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
-              </td>
-            </template>
-            <template v-else>
-              <td class="px-4 py-2.5 font-mono text-xs break-all">
-                <Badge v-if="!row.set" tone="warn">not set</Badge>
-                <template v-else-if="!row.secret">{{ row.value }}</template>
-                <template v-else-if="revealed[row.key] !== undefined">{{ revealed[row.key] }}</template>
-                <span v-else class="text-fg-muted">••••••••</span>
-              </td>
-              <td class="space-x-1 px-4 py-2 text-right whitespace-nowrap">
-                <Button
-                  v-if="row.set && row.secret"
-                  size="icon"
-                  variant="ghost"
-                  :title="revealed[row.key] !== undefined ? 'Hide' : 'Show (recorded in the audit log)'"
-                  @click="toggleReveal(row.key)"
-                >
-                  <EyeOff v-if="revealed[row.key] !== undefined" class="size-4" /><Eye v-else class="size-4" />
-                </Button>
-                <Button size="sm" variant="secondary" @click="edit(row)">{{ row.set ? 'Change' : 'Set' }}</Button>
-                <Button v-if="row.set && !row.known" size="sm" variant="ghost" @click="remove.mutate(row.key)">Remove</Button>
-              </td>
-            </template>
-          </tr>
-        </tbody>
-      </table>
-      <p v-if="save.error.value || reveal.error.value" class="px-4 pb-3 text-sm text-bad">
-        {{ errorMessage(save.error.value ?? reveal.error.value) }}
-      </p>
-    </Card>
   </div>
 </template>

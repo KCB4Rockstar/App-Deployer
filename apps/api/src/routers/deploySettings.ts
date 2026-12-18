@@ -8,7 +8,7 @@ import {audit} from '../audit.ts'
 import {BUCKET_NAME, KEY_PREFIX, SPACES_REGION, backupTarget, checkTarget} from '../deploy/spaces.ts'
 import {AUTO_KEEP_DEFAULT, AUTO_REASONS, autoKeep, automaticToPrune, nextDue, nightlyConfig, prune, pruneAutomatic, setAutoKeep, setNightlyConfig} from '../deploy/nightly.ts'
 import {github, versionChanges} from '../deploy/changes.ts'
-import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, listTags, regionValueProblem, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
+import {listTags, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
 
 /** Some component's image, to check pull credentials against (null before any component has one). */
 async function someImage() {
@@ -31,7 +31,6 @@ export const deploySettingsRouter = router({
     const rows = await db.select().from(schema.sharedSettings)
     const reg = rows.filter((r) => r.scope === 'registry')
     const env = rows.filter((r) => r.scope === 'env')
-    const keys = [...new Set([...KNOWN_SHARED.map((k) => k.key), ...env.map((r) => r.key)])]
     const bk = rows.filter((r) => r.scope === 'backup')
     const plain = (k: string) => {
       const r = bk.find((x) => x.key === k)
@@ -63,21 +62,6 @@ export const deploySettingsRouter = router({
         hasToken: reg.some((r) => r.key === 'githubToken'),
         updatedAt: reg.find((r) => r.key === 'githubToken')?.updatedAt ?? null,
       },
-      shared: keys.map((key) => {
-        const known = KNOWN_SHARED.find((k) => k.key === key)
-        const row = env.find((r) => r.key === key)
-        const secret = row?.secret ?? known?.secret ?? true
-        return {
-          key,
-          about: known?.about ?? null,
-          known: !!known,
-          secret,
-          set: !!row,
-          value: row && !secret ? decryptSecret(row.valueEnc) : null,
-          updatedBy: row?.updatedBy ?? null,
-          updatedAt: row?.updatedAt ?? null,
-        }
-      }),
     }
   }),
 
@@ -199,30 +183,5 @@ export const deploySettingsRouter = router({
     } catch (e) {
       return {versions: [] as string[], error: (e as Error).message}
     }
-  }),
-
-  setShared: protectedProcedure
-    .input(z.object({key: z.string().regex(ENV_KEY, 'Use UPPER_CASE letters, digits and _'), value: z.string().max(10_000), secret: z.boolean()}))
-    .mutation(async ({ctx, input}) => {
-      if (MANAGED_KEYS.has(input.key))
-        throw new TRPCError({code: 'BAD_REQUEST', message: `${input.key} is set per deployment by the dashboard`})
-      const problem = regionValueProblem(input.key, input.value)
-      if (problem) throw new TRPCError({code: 'BAD_REQUEST', message: problem})
-      await setShared('env', input.key, input.value, input.secret, ctx.user.label)
-      await audit(ctx.user, 'settings.shared_set', `setting:${input.key}`, {key: input.key, secret: input.secret}, ctx.ip)
-    }),
-
-  removeShared: protectedProcedure.input(z.object({key: z.string()})).mutation(async ({ctx, input}) => {
-    await removeShared('env', input.key)
-    await audit(ctx.user, 'settings.shared_remove', `setting:${input.key}`, {key: input.key}, ctx.ip)
-  }),
-
-  /** Shows one secret value. Every reveal is in the audit log. */
-  revealShared: protectedProcedure.input(z.object({key: z.string()})).mutation(async ({ctx, input}) => {
-    const rows = await db.select().from(schema.sharedSettings).where(eq(schema.sharedSettings.scope, 'env'))
-    const row = rows.find((r) => r.key === input.key)
-    if (!row) throw new TRPCError({code: 'NOT_FOUND'})
-    await audit(ctx.user, 'settings.shared_reveal', `setting:${input.key}`, {key: input.key}, ctx.ip)
-    return {value: decryptSecret(row.valueEnc)}
   }),
 })

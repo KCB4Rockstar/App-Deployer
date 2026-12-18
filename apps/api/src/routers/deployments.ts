@@ -17,7 +17,7 @@ import {serverBusy, startAgentTask} from '../agent/tasks.ts'
 import {moveBlocker, moveDeployment} from '../deploy/moves.ts'
 import {dbMoveBlocker, dbMovesOf, helperServers, moveDatabase, moveNeedsHelper, pickedHelper, placeName, type DbMoveTarget} from '../deploy/dbmoves.ts'
 import {switchBlocker, switchCandidates, switchDatabase} from '../deploy/clusterdbs.ts'
-import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, REGION_DEFAULTS, regionValueProblem, registryCredentials, sharedEnv} from '../deploy/settings.ts'
+import {ENV_KEY, MANAGED_KEYS, registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   addComponent,
   componentAction,
@@ -104,8 +104,6 @@ export const deploymentsRouter = router({
       .select({serverId: schema.deployments.serverId})
       .from(schema.deployments)
       .where(inArray(schema.deployments.status, ['provisioning', 'healthy', 'degraded', 'deploying', 'failed', 'stopped']))
-    const shared = await sharedEnv()
-    const missingShared = KNOWN_SHARED.filter((k) => k.key.startsWith('DEV') && !shared[k.key]).map((k) => k.key)
     const vecId = await vecAppId()
     const apps = await db.select().from(schema.apps).orderBy(schema.apps.sort, schema.apps.name)
     const clients = await db
@@ -125,7 +123,6 @@ export const deploymentsRouter = router({
       ),
       baseDomain: zones[0]?.domain ?? null,
       registryReady: !!(await registryCredentials()),
-      missingShared,
       servers: servers.map((s) => ({
         id: s.id,
         name: s.name,
@@ -410,82 +407,6 @@ export const deploymentsRouter = router({
       )
       await audit(ctx.user, 'deployment.remove_component', `deployment:${input.id}`, {component: input.component, hostnames: c.link.hostnames, task: r.taskId}, ctx.ip)
       return r
-    }),
-
-  create: protectedProcedure
-    .input(
-      z.object({
-        codename: Codename,
-        displayName: z.string().min(1).max(100),
-        serverId: z.string().uuid(),
-        clusterId: z.string().uuid(),
-        components: z.array(z.object({key: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)})).min(1),
-        /** Go ahead although the capacity checks say it doesn't fit. */
-        ignoreCapacity: z.boolean().default(false),
-      }),
-    )
-    .mutation(async ({ctx, input}) => {
-      const vecComponents = await db.select().from(schema.components).where(eq(schema.components.appId, await vecAppId()))
-      for (const c of input.components)
-        if (!vecComponents.some((x) => x.key === c.key && DEPLOYABLE.has(x.key)))
-          throw new TRPCError({code: 'BAD_REQUEST', message: `${c.key} can't be deployed from the dashboard yet`})
-      const [server] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId))
-      if (!server) throw new TRPCError({code: 'NOT_FOUND', message: 'Server not found'})
-      const notReady = serverNotReady(server)
-      if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
-      if (!isConnected(server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${server.name}'s agent isn't connected`})
-      const [cluster] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, input.clusterId))
-      if (!cluster) throw new TRPCError({code: 'NOT_FOUND', message: 'Cluster not found'})
-      if (!(await registryCredentials()))
-        throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Add a GHCR pull token in Settings → Deploy first'})
-      const shared = await sharedEnv()
-      const missing = ['DEV1_PWD', 'DEV2_PWD'].filter((k) => !shared[k])
-      if (missing.length)
-        throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Set ${missing.join(' and ')} in Settings → Deploy first; the seeders need them`})
-      const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
-      if (!zone) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set a base DNS zone in Settings first'})
-      const [exists] = await db.select().from(schema.clients).where(eq(schema.clients.codename, input.codename))
-      if (exists) throw new TRPCError({code: 'CONFLICT', message: `${input.codename} already exists`})
-      const tight = capacityProblem(await newClientChecks(server, cluster.id))
-      if (tight && !input.ignoreCapacity) throw new TRPCError({code: 'PRECONDITION_FAILED', message: tight})
-
-      const allComponents = await db.select().from(schema.components)
-      const hostFor = (key: string) => {
-        const c = allComponents.find((x) => x.key === key)
-        return c ? `${c.defaultPrefix}.${input.codename}.${zone.domain}` : null
-      }
-
-      const deploymentId = await db.transaction(async (tx) => {
-        const [client] = await tx
-          .insert(schema.clients)
-          .values({codename: input.codename, displayName: input.displayName})
-          .returning({id: schema.clients.id})
-        const [dep] = await tx
-          .insert(schema.deployments)
-          .values({
-            clientId: client!.id,
-            appId: await vecAppId(),
-            serverId: server.id,
-            dbClusterId: cluster.id,
-            databaseName: databaseNameFor(input.codename),
-            status: 'provisioning',
-          })
-          .returning({id: schema.deployments.id})
-        for (const c of input.components) {
-          const comp = allComponents.find((x) => x.key === c.key)!
-          await tx.insert(schema.deploymentComponents).values({deploymentId: dep!.id, componentId: comp.id, hostnames: [hostFor(c.key)!]})
-        }
-        return dep!.id
-      })
-      await initialSettings(deploymentId, input.codename, cluster, hostFor('admin'), ctx.user.label)
-
-      const versions = Object.fromEntries(input.components.map((c) => [c.key, c.version]))
-      const r = await startJob(
-        {serverId: server.id, deploymentId, kind: 'provision', args: {}, requestedBy: ctx.user.label},
-        (job) => provision(job, deploymentId, versions, ctx.user.label),
-      )
-      await audit(ctx.user, 'client.create', `deployment:${deploymentId}`, {codename: input.codename, server: server.name, cluster: cluster.name, versions}, ctx.ip)
-      return {deploymentId, taskId: r.taskId}
     }),
 
   /**
@@ -925,10 +846,7 @@ export const deploymentsRouter = router({
         .filter((s) => !MANAGED_KEYS.has(s.key) && !own.some((o) => o.key === s.key))
         .map((r) => ({key: r.key, source: 'shared' as const, secret: r.secret, managed: false, valueEnc: r.valueEnc, updatedAt: r.updatedAt, updatedBy: r.updatedBy})),
     ]
-    const defaults = Object.entries(isVec ? REGION_DEFAULTS : {})
-      .filter(([k]) => !rows.some((r) => r.key === k))
-      .map(([key, value]) => ({key, source: 'default' as const, secret: false, managed: false, value, updatedAt: null, updatedBy: null}))
-    return [...rows.map(({valueEnc, ...r}) => ({...r, value: r.secret ? null : decryptSecret(valueEnc)})), ...defaults].sort((a, b) =>
+    return rows.map(({valueEnc, ...r}) => ({...r, value: r.secret ? null : decryptSecret(valueEnc)})).sort((a, b) =>
       a.key.localeCompare(b.key),
     )
   }),
@@ -951,8 +869,6 @@ export const deploymentsRouter = router({
     .mutation(async ({ctx, input}) => {
       if (MANAGED_KEYS.has(input.key))
         throw new TRPCError({code: 'BAD_REQUEST', message: `${input.key} is managed by the dashboard`})
-      const problem = regionValueProblem(input.key, input.value)
-      if (problem) throw new TRPCError({code: 'BAD_REQUEST', message: problem})
       await setDeploymentSetting(input.id, input.key, input.value, input.secret, ctx.user.label)
       await audit(ctx.user, 'deployment.setting_set', `deployment:${input.id}`, {key: input.key, secret: input.secret}, ctx.ip)
     }),
