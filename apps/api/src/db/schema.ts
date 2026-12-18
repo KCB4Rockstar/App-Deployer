@@ -158,6 +158,11 @@ export const components = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /**
+     * service, worker: folders already on the server the container reads, mounted read-only (agent 0.36.0). The host
+     * folder must be under /srv, /var/www, /mnt or /media.
+     */
+    serverFolders: jsonb('server_folders').$type<{host: string; path: string}[]>().notNull().default([]),
     /** service: a command run in a one-off container of the new image before it starts, e.g. node src/migrate.js. */
     migrateCommand: text('migrate_command').array(),
     /** service, worker: gets DATABASE_URL for the deployment's Postgres database. */

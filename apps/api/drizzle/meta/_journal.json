@@ -288,6 +288,13 @@
       "when": 1797622355578,
       "tag": "0040_cloudflare_tunnels",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797634586732,
+      "tag": "0041_component_server_folders",
+      "breakpoints": true
     }
   ]
 }

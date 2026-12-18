@@ -60,10 +60,11 @@ type deploySpec struct {
 	Kind        string            `json:"kind"`       // api (default) | spa | service | worker
 	SiteConfig  map[string]string `json:"siteConfig"` // spa: written as config.json
 	// service and worker (see service.go)
-	Port           *int     `json:"port"`
-	HealthPath     string   `json:"healthPath"`
-	Volumes        []string `json:"volumes"`
-	MigrateCommand []string `json:"migrateCommand"`
+	Port           *int           `json:"port"`
+	HealthPath     string         `json:"healthPath"`
+	Volumes        []string       `json:"volumes"`
+	ServerFolders  []serverFolder `json:"serverFolders"` // read-only, see serverfolders.go
+	MigrateCommand []string       `json:"migrateCommand"`
 }
 
 type registryAuth struct {
@@ -562,7 +563,7 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 	fmt.Fprintf(out, "\n==> Starting %s\n", name)
 	args := append([]string{"run", "-d", "--name", name}, networkArgs()...)
 	args = append(args, "--restart", "unless-stopped", "--env-file", envFile,
-		"--label", "deployer.managed=1", "--label", "deployer.code=" + s.Code, "--label", "deployer.component=" + s.Component,
+		"--label", "deployer.managed=1", "--label", "deployer.code="+s.Code, "--label", "deployer.component="+s.Component,
 		"--label", "deployer.version="+s.Version)
 	if hostPort > 0 {
 		args = append(args, "--label", labelHostPort+"="+strconv.Itoa(hostPort))
@@ -620,7 +621,7 @@ func pull(ctx context.Context, ref string, auth *registryAuth, out io.Writer) er
 	}
 	defer os.RemoveAll(dir)
 	login := exec.CommandContext(pctx, "docker", "--config", dir, "login", auth.Server, "-u", auth.Username, "--password-stdin")
-login.WaitDelay = 10 * time.Second // a child that keeps the output open (a daemon it started) can't hold us past the timeout
+	login.WaitDelay = 10 * time.Second // a child that keeps the output open (a daemon it started) can't hold us past the timeout
 	login.Stdin = strings.NewReader(auth.Password)
 	login.Stdout = out
 	login.Stderr = out
@@ -879,15 +880,15 @@ func collectDeployments(ctx context.Context) []DeployedContainer {
 		}
 		out = append(out, DeployedContainer{
 			MemoryBytes: m,
-			Code:      code,
-			Component: comp,
-			Container: c.Name,
-			Image:     c.Image,
-			Version:   c.Labels["deployer.version"],
-			State:     c.State,
-			Health:    strPtr(c.Health),
-			StartedAt: strPtr(c.Started),
-			Live:      live[code+"/"+comp] == c.Name,
+			Code:        code,
+			Component:   comp,
+			Container:   c.Name,
+			Image:       c.Image,
+			Version:     c.Labels["deployer.version"],
+			State:       c.State,
+			Health:      strPtr(c.Health),
+			StartedAt:   strPtr(c.Started),
+			Live:        live[code+"/"+comp] == c.Name,
 		})
 	}
 	return append(out, collectFrontends(ctx)...)

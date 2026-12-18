@@ -300,6 +300,14 @@ export const DeploySpec = z.object({
   healthPath: z.string().regex(/^\/[A-Za-z0-9._~\/-]{0,200}$/).optional(),
   /** service, worker: folders in the container kept across deploys (under the deployment's folder, owned by uid 1000). */
   volumes: z.array(z.string().regex(/^\/[A-Za-z0-9._\/-]{1,200}$/)).max(10).optional(),
+  /**
+   * Folders already on the server, mounted read-only (agent 0.36.0): host under /srv, /var/www, /mnt or /media, which
+   * the agent checks again on the server (symlinks followed).
+   */
+  serverFolders: z
+    .array(z.object({host: z.string().regex(/^\/[A-Za-z0-9._\/ -]{1,200}$/), path: z.string().regex(/^\/[A-Za-z0-9._\/ -]{1,200}$/)}))
+    .max(10)
+    .optional(),
   /** service: run in a one-off container of the new image (with the same env) before it starts; must exit 0. */
   migrateCommand: z.array(z.string().min(1).max(200)).min(1).max(20).optional(),
   /** The container's environment. Values travel only over the agent's TLS connection and land in a 600 file. */

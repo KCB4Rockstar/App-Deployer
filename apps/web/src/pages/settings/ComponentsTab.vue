@@ -123,6 +123,9 @@ const kindLabel = (k: string) => ({api: 'API', spa: 'Frontend', service: 'Servic
                 </div>
                 <div v-if="c.migrateCommand?.length">migrate: <span class="font-mono text-fg">{{ c.migrateCommand.join(' ') }}</span></div>
                 <div v-if="c.volumes.length">keeps <span class="font-mono text-fg">{{ c.volumes.join(', ') }}</span></div>
+                <div v-if="c.serverFolders.length">
+                  reads <span class="font-mono text-fg">{{ c.serverFolders.map((f) => `${f.host} → ${f.path}`).join(', ') }}</span>
+                </div>
                 <div v-if="c.needsDatabase">gets DATABASE_URL</div>
               </td>
               <td class="px-4 py-2 text-right">

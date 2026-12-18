@@ -59,4 +59,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.34.0', adds: "Deploys GHCR images from any owner (ghcr.io/<owner>/<name>; the pull token decides what can be pulled). No longer finds or takes over tunnels installed by hand. What it puts on a server is named for App Deployer: /opt/deployer, deployer-* containers and labels, the deployer Docker network and Caddy server, the deployer WSL distro, Deployer-LAN-<port> firewall rules. Servers set up with an older agent need setting up again."},
   {version: '0.35.0', adds: "Local servers: runs Cloudflare Tunnel (deployer-cloudflared, cloudflared downloaded from GitHub and checked against its checksum) with the tunnel token the dashboard gives it, and reports whether it's connected to Cloudflare. Nothing is opened on the router."},
   {version: '0.35.1', adds: "Starts again: 0.35.0 stopped at launch on a check it couldn't compile. Use this one for Cloudflare Tunnel."},
+  {version: '0.36.0', adds: 'Server folders: an app can read folders already on the server (under /srv, /var/www, /mnt or /media), mounted read-only.'},
 ]

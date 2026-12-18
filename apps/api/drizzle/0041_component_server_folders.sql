@@ -1,0 +1,1 @@
+ALTER TABLE "components" ADD COLUMN "server_folders" jsonb DEFAULT '[]'::jsonb NOT NULL;

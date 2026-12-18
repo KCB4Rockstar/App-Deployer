@@ -73,12 +73,17 @@ export async function appEnv(d: Deployment, c: Component) {
   return env
 }
 
+/** Agent version that mounts a component's server folders (read-only). */
+export const SERVER_FOLDERS_AGENT_SINCE = '0.36.0'
+
 /** The agent's deploy spec for a service or worker. */
 export async function appSpec(d: Deployment, c: Component, version: string, registry: {username: string; password: string}, rollback: boolean) {
   if (compareVersions(d.server.agentVersion ?? '0', APP_AGENT_SINCE) < 0)
     throw new JobError(`Deploying ${c.component.name} needs agent ${APP_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
   const k = c.component
   if (k.kind === 'service' && !k.port) throw new JobError(`${k.name} has no port set (Settings → Apps)`)
+  if (k.serverFolders.length && compareVersions(d.server.agentVersion ?? '0', SERVER_FOLDERS_AGENT_SINCE) < 0)
+    throw new JobError(`${k.name} reads folders on the server, which needs agent ${SERVER_FOLDERS_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
   const spec: DeploySpec = {
     code: d.client.codename,
     component: k.key,
@@ -95,6 +100,7 @@ export async function appSpec(d: Deployment, c: Component, version: string, regi
     ...(k.port && k.kind === 'service' ? {port: k.port} : {}),
     ...(k.healthPath && k.kind === 'service' ? {healthPath: k.healthPath} : {}),
     ...(k.volumes.length ? {volumes: k.volumes} : {}),
+    ...(k.serverFolders.length ? {serverFolders: k.serverFolders} : {}),
     ...(k.migrateCommand?.length && k.kind === 'service' ? {migrateCommand: k.migrateCommand} : {}),
   }
   return spec

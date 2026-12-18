@@ -23,6 +23,18 @@ const runSettings = {
   volumes: z.array(z.string().regex(/^\/[A-Za-z0-9._\/-]{1,200}$/, 'absolute folder paths in the container')).max(10),
   migrateCommand: z.array(z.string().min(1).max(200)).min(1).max(20).nullable(),
   needsDatabase: z.boolean(),
+  /** Read-only folders from the server (see schema.components.serverFolders); the agent checks them again. */
+  serverFolders: z
+    .array(
+      z.object({
+        host: z
+          .string()
+          .regex(/^\/(srv|var\/www|mnt|media)\/[A-Za-z0-9._\/ -]{1,190}$/, 'a folder under /srv, /var/www, /mnt or /media')
+          .refine((p) => !p.includes('..'), 'no ..'),
+        path: z.string().regex(/^\/[A-Za-z0-9._\/ -]{1,200}$/, 'an absolute path in the container').refine((p) => p !== '/' && !p.includes('..'), 'not / and no ..'),
+      }),
+    )
+    .max(10),
 }
 
 const appKey = z
@@ -92,6 +104,7 @@ export const componentsRouter = router({
         volumes: runSettings.volumes.optional(),
         migrateCommand: runSettings.migrateCommand.optional(),
         needsDatabase: runSettings.needsDatabase.optional(),
+        serverFolders: runSettings.serverFolders.optional(),
       }),
     )
     .mutation(async ({ctx, input}) => {
@@ -100,7 +113,7 @@ export const componentsRouter = router({
       if (input.kind === 'service' && !input.port) throw new TRPCError({code: 'BAD_REQUEST', message: 'A service needs the port it listens on'})
       const [row] = await db
         .insert(schema.components)
-        .values({...input, appId, volumes: input.volumes ?? [], needsDatabase: input.needsDatabase ?? false})
+        .values({...input, appId, volumes: input.volumes ?? [], serverFolders: input.serverFolders ?? [], needsDatabase: input.needsDatabase ?? false})
         .onConflictDoNothing({target: schema.components.key})
         .returning({id: schema.components.id})
       if (!row) throw new TRPCError({code: 'CONFLICT', message: `A component called ${input.key} already exists (keys are unique across apps)`})
@@ -126,6 +139,7 @@ export const componentsRouter = router({
         volumes: runSettings.volumes.optional(),
         migrateCommand: runSettings.migrateCommand.optional(),
         needsDatabase: runSettings.needsDatabase.optional(),
+        serverFolders: runSettings.serverFolders.optional(),
       }),
     )
     .mutation(async ({ctx, input}) => {

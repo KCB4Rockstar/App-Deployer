@@ -56,6 +56,9 @@ func (s *deploySpec) validateApp() error {
 			return fmt.Errorf("bad volume %q", v)
 		}
 	}
+	if err := checkServerFolders(s.ServerFolders, s.Volumes); err != nil {
+		return err
+	}
 	if len(s.MigrateCommand) > 20 {
 		return errors.New("migrate command too long")
 	}
@@ -242,6 +245,13 @@ func deployApp(ctx context.Context, s deploySpec, out io.Writer) error {
 	if err := ensureVolumes(s); err != nil {
 		return fmt.Errorf("creating folders: %w", err)
 	}
+	folderArgs, err := resolveServerFolders(s.ServerFolders)
+	if err != nil {
+		return err
+	}
+	for _, f := range s.ServerFolders {
+		fmt.Fprintf(out, "Server folder %s → %s (read-only)\n", f.Host, f.Path)
+	}
 
 	env := map[string]string{}
 	for k, v := range s.Env {
@@ -280,7 +290,7 @@ func deployApp(ctx context.Context, s deploySpec, out io.Writer) error {
 		mctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 		args := append([]string{"run", "--rm"}, networkArgs()...)
 		args = append(args, "--env-file", envFile, "--name", oneOff)
-		args = append(args, volumeArgs(s)...)
+		args = append(append(args, volumeArgs(s)...), folderArgs...)
 		args = append(append(args, "--entrypoint", s.MigrateCommand[0], ref), s.MigrateCommand[1:]...)
 		err := docker(mctx, out, args...)
 		cancel()
@@ -319,7 +329,7 @@ func deployApp(ctx context.Context, s deploySpec, out io.Writer) error {
 	if hostPort > 0 {
 		args = append(args, "--label", labelHostPort+"="+strconv.Itoa(hostPort))
 	}
-	args = append(append(args, volumeArgs(s)...), ref)
+	args = append(append(append(args, volumeArgs(s)...), folderArgs...), ref)
 	if err := docker(ctx, out, args...); err != nil {
 		restoreOld()
 		return fmt.Errorf("starting the container: %w", err)

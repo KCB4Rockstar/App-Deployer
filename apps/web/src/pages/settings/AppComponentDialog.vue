@@ -21,6 +21,7 @@ type Component = {
   port: number | null
   healthPath: string | null
   volumes: string[]
+  serverFolders: {host: string; path: string}[]
   migrateCommand: string[] | null
   needsDatabase: boolean
 }
@@ -40,6 +41,7 @@ const blank = () => ({
   port: '' as string | number,
   healthPath: '',
   volumes: '',
+  serverFolders: '',
   migrate: '',
   needsDatabase: false,
 })
@@ -59,6 +61,7 @@ watch(open, (o) => {
         port: c.port ?? '',
         healthPath: c.healthPath ?? '',
         volumes: c.volumes.join('\n'),
+        serverFolders: c.serverFolders.map((f) => `${f.host} → ${f.path}`).join('\n'),
         migrate: c.migrateCommand?.join(' ') ?? '',
         needsDatabase: c.needsDatabase,
       }
@@ -75,6 +78,15 @@ const save = useMutation({
       port: service.value && f.port !== '' ? Number(f.port) : null,
       healthPath: service.value ? f.healthPath.trim() || null : null,
       volumes: f.volumes.split('\n').map((v) => v.trim()).filter(Boolean),
+      // "server folder → container path" per line ("->" works too).
+      serverFolders: f.serverFolders
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((l) => {
+          const [host, path] = l.split(/\s*(?:→|->)\s*/)
+          return {host: (host ?? '').trim(), path: (path ?? '').trim()}
+        }),
       // Split on spaces: the command runs without a shell, so arguments can't contain spaces.
       migrateCommand: service.value && f.migrate.trim() ? f.migrate.trim().split(/\s+/) : null,
       needsDatabase: f.needsDatabase,
@@ -127,6 +139,13 @@ const save = useMutation({
 
       <Field label="Folders kept across deploys" hint="One container path per line, e.g. /app/server/storage. Owned by uid 1000.">
         <textarea v-model="form.volumes" rows="2" class="w-full rounded-md border border-border bg-panel px-3 py-2 font-mono text-sm" />
+      </Field>
+
+      <Field
+        label="Server folders (read-only)"
+        hint="Folders already on the server the container reads, one per line: /srv/fileSharing/scripts → /srv/files/scripts. Only under /srv, /var/www, /mnt or /media. Needs agent 0.36.0."
+      >
+        <textarea v-model="form.serverFolders" rows="3" class="w-full rounded-md border border-border bg-panel px-3 py-2 font-mono text-sm" placeholder="/srv/fileSharing/scripts → /srv/files/scripts" />
       </Field>
 
       <div class="space-y-2 text-sm">
