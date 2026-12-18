@@ -99,8 +99,13 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
       sees, Replace token works for Cloudflare and DigitalOcean, the Add zone form pre-fills the account's one zone.
       `providerToken()` is now DigitalOcean-only (droplets, clusters, monitoring) and says so for other kinds;
       removing an account only moves servers and clusters to an account of the same kind.
-- [ ] Try it: add the Cloudflare account with a real token and `fellaguy.in` as the base zone (needs the dashboard
-      running, see "Bringing up the dashboard").
+- [x] A dashboard zone can be a subdomain of a Cloudflare zone (`apps.fellaguy.in` in `fellaguy.in`): records are
+      written to the parent zone, and only those at and below the subdomain are read. DigitalOcean still needs the
+      exact domain.
+- [x] Cloudflare account added with the real token (2026-12-18): it sees `fellaguy.in`, and `apps.fellaguy.in`
+      resolves into it (read-only check).
+- [ ] Add `apps.fellaguy.in` as the base zone (Settings → Providers → Add zone), then create a first record through
+      a deployment.
 
 ### 3. Tunnel for the Ubuntu server (after decision 1)
 - [ ] Cloudflare Tunnel: new tunnel kind next to frp, in the `tunnels` table and `deploy/tunnels.ts`. API: create
@@ -109,6 +114,12 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
       (local network access through Caddy) stays.
 - [ ] frp stays as an option with no defaults: server, port, domain and token are settings.
 - [ ] Publish the dashboard itself the same way (replaces `tunnel/tunnel.ps1`).
+- [ ] **Certificates for proxied hostnames (decide before building).** Tunnel hostnames must be proxied, and
+      Cloudflare's free Universal SSL only covers `fellaguy.in` and `*.fellaguy.in`, one level. Apps go under
+      `*.apps.fellaguy.in` and default to `<prefix>.<codename>.apps.fellaguy.in`, which it doesn't cover: browsers
+      would get a certificate error. Options: Advanced Certificate Manager (paid) for `*.apps.fellaguy.in` and
+      deeper; or flat names in the tunnel case (e.g. `<codename>-<prefix>.fellaguy.in`); or no proxy (only for
+      servers with a public IP, where Caddy gets its own certificates, which is what step 2 does now).
 
 ### 4. Ubuntu server end to end
 Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`, `winfirewall.go`,
@@ -161,17 +172,21 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
 - [ ] Clients → projects (decision 5).
 
 ### Bringing up the dashboard (do alongside 1–4)
-- [ ] New Postgres database, new `.env` (new `MASTER_KEY`, `BETTER_AUTH_SECRET`), `pnpm db:migrate`, create my user.
+- [x] New Postgres database, new `.env` (new `MASTER_KEY`, `BETTER_AUTH_SECRET`), `pnpm db:migrate`, create my user
+      (2026-12-18; the API creates `admin` on first start). Runs at http://localhost:5190.
       Consider squashing the Drizzle migrations into one fresh baseline once the schema settles.
 
 ## Decisions made
 
 - 2026-12-17: DigitalOcean support stays as an optional provider. It isn't removed, but nothing may require it.
 - 2026-12-17: First host is my local Ubuntu server. Domain DNS is on Cloudflare.
-- 2026-12-17: **Domain: `fellaguy.in`**, DNS on Cloudflare. It becomes the base zone (step 2), and the
+- 2026-12-17: **Domain: `fellaguy.in`**, DNS on Cloudflare. Apps go under `apps.fellaguy.in` (see 2026-12-18), and the
   tunnel's hostnames go under it.
 - 2026-12-17: **Images live on my personal GitHub account** (GHCR, `ghcr.io/kcb4rockstar/<image>`), pulled with a
   classic token with `read:packages`. The dashboard doesn't restrict owners itself.
+- 2026-12-18: **Apps are deployed under `*.apps.fellaguy.in`**: that's the base zone, not `fellaguy.in`. The rest
+  of `fellaguy.in` is left alone; the dashboard only reads and writes records under `apps.fellaguy.in`.
+- 2026-12-18: The dev ports 5190 / 4100 / 4101 are this app's defaults from now on.
 - 2026-12-17: No tunnel takeover: none of my machines have hand-installed tunnels.
 - 2026-12-17: Names: package scope `@deployer/*`, agent `deployer-agent`, its frp unit `deployer-tunnel`, dashboard
   unit `app-deployer`, everything the agent puts on a server `deployer` (`/opt/deployer`, containers, network).

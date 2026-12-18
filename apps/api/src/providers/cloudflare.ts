@@ -62,16 +62,30 @@ export const cloudflare = {
     return all<CfZone>(token, '/zones')
   },
   zones: (token: string) => all<CfZone>(token, '/zones'),
+  /**
+   * The id of the zone `domain` is in: the zone itself, or the closest one above it. A dashboard zone can be a
+   * subdomain such as apps.fellaguy.in, whose records live in Cloudflare's fellaguy.in zone.
+   */
   zoneId: async (token: string, domain: string) => {
     const key = `${createHash('sha256').update(token).digest('hex').slice(0, 16)}:${domain}`
     const hit = zoneIds.get(key)
     if (hit) return hit
-    const [z] = (await call<CfZone[]>(token, `/zones?name=${encodeURIComponent(domain)}`)).result
-    if (!z) throw new CloudflareError(`${domain} isn't a zone this Cloudflare token can see`, 404)
-    zoneIds.set(key, z.id)
-    return z.id
+    const labels = domain.split('.')
+    for (let i = 0; i < labels.length - 1; i++) {
+      const name = labels.slice(i).join('.')
+      const z = (await call<CfZone[]>(token, `/zones?name=${encodeURIComponent(name)}`)).result.find((z) => z.name === name)
+      if (z) {
+        zoneIds.set(key, z.id)
+        return z.id
+      }
+    }
+    throw new CloudflareError(`${domain} isn't a zone this Cloudflare token can see, or under one`, 404)
   },
-  records: async (token: string, domain: string) => all<CfRecord>(token, `/zones/${await cloudflare.zoneId(token, domain)}/dns_records`, 500),
+  /** Records at `domain` and below it (all of the zone's when `domain` is the zone itself). */
+  records: async (token: string, domain: string) =>
+    (await all<CfRecord>(token, `/zones/${await cloudflare.zoneId(token, domain)}/dns_records`, 500)).filter(
+      (r) => r.name === domain || r.name.endsWith('.' + domain),
+    ),
 }
 
 /** Writes. Kept apart from the read-only calls above so they're easy to find and review. */

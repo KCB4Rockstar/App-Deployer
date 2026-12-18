@@ -43,9 +43,18 @@ export const dnsRouter = router({
         const [existing] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
         if (existing) throw new TRPCError({code: 'CONFLICT', message: `${existing.domain} is already the base zone`})
       }
-      const zones = await (await dnsFor(input.providerId)).zones()
-      if (!zones.includes(domain))
-        throw new TRPCError({code: 'BAD_REQUEST', message: `${domain} isn't a zone in that provider account`})
+      if (!/^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain))
+        throw new TRPCError({code: 'BAD_REQUEST', message: `${domain} isn't a domain name`})
+      const dns = await dnsFor(input.providerId)
+      const zones = await dns.zones()
+      // On Cloudflare the zone can be a subdomain of one of the account's zones (apps.fellaguy.in in fellaguy.in):
+      // the dashboard then only reads and writes records at and below it. DigitalOcean's API works per domain.
+      const ok = dns.kind === 'cloudflare' ? zones.some((z) => domain === z || domain.endsWith('.' + z)) : zones.includes(domain)
+      if (!ok)
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: dns.kind === 'cloudflare' ? `${domain} isn't in a zone that Cloudflare token can see` : `${domain} isn't a zone in that provider account`,
+        })
       const [row] = await db.insert(schema.dnsZones).values({...input, domain}).returning({id: schema.dnsZones.id})
       await audit(ctx.user, 'dns.zone_add', `zone:${row!.id}`, {domain, role: input.role}, ctx.ip)
       return row!

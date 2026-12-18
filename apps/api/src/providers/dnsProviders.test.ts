@@ -80,3 +80,30 @@ test("a domain the token can't see says so", async () => {
   const dns = cloudflareDns('Home', 'token-e')
   await assert.rejects(dns.records('other.com'), /isn't a zone this Cloudflare token can see/)
 })
+
+test('a subdomain such as apps.example.com uses the zone above it and only sees records under it', async () => {
+  stub((c) => {
+    if (c.path.startsWith('/zones?name=')) {
+      const name = new URLSearchParams(c.path.split('?')[1]).get('name')
+      return ok(name === 'example.com' ? [{id: 'z1', name: 'example.com', status: 'active', account: {id: 'a', name: 'a'}}] : [])
+    }
+    if (c.method === 'POST') return ok({id: 'r9', type: 'A', name: 'web.shop.apps.example.com', content: '203.0.113.5', ttl: 300, proxied: false})
+    return ok(
+      [
+        {id: 'r1', type: 'A', name: 'example.com', content: '203.0.113.1', ttl: 1, proxied: true},
+        {id: 'r2', type: 'A', name: 'www.example.com', content: '203.0.113.1', ttl: 1, proxied: true},
+        {id: 'r3', type: 'A', name: 'web.shop.apps.example.com', content: '203.0.113.5', ttl: 300, proxied: false},
+        {id: 'r4', type: 'A', name: 'notapps.example.com', content: '203.0.113.6', ttl: 300, proxied: false},
+      ],
+      {page: 1, per_page: 500, total_pages: 1, count: 4, total_count: 4},
+    )
+  })
+  const dns = cloudflareDns('Test', 'token-f')
+  const rs = await dns.records('apps.example.com')
+  assert.deepEqual(rs.map((r) => [r.id, r.name]), [['r3', 'web.shop']])
+  const r = await dns.create('apps.example.com', {type: 'A', name: 'web.shop', data: '203.0.113.5', ttl: 300})
+  const post = calls.find((c) => c.method === 'POST')!
+  assert.equal(post.path, '/zones/z1/dns_records')
+  assert.equal((post.body as {name: string}).name, 'web.shop.apps.example.com')
+  assert.equal(r.name, 'web.shop')
+})

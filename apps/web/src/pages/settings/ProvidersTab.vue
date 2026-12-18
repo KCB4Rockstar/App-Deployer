@@ -106,6 +106,14 @@ watch(addingZone, (v) => {
   const first = providers.data.value?.find((p) => p.hasToken)
   zForm.value = {providerId: first?.id ?? '', domain: '', role: hasBase.value ? 'custom' : 'base'}
 })
+// A Cloudflare zone can be used as a whole or from a subdomain down (apps.fellaguy.in in fellaguy.in).
+const zoneHint = computed(() => {
+  const list = domains.data.value
+  if (!list) return undefined
+  const kind = providers.data.value?.find((p) => p.id === zForm.value.providerId)?.kind
+  const zonesText = `Zones in this account: ${list.join(', ') || 'none'}`
+  return kind === 'cloudflare' && list.length ? `${zonesText}. Or a subdomain of one, such as apps.${list[0]}, to keep the dashboard's records under it.` : zonesText
+})
 const domains = useQuery({
   queryKey: computed(() => ['providers.domains', zForm.value.providerId]),
   queryFn: () => trpc.providers.domains.query({id: zForm.value.providerId}),
@@ -246,7 +254,7 @@ const removeZone = useMutation({
           <option v-for="p in providers.data.value?.filter((x) => x.hasToken)" :key="p.id" :value="p.id">{{ p.name }} ({{ KIND_LABEL[p.kind] ?? p.kind }})</option>
         </select>
       </Field>
-      <Field label="Domain" :hint="domains.data.value ? `Zones in this account: ${domains.data.value.join(', ') || 'none'}` : undefined">
+      <Field label="Domain" :hint="zoneHint">
         <Input v-model="zForm.domain" mono />
       </Field>
       <Field label="Role">
