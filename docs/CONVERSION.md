@@ -159,7 +159,9 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       My apps (2026-12-18), replacing what nginx serves on the server today:
       - fellaguy-site (`KCB4Rockstar/fellaguy-site`, image `fellaguy-site`): today `fellaguy.in` (the apex: naming
         needs apex support).
-      - JAR MC (`KCB4Rockstar/Just-a-Regular-MC-Site`, image `jar`): today `jar.fellaguy.in`.
+      - JAR MC (`KCB4Rockstar/Just-a-Regular-MC-Site`, image `jar`): today `jar.fellaguy.in`. That name is also the
+        target of the `_minecraft._tcp.jar` SRV record (unproxied A record: the Minecraft server), which a tunnel can't
+        carry, so the name check refuses it: the site needs another name, or the SRV another target.
       - NTac, TicTacToe-N (`KCB4Rockstar/N-Tic-Tac-Toe-Firebase-`, image `ntac`): today `ntac.fellaguy.in`. Firebase
         Auth needs the address in its authorized domains. Its Firebase config is set on the deployment's
         Environment (`FIREBASE_*`) and written into `/env.js` when the container starts: config lives in the
@@ -170,9 +172,24 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
         an uploads folder that survives deploys, the Maps key at build time).
       The three static sites have a Dockerfile, a Caddyfile (`/healthz` gives the version) and
       `.github/workflows/image.yml` (tag vX.Y.Z → `ghcr.io/kcb4rockstar/<image>:X.Y.Z`), pushed 2026-12-18.
-- [ ] Move a name from nginx to a deployment (deploy, take the name off nginx and its A record, publish it on the
-      tunnel), so the nginx sites can be replaced one by one. The name check refuses nginx names until then.
-- [ ] Apex names (`fellaguy.in` itself) for an app's main hostname.
+- [x] Move a name from nginx to a deployment (2026-12-18). The name check lists names held only by an nginx site or
+      their own A/AAAA/CNAME records as ones the deploy can take over; the deploy form has a box to tick, the
+      deployment keeps the approved names (`deployments.take_over`), and only for those does the tunnel step remove
+      the old records (logged in the task) before adding its CNAME. Never for a name an SRV/MX record points at or
+      another deployment uses. nginx keeps its site (and its LAN/IP traffic); taking the site out of nginx is by hand.
+- [x] Apex names: main name `@` = the zone itself, plus `www` (2026-12-18).
+- [x] Shared folders the nginx site served (`/IW3-usermaps`, `/IW4-usermaps` with listings, `/scripts` without),
+      used by GameSync: **virtual directories** (agent 0.37.0) on a deployment's page: a URL path, a folder on the
+      server, file list on/off. The server's Caddy serves them in a route of its own ahead of the app's, from folders
+      under /srv, /var/www, /mnt or /media mounted read-only into `deployer-caddy` (its setup step adds the mounts;
+      an older Caddy is restarted once, routes kept). Saving changes only that route. Also **server folders** (agent
+      0.36.0): folders mounted read-only into an app's own container, for apps that read files themselves.
+      Known: a listing's title and top breadcrumb say `/` instead of the directory's path (the prefix is stripped
+      before Caddy lists it); the file links work. nginx's `/_h5ai/` pointed at a folder that doesn't exist; dropped.
+      Tested 2026-12-18 on `fellaguy-in-test.fellaguy.in` (fellaguy-site 1.3.0): every path GameSync uses gives the same
+      files as nginx (manifests, version.json, GameSync.exe, a 113 MB map zip).
+- [ ] Switch `fellaguy.in` itself: deploy fellaguy-site with main name `@`, take over `fellaguy.in` and `www`, add the
+      three virtual directories, check, then remove the test deployment. After that: ntac, jar (see above).
 - [ ] Local backup, restore, and upload to the off-site bucket (R2).
 - [ ] Heartbeat, metrics, logs and alerts all show for it.
 
