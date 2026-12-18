@@ -158,8 +158,10 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
         needs apex support).
       - JAR MC (`KCB4Rockstar/Just-a-Regular-MC-Site`, image `jar`): today `jar.fellaguy.in`.
       - NTac, TicTacToe-N (`KCB4Rockstar/N-Tic-Tac-Toe-Firebase-`, image `ntac`): today `ntac.fellaguy.in`. Firebase
-        Auth needs the address in its authorized domains. Its Firebase config is built in from the repo's Actions
-        secrets `VITE_FIREBASE_*`.
+        Auth needs the address in its authorized domains. Its Firebase config is set on the deployment's
+        Environment (`FIREBASE_*`) and written into `/env.js` when the container starts: config lives in the
+        dashboard, never in GitHub (the repos' workflows use no secrets of their own). Use this pattern for any
+        static site that needs config.
       - TTRL Toilets App (`KCB4Rockstar/ttrl-toilets-rental`): client + API + Postgres, Puppeteer, uploads. Not done:
         needs app changes (database settings from the dashboard, no SSL to the local Postgres, Chromium in the image,
         an uploads folder that survives deploys, the Maps key at build time).
