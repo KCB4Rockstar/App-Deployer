@@ -478,6 +478,11 @@ export const deploymentsRouter = router({
         /** For a component that needs the database on a cloud server. */
         clusterId: z.string().uuid().nullable(),
         components: z.array(z.object({key: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)})).min(1),
+        /**
+         * Another deployment of the same app whose environment is copied first (on the server, values never leave it
+         * decrypted); `settings` then override. The dashboard's own keys (database, PORT) aren't copied.
+         */
+        copyEnvFrom: z.string().uuid().nullable().default(null),
         /** Its first settings (the containers' environment), saved before the first deploy. Kept as secrets. */
         settings: z.array(z.object({key: z.string().regex(ENV_KEY), value: z.string().max(10_000)})).max(100).default([]),
       }),
@@ -531,6 +536,14 @@ export const deploymentsRouter = router({
         }
       }
 
+      const copied = input.copyEnvFrom
+        ? await db.select().from(schema.deploymentSettings).where(eq(schema.deploymentSettings.deploymentId, input.copyEnvFrom))
+        : []
+      if (input.copyEnvFrom) {
+        const [src] = await db.select({appId: schema.deployments.appId}).from(schema.deployments).where(eq(schema.deployments.id, input.copyEnvFrom))
+        if (src?.appId !== app.id) throw new TRPCError({code: 'BAD_REQUEST', message: `The environment can only be copied from another deployment of ${app.name}`})
+      }
+
       // A deployment's codename is its own (its folder, containers and database are named after it).
       const [taken] = await db.select({id: schema.clients.id}).from(schema.clients).where(eq(schema.clients.codename, input.codename))
       if (taken) throw new TRPCError({code: 'CONFLICT', message: `A deployment called ${input.codename} already exists`})
@@ -557,6 +570,9 @@ export const deploymentsRouter = router({
         return dep!.id
       })
       if (place && databaseName) await initialAppSettings(deploymentId, databaseName, place, ctx.user.label)
+      for (const s of copied)
+        if (!MANAGED_KEYS.has(s.key) && !/^DB2_/.test(s.key) && s.key !== 'DATABASE_URL')
+          await setDeploymentSetting(deploymentId, s.key, decryptSecret(s.valueEnc), s.secret, ctx.user.label)
       for (const s of input.settings) await setDeploymentSetting(deploymentId, s.key, s.value, true, ctx.user.label)
 
       const versions = Object.fromEntries(chosen.map((c) => [c.comp.key, c.version]))
@@ -564,7 +580,7 @@ export const deploymentsRouter = router({
         {serverId: server.id, deploymentId, kind: 'provision', args: {}, requestedBy: ctx.user.label},
         (job) => provisionApp(job, deploymentId, versions, ctx.user.label),
       )
-      await audit(ctx.user, 'app.deploy', `deployment:${deploymentId}`, {app: app.key, codename: input.codename, server: server.name, versions, takeOver}, ctx.ip)
+      await audit(ctx.user, 'app.deploy', `deployment:${deploymentId}`, {app: app.key, codename: input.codename, server: server.name, versions, takeOver, copyEnvFrom: input.copyEnvFrom, copiedKeys: copied.map((s) => s.key)}, ctx.ip)
       return {deploymentId, taskId: r.taskId, app: app.key}
     }),
 

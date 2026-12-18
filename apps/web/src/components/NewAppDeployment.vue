@@ -20,6 +20,10 @@ const router = useRouter()
 
 const opts = useQuery({queryKey: ['deployments.formOptions'], queryFn: () => trpc.deployments.formOptions.query(), enabled: open})
 const apps = computed(() => (opts.data.value?.apps ?? []).filter((a) => !a.vec))
+// Other deployments of the chosen app, to copy the environment from (on the server; values aren't shown here).
+const deployments = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), enabled: open})
+const copyEnvFrom = ref('')
+const copyChoices = computed(() => (deployments.data.value ?? []).filter((d) => d.appKey === app.value?.key))
 
 const form = reactive({
   appId: '',
@@ -64,6 +68,7 @@ watch(
 )
 
 const app = computed(() => apps.value.find((a) => a.id === form.appId))
+watch(() => form.appId, () => (copyEnvFrom.value = ''))
 const components = computed(() => (opts.data.value?.components ?? []).filter((c) => c.appId === form.appId))
 const versions = useComponentVersions(() => components.value.filter((c) => c.deployable).map((c) => c.key), open)
 watch(
@@ -161,6 +166,7 @@ const create = useMutation({
       codename: codename.value,
       mainName: mainName.value,
       takeOver: takeOverNames.value.length > 0 && takeOver.value,
+      copyEnvFrom: copyEnvFrom.value || null,
       displayName: form.displayName.trim(),
       serverId: form.serverId,
       clusterId: needsDb.value && form.serverKind === 'droplet' ? form.clusterId : null,
@@ -267,6 +273,17 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
           </div>
           <p v-if="missingRequired.length" class="text-xs text-bad">{{ missingRequired.join(' and ') }} required.</p>
         </div>
+
+        <Field
+          v-if="copyChoices.length"
+          label="Copy environment from"
+          hint="Another deployment of this app: its environment is copied as it is (secrets stay secret). Settings below override it."
+        >
+          <select v-model="copyEnvFrom" :class="selectClass">
+            <option value="">Nothing</option>
+            <option v-for="d in copyChoices" :key="d.id" :value="d.id">{{ d.displayName }} ({{ d.codename }})</option>
+          </select>
+        </Field>
 
         <Field
           label="Settings"
