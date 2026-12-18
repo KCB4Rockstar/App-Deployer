@@ -153,6 +153,20 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       (`swap.sh` assumes a droplet; check whether it should run on a local server).
 - [ ] Deploy one real app: image pulled, Caddy route, local Postgres database, tunnel hostname and DNS record on my
       domain, working over HTTPS.
+      My apps (2026-12-18), replacing what nginx serves on the server today:
+      - fellaguy-site (`KCB4Rockstar/fellaguy-site`, image `fellaguy-site`): today `fellaguy.in` (the apex: naming
+        needs apex support).
+      - JAR MC (`KCB4Rockstar/Just-a-Regular-MC-Site`, image `jar`): today `jar.fellaguy.in`.
+      - NTac, TicTacToe-N (`KCB4Rockstar/N-Tic-Tac-Toe-Firebase-`, image `ntac`): today `ntac.fellaguy.in`. Firebase
+        Auth needs the address in its authorized domains.
+      - TTRL Toilets App (`KCB4Rockstar/ttrl-toilets-rental`): client + API + Postgres, Puppeteer, uploads. Not done:
+        needs app changes (database settings from the dashboard, no SSL to the local Postgres, Chromium in the image,
+        an uploads folder that survives deploys, the Maps key at build time).
+      The three static sites have a Dockerfile, a Caddyfile (`/healthz` gives the version) and
+      `.github/workflows/image.yml` (tag vX.Y.Z → `ghcr.io/kcb4rockstar/<image>:X.Y.Z`), pushed 2026-12-18.
+- [ ] Move a name from nginx to a deployment (deploy, take the name off nginx and its A record, publish it on the
+      tunnel), so the nginx sites can be replaced one by one. The name check refuses nginx names until then.
+- [ ] Apex names (`fellaguy.in` itself) for an app's main hostname.
 - [ ] Local backup, restore, and upload to the off-site bucket (R2).
 - [ ] Heartbeat, metrics, logs and alerts all show for it.
 

@@ -44,11 +44,6 @@ const setRegistry = useMutation({
     qc.invalidateQueries({queryKey: ['deploySettings.versions']})
   },
 })
-const versions = useQuery({
-  queryKey: ['deploySettings.versions', 'backend'],
-  queryFn: () => trpc.deploySettings.versions.query({component: 'backend'}),
-  enabled: computed(() => !!q.data.value?.registry.hasToken),
-})
 
 // ---- shared values
 const editing = ref<{key: string; value: string; secret: boolean; isNew: boolean} | null>(null)
@@ -107,10 +102,6 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
           </div>
           <p v-if="setRegistry.error.value" class="text-sm text-bad">{{ errorMessage(setRegistry.error.value) }}</p>
         </form>
-        <p v-if="versions.data.value" class="mt-3 text-xs text-fg-muted">
-          <template v-if="versions.data.value.error"><span class="text-bad">{{ versions.data.value.error }}</span></template>
-          <template v-else>Backend versions available: {{ versions.data.value.versions.slice(0, 8).join(', ') || 'none yet' }}</template>
-        </p>
       </template>
     </Card>
 
