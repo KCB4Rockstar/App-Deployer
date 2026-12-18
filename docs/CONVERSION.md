@@ -188,8 +188,11 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       before Caddy lists it); the file links work. nginx's `/_h5ai/` pointed at a folder that doesn't exist; dropped.
       Tested 2026-12-18 on `fellaguy-in-test.fellaguy.in` (fellaguy-site 1.3.0): every path GameSync uses gives the same
       files as nginx (manifests, version.json, GameSync.exe, a 113 MB map zip).
-- [ ] Switch `fellaguy.in` itself: deploy fellaguy-site with main name `@`, take over `fellaguy.in` and `www`, add the
-      three virtual directories, check, then remove the test deployment. After that: ntac, jar (see above).
+- [x] Switched `fellaguy.in` itself (2026-12-18): deployment `fellaguy` (fellaguy-site 1.3.0, main name `@`) took
+      over `fellaguy.in` and `www` (their old records were `A 181.188.24.246`, proxied: to go back, put those back in
+      place of the tunnel CNAMEs) and has the three virtual directories; checked, test deployment removed. nginx's
+      `fellaguy.in` site still exists and answers on the LAN (GameSync tries `http://192.168.0.50` first); remove it
+      by hand once nothing on the LAN needs it. Next: ntac, then jar (see above).
 - [ ] Local backup, restore, and upload to the off-site bucket (R2).
 - [ ] Heartbeat, metrics, logs and alerts all show for it.
 
