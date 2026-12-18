@@ -101,7 +101,7 @@ export async function moveDeployment(job: Job, deploymentId: string, targetServe
   await job.agentOn(source.id, 'removeDeployment', {removeDeployment: {code, deleteFiles: false}}, 5 * 60_000).catch(async (err: Error) => {
     await job.log(`! Couldn't remove them: ${err.message}. They're stopped; remove them later from the cleanup report.`)
   })
-  await job.log(`Its files stay in /opt/vec/${code} on ${source.name} until you remove them.`)
+  await job.log(`Its files stay in /opt/deployer/${code} on ${source.name} until you remove them.`)
 
   const custom = hosts.filter((h) => !h.endsWith('.' + zone.domain))
   if (custom.length) {

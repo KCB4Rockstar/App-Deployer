@@ -23,7 +23,7 @@ import (
 // bytes sent and response times, read from the access logs since the dashboard last asked. Only counts leave the
 // server, never the log lines (no IPs, paths or user agents).
 //
-//   Caddy (servers the dashboard runs): its access log is switched on here, written to /opt/vec/caddy/run.
+//   Caddy (servers the dashboard runs): its access log is switched on here, written to /opt/deployer/caddy/run.
 //   nginx (old pm2 servers): the access logs its config already writes are read as they are; nothing in nginx is
 //   changed. A log whose format has no $host is only attributed to a hostname when one server block alone writes it.
 //
@@ -31,7 +31,7 @@ import (
 
 const (
 	reqReadMax        = 64 << 20 // per log per call; more than that and the middle is skipped
-	caddyAccessLog    = "/opt/vec/caddy/run/access.log"
+	caddyAccessLog    = "/opt/deployer/caddy/run/access.log"
 	caddyAccessLogger = "vecaccess"
 )
 
@@ -110,7 +110,7 @@ func readRequestStats(ctx context.Context, s requestStatsSpec) (map[string]strin
 		}
 	}
 
-	if _, err := os.Stat("/opt/vec/caddy/run/admin.sock"); err == nil {
+	if _, err := os.Stat("/opt/deployer/caddy/run/admin.sock"); err == nil {
 		src := reqSource{Kind: "caddy", Path: caddyAccessLog, Hosts: []string{}, HasHost: true, HasTime: true}
 		if err := ensureCaddyAccessLog(ctx); err != nil {
 			src.Error = "switching on Caddy's access log: " + err.Error()
@@ -239,12 +239,12 @@ func ensureCaddyAccessLog(ctx context.Context) error {
 			return fmt.Errorf("setting the log (%d): %v", st, err)
 		}
 	}
-	b, status, err = caddy(ctx, http.MethodGet, "/config/apps/http/servers/vec/logs", nil)
+	b, status, err = caddy(ctx, http.MethodGet, "/config/apps/http/servers/deployer/logs", nil)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusOK || strings.TrimSpace(string(b)) == "null" || !strings.Contains(string(b), caddyAccessLogger) {
-		if _, st, err := caddy(ctx, http.MethodPost, "/config/apps/http/servers/vec/logs", map[string]any{"default_logger_name": caddyAccessLogger}); err != nil || st >= 300 {
+		if _, st, err := caddy(ctx, http.MethodPost, "/config/apps/http/servers/deployer/logs", map[string]any{"default_logger_name": caddyAccessLogger}); err != nil || st >= 300 {
 			return fmt.Errorf("pointing the server at the log (%d): %v", st, err)
 		}
 	}

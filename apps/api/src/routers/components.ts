@@ -5,6 +5,7 @@ import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
 import {vecAppId} from '../apps.ts'
+import {GhcrImage} from '@deployer/shared'
 
 const prefix = z
   .string()
@@ -13,10 +14,7 @@ const prefix = z
 
 /** The run settings of an app's service or worker (VEC's own components are run as the agent knows them). */
 const runSettings = {
-  image: z
-    .string()
-    .regex(/^ghcr\.io\/varion-technologies\/[a-z0-9._-]+$/, "one of Varion's GHCR images (ghcr.io/varion-technologies/…), without a tag")
-    .nullable(),
+  image: GhcrImage.nullable(),
   port: z.number().int().min(1).max(65535).nullable(),
   healthPath: z
     .string()

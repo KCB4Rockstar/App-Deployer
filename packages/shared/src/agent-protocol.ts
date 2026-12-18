@@ -75,9 +75,9 @@ export type NginxSite = z.infer<typeof NginxSite>
  * can only ask for a step by name, never send its own commands.
  *   updates  stops Ubuntu's automatic updates from restarting pm2, Docker or containerd (updates still install)
  *   swap   a 2 GB swap file, so a deploy on a 2 GB droplet doesn't get killed for memory
- *   docker Docker Engine + compose from Docker's apt repository, log rotation, the `vec` network and /opt/vec
+ *   docker Docker Engine + compose from Docker's apt repository, log rotation, the `vec` network and /opt/deployer
  *   caddy  Caddy in Docker on ports 80/443, serving TLS for every deployment (replaces nginx + certbot)
- *   meilisearch  one Meilisearch container (vec-meili) shared by the server's deployments. Each deployment gets its
+ *   meilisearch  one Meilisearch container (deployer-meili) shared by the server's deployments. Each deployment gets its
  *          own key that only reaches its own index. The master key is generated on the server and never leaves it.
  */
 export const SetupStep = z.enum(['updates', 'swap', 'print', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
@@ -134,7 +134,7 @@ export const Inventory = z.object({
   pgDump: z.string().nullable().optional(),
   /**
    * Disk each client's own files take, measured at most hourly (agents from 0.17.0): `clients` by deployment codename
-   * (/opt/vec/deployments and /opt/vec/frontends), `pm2` by pm2 app name (its public, views, sketches, expenses, logs).
+   * (/opt/deployer/deployments and /opt/deployer/frontends), `pm2` by pm2 app name (its public, views, sketches, expenses, logs).
    */
   usage: z.object({measuredAt: z.string(), clients: z.record(z.string(), z.number()), pm2: z.record(z.string(), z.number())}).optional(),
   /** The machine's private IPv4 addresses on its network cards, for local network access. From 0.18.0. */
@@ -167,8 +167,7 @@ export type LocalDatabase = z.infer<typeof LocalDatabase>
 
 /**
  * The tunnel on a local server. `proxies` comes from frpc's own status page (127.0.0.1 only): one entry per published
- * name, `running` once frps has accepted it. `legacy` lists tunnels installed by hand with vec-core-admin/tunnel
- * (systemd units varion-tunnel-<name>), which applyTunnel can take over.
+ * name, `running` once frps has accepted it.
  */
 export const TunnelStatus = z.object({
   frpcVersion: z.string().nullable(),
@@ -177,17 +176,6 @@ export const TunnelStatus = z.object({
   error: z.string().nullable(),
   proxies: z.array(
     z.object({name: z.string(), status: z.string(), error: z.string(), localAddr: z.string(), remoteAddr: z.string()}),
-  ),
-  legacy: z.array(
-    z.object({
-      unit: z.string(),
-      name: z.string(),
-      frontendPort: z.number().int().nullable(),
-      backendPort: z.number().int().nullable(),
-      active: z.boolean(),
-      /** A Windows scheduled task VarionTunnel-<name> (install.ps1 -Install), seen from WSL (agents from 0.16.1). */
-      windows: z.boolean().optional(),
-    }),
   ),
 })
 export type TunnelStatus = z.infer<typeof TunnelStatus>
@@ -246,7 +234,6 @@ export const CommandName = z.enum([
   'removeComponent',
   'copyLegacyFiles',
   'localDatabase',
-  'cleanupLegacyTunnel',
   'lanAccess',
   'readTableSizes',
   'setLocalName',
@@ -256,6 +243,13 @@ export const CommandName = z.enum([
   'deleteLocalDump',
 ])
 export type CommandName = z.infer<typeof CommandName>
+
+/**
+ * A GHCR image without its tag: ghcr.io/<owner>/<name>, the owner being a GitHub user or organization (lowercase, as
+ * GHCR names them). Which images a server can pull is up to the pull token (Settings → Deploy). Any owner from agent
+ * 0.34.0; older agents only took ghcr.io/varion-technologies/*.
+ */
+export const GhcrImage = z.string().regex(/^ghcr\.io\/[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100}$/, 'a GHCR image such as ghcr.io/owner/my-app, without a tag')
 
 export const Codename = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/, 'lowercase letters, digits and dashes, starting with a letter')
 const ComponentKey = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
@@ -267,7 +261,7 @@ const ComponentKey = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
  * time. The old container is kept, stopped, for a rollback.
  *
  * For a static frontend (kind `spa`) the image only carries files in /site: the agent copies them to
- * /opt/vec/frontends/<code>/<component>/<release>/, writes `siteConfig` there as config.json, and points Caddy's
+ * /opt/deployer/frontends/<code>/<component>/<release>/, writes `siteConfig` there as config.json, and points Caddy's
  * route at the new folder. The previous folder is kept for a rollback.
  */
 export const DeploySpec = z.object({
@@ -280,8 +274,8 @@ export const DeploySpec = z.object({
    * reach as {{internal:<component>}}. A worker has no port or route; on a deploy its old container stops first.
    */
   kind: z.enum(['api', 'spa', 'service', 'worker']),
-  /** Image without the tag. Only Varion's GHCR images are accepted. */
-  image: z.string().regex(/^ghcr\.io\/varion-technologies\/[a-z0-9._-]+$/),
+  /** Image without the tag (see GhcrImage). */
+  image: GhcrImage,
   version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
   /** At least one for api and spa; none for a worker; a service without any is reached only internally. */
   hostnames: z.array(z.string().regex(/^[a-z0-9.-]+$/)),
@@ -497,9 +491,7 @@ export type RequestStats = z.infer<typeof RequestStats>
 /**
  * applyTunnel (agents from 0.10.0): makes deployer-tunnel publish exactly these proxies. Installs frpc first if it isn't
  * there or is another version: frp's release archive from GitHub, which must match `sha256` (frp's published checksum
- * for this server's architecture). `adopt` names older
- * varion-tunnel-<name> units (or, inside WSL, Windows scheduled tasks VarionTunnel-<name>) to stop and disable first, so their names can move to deployer-tunnel. No proxies: deployer-tunnel
- * is stopped and removed.
+ * for this server's architecture). No proxies: deployer-tunnel is stopped and removed.
  */
 export const TunnelName = z.string().regex(/^[a-z0-9]([a-z0-9-]{0,58}[a-z0-9])?$/)
 export const ApplyTunnel = z.object({
@@ -515,7 +507,6 @@ export const ApplyTunnel = z.object({
       localPort: z.number().int().min(1).max(65535),
     }),
   ),
-  adopt: z.array(z.string().regex(/^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$/)),
 })
 export type ApplyTunnel = z.infer<typeof ApplyTunnel>
 
@@ -649,13 +640,8 @@ export const CommandArgs = z.object({
   readErrorLogs: ReadErrorLogs.optional(),
   applyTunnel: ApplyTunnel.optional(),
   /**
-   * cleanupLegacyTunnel (agents from 0.16.2): removes a hand-installed tunnel that was taken over (its systemd unit or
-   * Windows scheduled task, and what the old installer made in its folder), once the agent's tunnel serves its names.
-   */
-  cleanupLegacyTunnel: z.object({unit: z.string().regex(/^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$/)}).optional(),
-  /**
    * serverCleanup (agents from 0.20.0): once a server's clients run in containers, removes the stopped old pm2 apps
-   * (each folder packed into /opt/vec/archive, checked, then deleted; keepFiles leaves it), takes the named nginx sites
+   * (each folder packed into /opt/deployer/archive, checked, then deleted; keepFiles leaves it), takes the named nginx sites
    * out of use, and stops pm2 and nginx at boot once nothing is left for them. dryRun reports it all and changes nothing.
    */
   serverCleanup: z

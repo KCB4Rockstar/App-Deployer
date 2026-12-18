@@ -219,7 +219,7 @@ export const backupsRouter = router({
       })
     }
     for (const o of objects ?? []) {
-      if (tracked.has(o.key) || o.key.endsWith('/.vec-deploy-check')) continue
+      if (tracked.has(o.key) || o.key.endsWith('/.app-deployer-check')) continue
       // A file in a client's folder (<prefix>/<codename>/…) is that client's.
       const folder = o.key.slice(target!.prefix.length + 1).split('/')
       const code = folder.length > 1 ? folder[0]! : null

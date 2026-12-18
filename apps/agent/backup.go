@@ -75,7 +75,7 @@ func backupDatabase(ctx context.Context, s backupSpec, out io.Writer) error {
 		return fmt.Errorf("pulling %s: %w", image, err)
 	}
 
-	name := fmt.Sprintf("vec-%s-backup", s.Code)
+	name := fmt.Sprintf("deployer-%s-backup", s.Code)
 	_ = docker(ctx, io.Discard, "rm", "-f", name)
 	sslmode := "disable"
 	if s.SSL {

@@ -19,7 +19,7 @@ if [ -z "${WSL_INTEROP:-}" ]; then
 fi
 ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
 [ -x "$ps" ] || { echo "Windows PowerShell isn't at $ps" >&2; exit 1; }
-distro="${WSL_DISTRO_NAME:-vec}"
+distro="${WSL_DISTRO_NAME:-deployer}"
 case "$distro" in *[!A-Za-z0-9._-]*) echo "Unexpected WSL distro name" >&2; exit 1 ;; esac
 
 script=$(cat <<'PS'

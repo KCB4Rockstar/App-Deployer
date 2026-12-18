@@ -89,7 +89,7 @@ export const dbClusters = pgTable(
   (t) => [uniqueIndex('db_clusters_name').on(t.name)],
 )
 
-/** DNS zones the dashboard may read and write. `role = base` is varion.one; `custom` is a client's own domain. */
+/** DNS zones the dashboard may read and write. `role = base` is the main domain every deployment gets its hostnames under; `custom` is another domain. */
 export const dnsZones = pgTable(
   'dns_zones',
   {
@@ -485,18 +485,18 @@ export const migrations = pgTable('migrations', {
   createdAt: createdAt(),
 })
 
-// ---- custom domains: a client's own hostname served next to its varion.one one
+// ---- custom domains: a client's own hostname served next to its base-domain one
 
 export type DomainCheck = {
   at: string
   ok: boolean
-  /** How the name reaches the server: a CNAME to the varion.one name (follows server moves) or an A record. */
+  /** How the name reaches the server: a CNAME to the base-domain name (follows server moves) or an A record. */
   via: 'cname' | 'a' | null
   message: string
 }
 
 /**
- * A client's own hostname (admin.clientdomain.com) for one of its components. The varion.one hostname stays the
+ * A client's own hostname (admin.clientdomain.com) for one of its components. The base-domain hostname stays the
  * canonical one; once the alias's DNS points at the server it's added to the component's hostnames ("active") and
  * Caddy gets its certificate.
  */
@@ -738,8 +738,8 @@ export const logCursors = pgTable(
 )
 
 /**
- * A name published through the frp tunnel from a local server: https://<name>.remote.varion.one goes to the front end on
- * frontendPort and https://<name>api.remote.varion.one to the backend on backendPort. Names are global (frps refuses
+ * A name published through the frp tunnel from a local server: https://<name>.<tunnel domain> goes to the front end on
+ * frontendPort and https://<name>api.<tunnel domain> to the backend on backendPort. Names are global (frps refuses
  * a second client with the same one). Several tunnels can share a server, one per client there, each with its own
  * ports. The server's agent runs one frpc with every tunnel of its server.
  */

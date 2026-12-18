@@ -18,7 +18,7 @@ const firing = useQuery({queryKey: ['alerts.firing'], queryFn: () => trpc.alerts
 const o = computed(() => overview.data.value)
 // First-run checklist: a provider, the base zone, servers with agents, and clusters.
 const steps = computed(() => [
-  {done: (zones.data.value ?? []).some((z) => z.role === 'base'), label: 'Add a DigitalOcean account and the varion.one zone', to: '/settings/providers'},
+  {done: (zones.data.value ?? []).some((z) => z.role === 'base'), label: 'Add a DNS provider account and your base zone', to: '/settings/providers'},
   {done: (o.value?.servers ?? 0) > 0, label: 'Register your servers', to: '/servers'},
   {done: (o.value?.servers ?? 0) > 0 && o.value?.neverConnected === 0, label: 'Install the agent on each server', to: '/servers'},
   {done: (o.value?.clusters ?? 0) > 0, label: 'Add the DB clusters', to: '/clusters'},

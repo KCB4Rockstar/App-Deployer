@@ -87,7 +87,7 @@ function edit(row: {key: string; secret: boolean; value: string | null}) {
   <div class="space-y-6">
     <Card
       title="Image registry"
-      description="Backend images are private packages on GHCR. Use a GitHub classic personal access token with only the read:packages scope. Servers use it for each pull and don't keep it."
+      description="App images are packages on GHCR (ghcr.io/<your GitHub user>/<image>). Use a GitHub classic personal access token with only the read:packages scope. Servers use it for each pull and don't keep it."
     >
       <template v-if="q.data.value">
         <div v-if="q.data.value.registry.hasToken && !editingRegistry" class="flex flex-wrap items-center gap-3 text-sm">

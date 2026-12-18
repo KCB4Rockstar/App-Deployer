@@ -1,4 +1,4 @@
-// Custom domains: a client's own hostname (admin.clientdomain.com) served next to its varion.one one. The dashboard
+// Custom domains: a client's own hostname (admin.clientdomain.com) served next to its base-domain one. The dashboard
 // can't change the client's DNS, so it says which record to add, checks it against public resolvers, and only then
 // adds the name to the component's hostnames. Caddy issues the certificate on the next deploy, so a name that
 // doesn't point here yet never causes failed certificate attempts.
@@ -19,7 +19,7 @@ resolver.setServers(['1.1.1.1', '8.8.8.8'])
 const strip = (h: string) => h.toLowerCase().replace(/\.$/, '')
 
 
-/** The component's varion.one hostname: what a custom domain should CNAME to. */
+/** The component's base-domain hostname: what a custom domain should CNAME to. */
 export function canonicalHost(hostnames: string[], zone: string) {
   return hostnames.find((h) => h.endsWith('.' + zone)) ?? null
 }

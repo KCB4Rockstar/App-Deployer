@@ -10,10 +10,20 @@ import {AUTO_KEEP_DEFAULT, AUTO_REASONS, autoKeep, automaticToPrune, nextDue, ni
 import {github, versionChanges} from '../deploy/changes.ts'
 import {ENV_KEY, KNOWN_SHARED, MANAGED_KEYS, listTags, regionValueProblem, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
 
-async function backendImage() {
-  const [c] = await db.select({image: schema.components.image}).from(schema.components).where(eq(schema.components.key, 'backend'))
-  if (!c?.image) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The backend component has no image set'})
-  return c.image
+/** Some component's image, to check pull credentials against (null before any component has one). */
+async function someImage() {
+  const [c] = await db.select({image: schema.components.image}).from(schema.components).where(isNotNull(schema.components.image)).limit(1)
+  return c?.image ?? null
+}
+
+/** Without an image to try, checks that the token is valid for that user and has read:packages (classic tokens list their scopes). */
+async function checkPullToken(username: string, token: string) {
+  const res = await github('/user', token)
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`)
+  const login = ((await res.json()) as {login?: string}).login ?? ''
+  if (login.toLowerCase() !== username.toLowerCase()) throw new Error(`the token belongs to ${login}, not ${username}`)
+  const scopes = (res.headers.get('x-oauth-scopes') ?? '').split(',').map((s) => s.trim())
+  if (!scopes.includes('read:packages') && !scopes.includes('write:packages')) throw new Error('the token needs the read:packages scope (a classic token)')
 }
 
 export const deploySettingsRouter = router({
@@ -31,7 +41,7 @@ export const deploySettingsRouter = router({
       backup: {
         region: plain('region'),
         bucket: plain('bucket'),
-        prefix: plain('prefix') ?? 'vec-deploy-backups',
+        prefix: plain('prefix') ?? 'app-deployer-backups',
         accessKeyId: plain('accessKeyId'),
         hasSecret: bk.some((r) => r.key === 'secretAccessKey'),
         updatedAt: bk.find((r) => r.key === 'secretAccessKey')?.updatedAt ?? null,
@@ -136,14 +146,15 @@ export const deploySettingsRouter = router({
     return r
   }),
 
-  /** Saves GHCR pull credentials after checking they can list the backend's tags. */
+  /** Saves GHCR pull credentials after checking they can list a component image's tags (or, with none yet, the token itself). */
   setRegistry: protectedProcedure
     .input(z.object({username: z.string().min(1).max(100), token: z.string().min(10).max(400)}))
     .mutation(async ({ctx, input}) => {
-      const image = await backendImage()
-      let versions: string[]
+      const image = await someImage()
+      let versions: string[] = []
       try {
-        versions = await listTags(image, {username: input.username, password: input.token})
+        if (image) versions = await listTags(image, {username: input.username, password: input.token})
+        else await checkPullToken(input.username, input.token)
       } catch (e) {
         throw new TRPCError({code: 'BAD_REQUEST', message: `GHCR didn't accept it: ${(e as Error).message}`})
       }

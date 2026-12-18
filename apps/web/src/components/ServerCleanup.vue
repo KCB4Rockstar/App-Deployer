@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Cleaning up a server after its clients moved into containers: the old pm2 apps (each folder packed into
-// /opt/vec/archive, checked, then deleted; Meilisearch and static file servers only leave pm2) and their nginx sites.
+// /opt/deployer/archive, checked, then deleted; Meilisearch and static file servers only leave pm2) and their nginx sites.
 // pm2 and nginx are stopped once nothing is left for them, never uninstalled. Allowed only when nothing there is
 // live, and always after a dry run of exactly what's picked. Docker images are never touched.
 import {computed, reactive, ref, watch} from 'vue'
@@ -82,7 +82,7 @@ function finished() {
     </template>
 
     <p v-if="!shown" class="text-xs text-fg-muted">
-      Each old app's folder is packed into /opt/vec/archive (without node_modules) and checked before it's deleted. pm2 and nginx
+      Each old app's folder is packed into /opt/deployer/archive (without node_modules) and checked before it's deleted. pm2 and nginx
       are stopped once nothing is left for them, not uninstalled. Docker images, databases, Postgres and the tunnel are never
       touched.
     </p>
@@ -146,7 +146,7 @@ function finished() {
         <div v-if="dryRunOk" class="rounded-md border border-border bg-muted/60 p-3 text-sm">
           <p class="mb-2">
             The dry run passed. Cleaning up can't be undone from the dashboard: switching back to pm2 stops being possible for
-            these clients (their folders stay in /opt/vec/archive). Type <span class="font-mono">{{ p.server.name }}</span> to confirm.
+            these clients (their folders stay in /opt/deployer/archive). Type <span class="font-mono">{{ p.server.name }}</span> to confirm.
           </p>
           <div class="flex items-center gap-2">
             <Input v-model="confirmName" class="max-w-xs" autocomplete="off" />

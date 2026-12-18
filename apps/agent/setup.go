@@ -37,7 +37,7 @@ func isSetupStep(name string) bool {
 // ---- checks, reported with every inventory
 
 func collectSetup(ctx context.Context) []SetupCheck {
-	checks := []SetupCheck{checkUpdates(), checkSwap(), checkPrint(ctx), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "vec-caddy"), checkLocal(ctx, "meilisearch-local", "vec-meili"), checkPostgresLocal(ctx)}
+	checks := []SetupCheck{checkUpdates(), checkSwap(), checkPrint(ctx), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "deployer-caddy"), checkLocal(ctx, "meilisearch-local", "deployer-meili"), checkPostgresLocal(ctx)}
 	if isWSL() {
 		checks = append(checks, checkMirrored(ctx))
 	}
@@ -115,7 +115,7 @@ func checkLocal(ctx context.Context, step, container string) SetupCheck {
 		}
 	case "host false":
 		return check(step, "missing", "Installed but stopped.")
-	case "vec true", "vec false":
+	case "deployer true", "deployer false":
 		return check(step, "blocked", "This machine runs the cloud-server version.")
 	}
 	return check(step, "missing", "")
@@ -141,7 +141,7 @@ func checkPostgresLocal(ctx context.Context) SetupCheck {
 }
 
 func checkMeili(ctx context.Context) SetupCheck {
-	out, err := run(ctx, 10*time.Second, "docker", "inspect", "-f", "{{.State.Running}}", "vec-meili")
+	out, err := run(ctx, 10*time.Second, "docker", "inspect", "-f", "{{.State.Running}}", "deployer-meili")
 	if err == nil && strings.TrimSpace(string(out)) == "true" {
 		return check("meilisearch", "done", "")
 	}
@@ -156,7 +156,7 @@ func checkUpdates() SetupCheck {
 	if _, err := os.Stat("/etc/needrestart"); err != nil {
 		return check("updates", "done", "")
 	}
-	if _, err := os.Stat("/etc/needrestart/conf.d/90-vec.conf"); err != nil {
+	if _, err := os.Stat("/etc/needrestart/conf.d/90-deployer.conf"); err != nil {
 		return check("updates", "missing", "Automatic updates can restart pm2 or Docker, and every app with them, at a random time of day.")
 	}
 	return check("updates", "done", "")
@@ -207,11 +207,11 @@ func checkDocker(ctx context.Context) SetupCheck {
 	if _, err := run(ctx, 10*time.Second, "docker", "compose", "version"); err != nil {
 		missing = append(missing, "the compose plugin")
 	}
-	if _, err := run(ctx, 10*time.Second, "docker", "network", "inspect", "vec"); err != nil {
-		missing = append(missing, "the vec network")
+	if _, err := run(ctx, 10*time.Second, "docker", "network", "inspect", "deployer"); err != nil {
+		missing = append(missing, "the deployer network")
 	}
-	if _, err := os.Stat("/opt/vec/deployments"); err != nil {
-		missing = append(missing, "/opt/vec")
+	if _, err := os.Stat("/opt/deployer/deployments"); err != nil {
+		missing = append(missing, "/opt/deployer")
 	}
 	if out, err := run(ctx, 10*time.Second, "docker", "info", "--format", "{{.LiveRestoreEnabled}}"); err == nil && strings.TrimSpace(string(out)) != "true" {
 		missing = append(missing, "live-restore (so containers keep running when Docker restarts)")
@@ -223,7 +223,7 @@ func checkDocker(ctx context.Context) SetupCheck {
 }
 
 func checkCaddy(ctx context.Context) SetupCheck {
-	out, err := run(ctx, 10*time.Second, "docker", "inspect", "-f", "{{.State.Running}}", "vec-caddy")
+	out, err := run(ctx, 10*time.Second, "docker", "inspect", "-f", "{{.State.Running}}", "deployer-caddy")
 	if err == nil && strings.TrimSpace(string(out)) == "true" {
 		return check("caddy", "done", "")
 	}

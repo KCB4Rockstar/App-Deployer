@@ -172,7 +172,6 @@ type commandArgs struct {
 	RemoveComponent  *removeComponentSpec   `json:"removeComponent"`
 	CopyLegacyFiles  *copyLegacyFilesSpec   `json:"copyLegacyFiles"`
 	LocalDatabase    *localDatabaseSpec     `json:"localDatabase"`
-	CleanupTunnel    *cleanupTunnelSpec     `json:"cleanupLegacyTunnel"`
 	LanAccess        *lanAccessSpec         `json:"lanAccess"`
 	ReadTableSizes   *tableSizesSpec        `json:"readTableSizes"`
 	SetLocalName     *localNameSpec         `json:"setLocalName"`

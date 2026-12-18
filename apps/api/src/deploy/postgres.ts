@@ -2,7 +2,7 @@
 import type pg from 'pg'
 import {connect} from '../routers/clusters.ts'
 
-/** Database and role names: what the dashboard generates (vec_<codename>), nothing a user can type freely. */
+/** Database and role names: what the dashboard generates (app_<codename>), nothing a user can type freely. */
 const NAME = /^[a-z][a-z0-9_]{1,62}$/
 
 function ident(name: string) {

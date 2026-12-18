@@ -34,7 +34,7 @@ swapon /swapfile
 grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
 
 echo "==> Preferring RAM over swap (vm.swappiness=10)"
-echo 'vm.swappiness=10' >/etc/sysctl.d/60-vec-swap.conf
-sysctl -q -p /etc/sysctl.d/60-vec-swap.conf
+echo 'vm.swappiness=10' >/etc/sysctl.d/60-deployer-swap.conf
+sysctl -q -p /etc/sysctl.d/60-deployer-swap.conf
 
 swapon --show

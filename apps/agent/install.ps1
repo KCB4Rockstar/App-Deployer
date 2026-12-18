@@ -4,10 +4,10 @@
 #
 # What it does, and safe to run again:
 #   1. Turns on WSL 2 if it isn't (that needs one restart: run this again afterwards) and updates WSL.
-#   2. Creates its own Ubuntu 24.04 called "vec" (from Canonical's WSL image, checked against its SHA256SUMS), separate
+#   2. Creates its own Ubuntu 24.04 called "deployer" (from Canonical's WSL image, checked against its SHA256SUMS), separate
 #      from any other WSL distro on the machine, with systemd on.
-#   3. Installs the same deployer-agent the cloud servers run, inside "vec".
-#   4. Adds a startup task that keeps "vec" running without anyone logged in.
+#   3. Installs the same deployer-agent the cloud servers run, inside "deployer".
+#   4. Adds a startup task that keeps "deployer" running without anyone logged in.
 #   On Windows 11 it turns on WSL's mirrored networking, unless %USERPROFILE%\.wslconfig already sets one or Docker
 #   Desktop is installed (the file is backed up first, and only missing settings are added).
 #   5. With WSL's default networking (Windows 10), allows WSL to reach this machine's own apps on ports 1000-1099 and
@@ -15,7 +15,7 @@
 # It doesn't touch the apps already running on this machine, other WSL distros, or Docker Desktop.
 param(
   [Parameter(Mandatory = $true)][string]$Token,
-  [string]$Distro = "vec",
+  [string]$Distro = "deployer",
   # Optional cap on WSL's memory, in GB (added to %USERPROFILE%\.wslconfig unless a limit is already set there).
   [int]$MemoryGB = 0,
   # auto: mirrored networking on Windows 11 unless .wslconfig already sets one or Docker Desktop is installed.
@@ -200,13 +200,13 @@ if ($want.Count -or $wantExp.Count) {
   }
 }
 
-# ---- 2. The vec distro
+# ---- 2. The deployer distro
 $distros = Get-WslDistros
 if ($distros -notcontains $Distro) {
   $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
   $base = "https://cloud-images.ubuntu.com/wsl/releases/24.04/current"
   $file = "ubuntu-noble-wsl-$arch-wsl.rootfs.tar.gz"
-  $root = Join-Path $env:ProgramData "vec"
+  $root = Join-Path $env:ProgramData "deployer"
   $dir = Join-Path $root "wsl\$Distro"
   New-Item -ItemType Directory -Force $dir | Out-Null
   $ProgressPreference = "SilentlyContinue" # the progress bar makes Invoke-WebRequest very slow in PowerShell 5
@@ -292,7 +292,7 @@ if ($LASTEXITCODE -ne 0) { throw "Installing the agent failed (see above)." }
 
 # ---- 4. Keep the distro running at startup, with nobody logged in
 Step "Adding the startup task that keeps $Distro running"
-$taskName = "VEC agent ($Distro)"
+$taskName = "Deployer agent ($Distro)"
 $action = New-ScheduledTaskAction -Execute "wsl.exe" -Argument "-d $Distro -u root --exec /usr/bin/sleep infinity"
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Highest
@@ -304,7 +304,7 @@ Start-ScheduledTask -TaskName $taskName
 # ---- 5. Let WSL reach this machine's own apps (WSL's default NAT networking)
 $wslAdapter = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "vEthernet (WSL*" } | Select-Object -First 1
 if ($wslAdapter) {
-  $ruleName = "VEC: WSL to local apps"
+  $ruleName = "Deployer: WSL to local apps"
   if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
     Step "Allowing WSL to reach this machine's apps on ports 1000-1099 and 3015-3114 (WSL adapter only)"
     New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol TCP `

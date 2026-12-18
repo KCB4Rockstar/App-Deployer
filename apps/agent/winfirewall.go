@@ -4,23 +4,38 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
+
+const winPowerShell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+// winPS runs a PowerShell script on Windows, passed encoded so nothing in it is reinterpreted on the way.
+func winPS(ctx context.Context, timeout time.Duration, script string) ([]byte, error) {
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, len(u)*2)
+	for i, c := range u {
+		binary.LittleEndian.PutUint16(b[i*2:], c)
+	}
+	return winRunFor(ctx, timeout, winPowerShell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", base64.StdEncoding.EncodeToString(b))
+}
 
 // Windows' Hyper-V firewall for local network access in WSL (from 0.32.0). With WSL's mirrored networking, what WSL
 // serves sits behind a firewall of its own on Windows, which blocks connections from other devices on the network by
 // default: Caddy listened on the port, the machine itself could open it, and nothing else on the site's network could.
-// Each local access port gets an inbound rule for WSL (VEC-LAN-<port>), removed again when the port is given up.
+// Each local access port gets an inbound rule for WSL (Deployer-LAN-<port>), removed again when the port is given up.
 // Making a rule needs an administrator on Windows; when Windows refuses, the port still works on the machine itself
 // and the log says what to run by hand.
 
 // The id Windows gives WSL's virtual machines in the Hyper-V firewall.
 const wslVMCreatorID = "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}"
 
-func winFirewallRule(port int) string { return fmt.Sprintf("VEC-LAN-%d", port) }
+func winFirewallRule(port int) string { return fmt.Sprintf("Deployer-LAN-%d", port) }
 
 func winFirewallPS(ctx context.Context, script string) (string, error) {
 	out, err := winPS(ctx, 90*time.Second, script)

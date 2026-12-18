@@ -26,12 +26,12 @@ import (
 // current release and the backend container, so the local addresses keep working, follow every deploy, and don't
 // depend on the internet.
 //
-// The nginx sites that listened on those ports are taken out of sites-enabled (kept in /opt/vec/lan, never deleted)
+// The nginx sites that listened on those ports are taken out of sites-enabled (kept in /opt/deployer/lan, never deleted)
 // and put back when local access is turned off, as at a switch back to pm2. From 0.23.0 the same goes for a pm2 app
 // that serves one of the ports itself (pm2's own static file server for the admin, as on Windows machines without
 // nginx): it's stopped, and started again when local access is turned off or the takeover fails.
 
-const lanDir = "/opt/vec/lan"
+const lanDir = "/opt/deployer/lan"
 
 type lanAccessSpec struct {
 	Code   string `json:"code"`
@@ -376,7 +376,7 @@ func putLanServer(ctx context.Context, code, component string, port int, state *
 	delete(route, "match")
 
 	if root := spaRootOf(route); root != "" {
-		// The release folder as the agent sees it; Caddy sees /opt/vec/frontends as /srv/frontends.
+		// The release folder as the agent sees it; Caddy sees /opt/deployer/frontends as /srv/frontends.
 		rel, err := filepath.Rel(caddyFrontendsDir, root)
 		if err != nil || strings.HasPrefix(rel, "..") {
 			return fmt.Errorf("unexpected release folder %s", root)

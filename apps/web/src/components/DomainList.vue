@@ -60,7 +60,7 @@ const error = computed(() => add.error.value ?? check.error.value ?? connect.err
 </script>
 
 <template>
-  <Card title="Custom domains" description="The client's own names, served next to the varion.one ones. The varion.one name stays the main one." flush>
+  <Card title="Custom domains" description="Names on other domains, served next to the base-domain ones. The base-domain name stays the main one." flush>
     <template #actions>
       <Button size="sm" variant="secondary" :disabled="list.data.value?.migrating" @click="openAdd()">Add domain</Button>
     </template>

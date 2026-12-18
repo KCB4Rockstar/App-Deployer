@@ -126,5 +126,5 @@ export function suggestedAddresses(inv: {lanAddresses?: string[]; localName?: {h
   return [...out, ...(inv?.lanAddresses ?? [])]
 }
 
-/** An address people may use: an IPv4 address or a hostname such as varion-vec.local. */
+/** An address people may use: an IPv4 address or a hostname such as homeserver.local. */
 export const LAN_ADDRESS = /^((\d{1,3}\.){3}\d{1,3}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)$/i

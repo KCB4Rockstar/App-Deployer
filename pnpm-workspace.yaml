@@ -5,3 +5,8 @@ packages:
 allowBuilds:
   esbuild: true
   vue-demi: true
+permissions:
+  '@trpc/client':
+    skills: false
+  '@trpc/server':
+    skills: false

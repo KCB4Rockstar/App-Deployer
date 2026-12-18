@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs Docker Engine and the compose plugin from Docker's own apt repository, turns on log rotation, and creates
-# the `vec` network and /opt/vec folders that deployments use.
+# the `deployer` network and /opt/deployer folders that deployments use.
 #
 # Safe to run again, and safe on a droplet that already runs other things:
 #   - an existing Docker is never reinstalled or replaced, whatever it was installed from
@@ -124,14 +124,14 @@ PY
 fi
 
 
-if ! docker network inspect vec >/dev/null 2>&1; then
-  echo "==> Creating the vec network"
-  docker network create vec
+if ! docker network inspect deployer >/dev/null 2>&1; then
+  echo "==> Creating the deployer network"
+  docker network create deployer
 fi
 
-echo "==> Making sure /opt/vec exists"
-install -d -m 0755 /opt/vec /opt/vec/frontends /opt/vec/deployments /opt/vec/caddy
-install -d -m 0700 /opt/vec/backups
+echo "==> Making sure /opt/deployer exists"
+install -d -m 0755 /opt/deployer /opt/deployer/frontends /opt/deployer/deployments /opt/deployer/caddy
+install -d -m 0700 /opt/deployer/backups
 
 docker version --format 'Docker {{.Server.Version}}'
 docker compose version

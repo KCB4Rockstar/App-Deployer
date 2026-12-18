@@ -17,13 +17,13 @@ import (
 )
 
 // Static frontends (admin, and later the other SPAs). A release is a folder of built files; Caddy serves the live
-// one straight from disk, so there's no container to run. The vec-caddy container sees /opt/vec/frontends as
+// one straight from disk, so there's no container to run. The deployer-caddy container sees /opt/deployer/frontends as
 // /srv/frontends (read-only).
 
 const (
-	frontendsDir      = "/opt/vec/frontends"
+	frontendsDir      = "/opt/deployer/frontends"
 	caddyFrontendsDir = "/srv/frontends"
-	releaseInfoFile   = ".vec-release.json"
+	releaseInfoFile   = ".deployer-release.json"
 	keepReleases      = 2 // the live one and one to roll back to
 )
 
@@ -54,7 +54,7 @@ func deploySPA(ctx context.Context, s deploySpec, out io.Writer) error {
 	_ = os.RemoveAll(tmp)
 
 	// Copy /site out of the image without running it.
-	holder := fmt.Sprintf("vec-%s-%s-extract", s.Code, s.Component)
+	holder := fmt.Sprintf("deployer-%s-%s-extract", s.Code, s.Component)
 	_ = docker(ctx, io.Discard, "rm", "-f", holder)
 	if err := docker(ctx, out, "create", "--name", holder, ref, "noop"); err != nil {
 		return fmt.Errorf("reading the image: %w", err)
@@ -153,7 +153,7 @@ func putRoute(ctx context.Context, route caddyRoute) error {
 	if status == http.StatusOK {
 		b, status, err = caddy(ctx, http.MethodPatch, "/id/"+route.ID, route)
 	} else {
-		b, status, err = caddy(ctx, http.MethodPost, "/config/apps/http/servers/vec/routes", route)
+		b, status, err = caddy(ctx, http.MethodPost, "/config/apps/http/servers/deployer/routes", route)
 	}
 	if err != nil {
 		return fmt.Errorf("caddy admin API: %w", err)
@@ -166,7 +166,7 @@ func putRoute(ctx context.Context, route caddyRoute) error {
 
 // liveRoots maps route id -> the release folder name its static files come from.
 func liveRoots(ctx context.Context) map[string]string {
-	b, status, err := caddy(ctx, http.MethodGet, "/config/apps/http/servers/vec/routes", nil)
+	b, status, err := caddy(ctx, http.MethodGet, "/config/apps/http/servers/deployer/routes", nil)
 	out := map[string]string{}
 	if err != nil || status != http.StatusOK {
 		return out

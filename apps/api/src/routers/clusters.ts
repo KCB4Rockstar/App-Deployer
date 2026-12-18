@@ -86,7 +86,7 @@ export async function connect(clusterId: string, database?: string) {
           : {rejectUnauthorized: false},
     connectionTimeoutMillis: 10_000,
     statement_timeout: 15_000,
-    application_name: 'vec-deploy',
+    application_name: 'app-deployer',
   })
   await client.connect()
   return client

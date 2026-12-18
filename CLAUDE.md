@@ -12,7 +12,7 @@ why something was built the way it was. Commits from before the split talk about
 
 ## Where this is going
 
-- **First target: my local Ubuntu server hosts my apps**, reached from the internet on **my own domain, whose DNS
+- **First target: my local Ubuntu server hosts my apps**, reached from the internet on **my own domain (`fellaguy.in`), whose DNS
   is on Cloudflare**. Cloudflare is added as a provider (DNS, probably tunnels and R2). See CONVERSION.md.
 - **DigitalOcean stays.** I'm not using it now, but its code (droplets, DO DNS, managed databases, Spaces) is kept
   working as an optional provider. Don't remove it. Make it optional where it's assumed, so everything works with

@@ -47,7 +47,7 @@ const kindLabel = (k: string) => ({api: 'API', spa: 'Frontend', service: 'Servic
       <Card
         v-if="app.vec"
         title="VEC"
-        description="The vec-core repos a VEC deployment can include. A new deployment's hostnames are pre-filled as <prefix>.<codename>.varion.one and can be changed per deployment. Changing a prefix here doesn't rename existing hostnames."
+        description="The vec-core repos a VEC deployment can include. A new deployment's hostnames are pre-filled as <prefix>.<codename>.<base zone> and can be changed per deployment. Changing a prefix here doesn't rename existing hostnames."
         flush
       >
         <table class="w-full text-sm">
@@ -77,7 +77,7 @@ const kindLabel = (k: string) => ({api: 'API', spa: 'Frontend', service: 'Servic
               </template>
               <template v-else>
                 <td class="px-4 py-2 font-mono text-xs">{{ c.repo }}</td>
-                <td class="px-4 py-2 font-mono text-xs">{{ c.defaultPrefix }}<span class="text-fg-muted">.&lt;codename&gt;.varion.one</span></td>
+                <td class="px-4 py-2 font-mono text-xs">{{ c.defaultPrefix }}<span class="text-fg-muted">.&lt;codename&gt;.&lt;base zone&gt;</span></td>
                 <td class="px-4 py-2 text-right">
                   <Button size="sm" variant="secondary" @click="editing[c.id] = {defaultPrefix: c.defaultPrefix, repo: c.repo}">Edit</Button>
                 </td>

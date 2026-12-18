@@ -23,10 +23,10 @@ test('default waves put test clients first', () => {
 })
 
 test('same-site API host for a frontend', () => {
-  const api = ['api.pilot.varion.one', 'api.fellaguy.in']
-  assert.equal(sameSiteApiHost('admin.pilot.varion.one', api), 'api.pilot.varion.one')
+  const api = ['api.pilot.example.com', 'api.fellaguy.in']
+  assert.equal(sameSiteApiHost('admin.pilot.example.com', api), 'api.pilot.example.com')
   assert.equal(sameSiteApiHost('admintest.fellaguy.in', api), 'api.fellaguy.in')
   assert.equal(sameSiteApiHost('admin.other.com', api), null)
-  assert.equal(sameSiteApiHost('admintest.fellaguy.in', ['api.pilot.varion.one']), null)
+  assert.equal(sameSiteApiHost('admintest.fellaguy.in', ['api.pilot.example.com']), null)
   assert.equal(suggestedApiHost('admintest.fellaguy.in'), 'api.fellaguy.in')
 })

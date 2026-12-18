@@ -24,7 +24,7 @@ export const DEPLOY_AGENT_SINCE = '0.3.0'
 /** Agents that can deploy static frontends. */
 export const SPA_AGENT_SINCE = '0.4.0'
 
-export const databaseNameFor = (codename: string) => `vec_${codename.replace(/-/g, '_')}`
+export const databaseNameFor = (codename: string) => `app_${codename.replace(/-/g, '_')}`
 
 export async function baseZone() {
   const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))

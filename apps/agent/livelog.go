@@ -44,7 +44,7 @@ type liveLog struct {
 
 const liveFirstLines = "300"
 
-var reContainerName = regexp.MustCompile(`^vec-[a-z0-9-]{1,100}$`)
+var reContainerName = regexp.MustCompile(`^deployer-[a-z0-9-]{1,100}$`)
 
 func readLiveLog(ctx context.Context, s liveLogSpec) (map[string]string, error) {
 	if !rePm2Name.MatchString(s.Name) && !reContainerName.MatchString(s.Name) {

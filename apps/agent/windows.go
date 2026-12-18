@@ -380,11 +380,11 @@ func appDir(p Pm2Process) string {
 	return *p.Cwd
 }
 
-// Windows' Postgres programs read and write files in this folder (C:\ProgramData\vec\tmp): SQL too long or too
+// Windows' Postgres programs read and write files in this folder (C:\ProgramData\deployer\tmp): SQL too long or too
 // spaced for cmd.exe's command line, and the dump a staging copy is made from, which so never crosses into WSL.
 const (
-	winTmp      = "/mnt/c/ProgramData/vec/tmp"
-	winTmpOnWin = "C:/ProgramData/vec/tmp"
+	winTmp      = "/mnt/c/ProgramData/deployer/tmp"
+	winTmpOnWin = "C:/ProgramData/deployer/tmp"
 )
 
 // winSQL runs SQL on Windows' Postgres with the app's own login, from a file (cmd.exe can't carry it safely).

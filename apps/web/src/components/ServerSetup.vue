@@ -45,7 +45,7 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
   },
   docker: {
     label: 'Docker',
-    about: "Docker Engine and compose from Docker's apt repository, with log rotation, the vec network and /opt/vec.",
+    about: "Docker Engine and compose from Docker's apt repository, with log rotation, the deployer network and /opt/deployer.",
   },
   caddy: {
     label: 'Caddy',
@@ -258,7 +258,7 @@ const tone = taskTone
       <p v-else-if="!online && setup" class="mt-3 text-xs text-fg-muted">The agent is offline, so nothing can be installed right now.</p>
     </Card>
 
-    <Card v-if="local" title="Name on the site's network" description="For sites without a fixed address: people there reach the machine at <name>.local (such as varion-vec.local:1000) through mDNS.">
+    <Card v-if="local" title="Name on the site's network" description="For sites without a fixed address: people there reach the machine at <name>.local (such as homeserver.local:1000) through mDNS.">
       <p v-if="!localName" class="text-sm text-fg-muted">Needs agent 0.19.0 or later, which reports the machine's name. Update the agent first.</p>
       <template v-else>
         <p class="text-sm">
@@ -272,7 +272,7 @@ const tone = taskTone
         </p>
         <p v-if="wsl" class="mt-2 text-xs text-fg-muted">On Windows the name is the computer's name: rename it in Windows' settings, not here.</p>
         <div v-else class="mt-3 flex flex-wrap items-center gap-2">
-          <Input v-model="nameInput" mono class="w-56" placeholder="varion-vec" />
+          <Input v-model="nameInput" mono class="w-56" placeholder="homeserver" />
           <span class="font-mono text-sm text-fg-muted">.local</span>
           <Button
             size="sm"

@@ -19,13 +19,13 @@ const list = useQuery({queryKey: ['backups.list', 'all'], queryFn: () => trpc.ba
 const cfg = computed(() => q.data.value?.backup ?? null)
 
 const editing = ref(false)
-const form = reactive({region: '', bucket: '', prefix: 'vec-deploy-backups', accessKeyId: '', secretAccessKey: ''})
+const form = reactive({region: '', bucket: '', prefix: 'app-deployer-backups', accessKeyId: '', secretAccessKey: ''})
 function startEdit() {
   const c = cfg.value
   Object.assign(form, {
     region: c?.region ?? '',
     bucket: c?.bucket ?? '',
-    prefix: c?.prefix ?? 'vec-deploy-backups',
+    prefix: c?.prefix ?? 'app-deployer-backups',
     accessKeyId: c?.accessKeyId ?? '',
     secretAccessKey: '',
   })

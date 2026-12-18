@@ -367,7 +367,7 @@ export const migrationsRouter = router({
   switchBack: protectedProcedure.input(z.object({id: z.string().uuid(), confirm: z.string()})).mutation(async ({ctx, input}) => {
     const m = await migrationOrThrow(input.id)
     if (m.stage !== 'live') fail('PRECONDITION_FAILED', 'This client has not switched over')
-    if (m.sourceCleanedAt) fail('PRECONDITION_FAILED', "The old server was cleaned up: its pm2 app is gone (its folder is archived in /opt/vec/archive), so there's nothing to switch back to")
+    if (m.sourceCleanedAt) fail('PRECONDITION_FAILED', "The old server was cleaned up: its pm2 app is gone (its folder is archived in /opt/deployer/archive), so there's nothing to switch back to")
     const [moved] = await db
       .select({id: schema.dbMoves.id})
       .from(schema.dbMoves)

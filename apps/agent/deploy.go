@@ -22,21 +22,21 @@ import (
 )
 
 // Deployments run as containers the agent starts itself, labelled so they can be found again. Caddy routes each
-// component's hostnames to its live container by name on the vec network. Nothing here takes a command line from
+// component's hostnames to its live container by name on the deployer network. Nothing here takes a command line from
 // the control plane: it sends a typed spec, which is checked before anything runs.
 
 const (
-	vecRoot        = "/opt/vec"
-	deploymentsDir = "/opt/vec/deployments"
-	caddySocket    = "/opt/vec/caddy/run/admin.sock"
-	meiliEnvFile   = "/opt/vec/meili/meili.env"
+	vecRoot        = "/opt/deployer"
+	deploymentsDir = "/opt/deployer/deployments"
+	caddySocket    = "/opt/deployer/caddy/run/admin.sock"
+	meiliEnvFile   = "/opt/deployer/meili/meili.env"
 	appUID         = 1000 // the image's `node` user
 	apiPort        = 3000
 )
 
 var (
 	reCode     = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
-	reImage    = regexp.MustCompile(`^ghcr\.io/varion-technologies/[a-z0-9._-]+$`)
+	reImage    = regexp.MustCompile(`^ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$`)
 	reVersion  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	reHostname = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 	reEnvKey   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
@@ -91,7 +91,7 @@ func (s *deploySpec) validate() error {
 	case !reCode.MatchString(s.Component):
 		return fmt.Errorf("bad component %q", s.Component)
 	case !reImage.MatchString(s.Image):
-		return fmt.Errorf("image %q isn't one of Varion's GHCR images", s.Image)
+		return fmt.Errorf("image %q isn't a GHCR image (ghcr.io/<owner>/<name>, without a tag)", s.Image)
 	case !reVersion.MatchString(s.Version):
 		return fmt.Errorf("bad version %q", s.Version)
 	case len(s.Hostnames) == 0 && !isAppKind(s.Kind):
@@ -138,7 +138,7 @@ func envFilePath(code, component string) string {
 	return filepath.Join(deploymentsDir, code, component+".env")
 }
 
-func routeID(code, component string) string { return "vec-" + code + "-" + component }
+func routeID(code, component string) string { return "deployer-" + code + "-" + component }
 
 // ---- docker helpers
 
@@ -171,12 +171,12 @@ type containerInfo struct {
 
 // managedContainers lists the containers the agent started, optionally for one deployment/component.
 func managedContainers(ctx context.Context, code, component string) ([]containerInfo, error) {
-	args := []string{"ps", "-aq", "--no-trunc", "--filter", "label=vec.managed=1"}
+	args := []string{"ps", "-aq", "--no-trunc", "--filter", "label=deployer.managed=1"}
 	if code != "" {
-		args = append(args, "--filter", "label=vec.code="+code)
+		args = append(args, "--filter", "label=deployer.code="+code)
 	}
 	if component != "" {
-		args = append(args, "--filter", "label=vec.component="+component)
+		args = append(args, "--filter", "label=deployer.component="+component)
 	}
 	ids, err := dockerOut(ctx, args...)
 	if err != nil {
@@ -222,7 +222,7 @@ func managedContainers(ctx context.Context, code, component string) ([]container
 		if it.State.Health != nil {
 			c.Health = it.State.Health.Status
 		}
-		if n, ok := it.NetworkSettings.Networks["vec"]; ok {
+		if n, ok := it.NetworkSettings.Networks["deployer"]; ok {
 			c.IP = n.IPAddress
 		}
 		out = append(out, c)
@@ -233,7 +233,7 @@ func managedContainers(ctx context.Context, code, component string) ([]container
 }
 
 func containerIP(ctx context.Context, name string) string {
-	ip, _ := dockerOut(ctx, "inspect", "-f", `{{(index .NetworkSettings.Networks "vec").IPAddress}}`, name)
+	ip, _ := dockerOut(ctx, "inspect", "-f", `{{(index .NetworkSettings.Networks "deployer").IPAddress}}`, name)
 	return ip
 }
 
@@ -296,7 +296,7 @@ func pointRoute(ctx context.Context, code, component string, hostnames []string,
 // liveUpstreams maps route id -> the container name its traffic goes to. On a local machine the upstream is a port of
 // the machine (127.0.0.1:3101), matched to the container holding it.
 func liveUpstreams(ctx context.Context) map[string]string {
-	b, status, err := caddy(ctx, http.MethodGet, "/config/apps/http/servers/vec/routes", nil)
+	b, status, err := caddy(ctx, http.MethodGet, "/config/apps/http/servers/deployer/routes", nil)
 	out := map[string]string{}
 	if err != nil || status != http.StatusOK {
 		return out
@@ -354,7 +354,7 @@ func meili(ctx context.Context, method, path string, body any) ([]byte, int, err
 	}
 	addr := meiliAddr(ctx)
 	if addr == "" {
-		return nil, 0, errors.New("the vec-meili container isn't running")
+		return nil, 0, errors.New("the deployer-meili container isn't running")
 	}
 	var r io.Reader
 	if body != nil {
@@ -384,7 +384,7 @@ type meiliKey struct {
 	Indexes []string `json:"indexes"`
 }
 
-func meiliKeyName(code string) string { return "vec-" + code }
+func meiliKeyName(code string) string { return "deployer-" + code }
 
 func findMeiliKey(ctx context.Context, code string) (*meiliKey, error) {
 	b, status, err := meili(ctx, http.MethodGet, "/keys?limit=1000", nil)
@@ -427,7 +427,7 @@ func tenantSearchKey(ctx context.Context, code, index string, out io.Writer) (st
 	}
 	b, status, err := meili(ctx, http.MethodPost, "/keys", map[string]any{
 		"name":        meiliKeyName(code),
-		"description": "vec-deploy: " + code,
+		"description": "app-deployer: " + code,
 		"actions":     []string{"search", "documents.*", "indexes.*", "tasks.*", "settings.*", "stats.*", "version"},
 		"indexes":     []string{index},
 		"expiresAt":   nil,
@@ -513,7 +513,7 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("search key: %w", err)
 		}
-		env["MEILI_HOST"] = "http://vec-meili:7700"
+		env["MEILI_HOST"] = "http://deployer-meili:7700"
 		if hostNet() {
 			env["MEILI_HOST"] = fmt.Sprintf("http://%s:%d", localMeiliHost, localMeiliPort)
 		}
@@ -545,7 +545,7 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 	if s.Migrate {
 		for _, step := range [][]string{{"db:migrate"}, {"db:seed:all"}} {
 			fmt.Fprintf(out, "\n==> %s\n", step[0])
-			oneOff := fmt.Sprintf("vec-%s-%s-%s", s.Code, s.Component, strings.ReplaceAll(step[0], ":", "-"))
+			oneOff := fmt.Sprintf("deployer-%s-%s-%s", s.Code, s.Component, strings.ReplaceAll(step[0], ":", "-"))
 			_ = docker(ctx, io.Discard, "rm", "-f", oneOff) // left over from an interrupted deploy
 			mctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 			args := append([]string{"run", "--rm"}, networkArgs()...)
@@ -558,12 +558,12 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 		}
 	}
 
-	name := fmt.Sprintf("vec-%s-%s-%d", s.Code, s.Component, time.Now().Unix())
+	name := fmt.Sprintf("deployer-%s-%s-%d", s.Code, s.Component, time.Now().Unix())
 	fmt.Fprintf(out, "\n==> Starting %s\n", name)
 	args := append([]string{"run", "-d", "--name", name}, networkArgs()...)
 	args = append(args, "--restart", "unless-stopped", "--env-file", envFile,
-		"--label", "vec.managed=1", "--label", "vec.code=" + s.Code, "--label", "vec.component=" + s.Component,
-		"--label", "vec.version="+s.Version)
+		"--label", "deployer.managed=1", "--label", "deployer.code=" + s.Code, "--label", "deployer.component=" + s.Component,
+		"--label", "deployer.version="+s.Version)
 	if hostPort > 0 {
 		args = append(args, "--label", labelHostPort+"="+strconv.Itoa(hostPort))
 	}
@@ -614,7 +614,7 @@ func pull(ctx context.Context, ref string, auth *registryAuth, out io.Writer) er
 	if auth == nil {
 		return docker(pctx, out, "pull", ref)
 	}
-	dir, err := os.MkdirTemp("", "vec-docker-")
+	dir, err := os.MkdirTemp("", "deployer-docker-")
 	if err != nil {
 		return err
 	}
@@ -809,7 +809,7 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 	}
 
 	for id := range liveUpstreams(ctx) {
-		if strings.HasPrefix(id, "vec-"+r.Code+"-") {
+		if strings.HasPrefix(id, "deployer-"+r.Code+"-") {
 			if _, status, err := caddy(ctx, http.MethodDelete, "/id/"+id, nil); err != nil || status >= 300 {
 				return fmt.Errorf("removing Caddy route %s failed (%d): %v", id, status, err)
 			}
@@ -872,7 +872,7 @@ func collectDeployments(ctx context.Context) []DeployedContainer {
 	}
 	out := make([]DeployedContainer, 0, len(cs))
 	for _, c := range cs {
-		code, comp := c.Labels["vec.code"], c.Labels["vec.component"]
+		code, comp := c.Labels["deployer.code"], c.Labels["deployer.component"]
 		var m *uint64
 		if n, ok := mem[c.Name]; ok && c.State == "running" {
 			m = &n
@@ -883,7 +883,7 @@ func collectDeployments(ctx context.Context) []DeployedContainer {
 			Component: comp,
 			Container: c.Name,
 			Image:     c.Image,
-			Version:   c.Labels["vec.version"],
+			Version:   c.Labels["deployer.version"],
 			State:     c.State,
 			Health:    strPtr(c.Health),
 			StartedAt: strPtr(c.Started),

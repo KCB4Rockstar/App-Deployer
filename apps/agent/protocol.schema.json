@@ -464,66 +464,13 @@
                   ],
                   "additionalProperties": false
                 }
-              },
-              "legacy": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "unit": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "frontendPort": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "backendPort": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "active": {
-                      "type": "boolean"
-                    },
-                    "windows": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "unit",
-                    "name",
-                    "frontendPort",
-                    "backendPort",
-                    "active"
-                  ],
-                  "additionalProperties": false
-                }
               }
             },
             "required": [
               "frpcVersion",
               "active",
               "error",
-              "proxies",
-              "legacy"
+              "proxies"
             ],
             "additionalProperties": false
           },
@@ -830,7 +777,6 @@
               "removeComponent",
               "copyLegacyFiles",
               "localDatabase",
-              "cleanupLegacyTunnel",
               "lanAccess",
               "readTableSizes",
               "setLocalName",
@@ -889,7 +835,7 @@
                   },
                   "image": {
                     "type": "string",
-                    "pattern": "^ghcr\\.io\\/varion-technologies\\/[a-z0-9._-]+$"
+                    "pattern": "^ghcr\\.io\\/[a-z0-9][a-z0-9-]{0,38}\\/[a-z0-9._-]{1,100}$"
                   },
                   "version": {
                     "type": "string",
@@ -1442,13 +1388,6 @@
                       ],
                       "additionalProperties": false
                     }
-                  },
-                  "adopt": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$"
-                    }
                   }
                 },
                 "required": [
@@ -1457,21 +1396,7 @@
                   "server",
                   "serverPort",
                   "token",
-                  "proxies",
-                  "adopt"
-                ],
-                "additionalProperties": false
-              },
-              "cleanupLegacyTunnel": {
-                "type": "object",
-                "properties": {
-                  "unit": {
-                    "type": "string",
-                    "pattern": "^(varion-tunnel|VarionTunnel)-[a-z0-9-]{1,60}$"
-                  }
-                },
-                "required": [
-                  "unit"
+                  "proxies"
                 ],
                 "additionalProperties": false
               },

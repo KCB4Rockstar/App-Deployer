@@ -162,7 +162,7 @@ const removeZone = useMutation({
 
     <Card
       title="DNS zones"
-      description="The base zone (varion.one) is where every deployment gets its hostnames. Add a client's own domain as a custom zone when you manage it or have credentials for its provider; otherwise the dashboard will show the record to add by hand."
+      description="The base zone (your main domain) is where every deployment gets its hostnames. Add a client's own domain as a custom zone when you manage it or have credentials for its provider; otherwise the dashboard will show the record to add by hand."
     >
       <template #actions><Button size="sm" :disabled="!providers.data.value?.length" @click="addingZone = true"><Plus class="size-4" />Add zone</Button></template>
       <Empty v-if="zones.data.value?.length === 0" title="No zones yet" />

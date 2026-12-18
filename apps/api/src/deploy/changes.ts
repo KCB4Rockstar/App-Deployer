@@ -14,7 +14,7 @@ export async function githubToken() {
 
 export async function github(path: string, token: string) {
   return fetch(`https://api.github.com${path}`, {
-    headers: {Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vec-deploy'},
+    headers: {Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'app-deployer'},
     signal: AbortSignal.timeout(15_000),
   })
 }

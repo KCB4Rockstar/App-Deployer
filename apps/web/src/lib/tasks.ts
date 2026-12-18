@@ -64,11 +64,8 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       return m ? `Move the database to ${m.to}` : 'Move the database'
     }
     case 'tunnel': {
-      const c = (a as {cleanupLegacyTunnel?: {unit: string}}).cleanupLegacyTunnel
-      if (c) return `Remove the old tunnel ${c.unit.replace(/^(varion-tunnel|VarionTunnel)-/, '')}`
-      const t = (a as {applyTunnel?: {proxies: unknown[]; adopt: string[]}}).applyTunnel
+      const t = (a as {applyTunnel?: {proxies: unknown[]}}).applyTunnel
       if (!t) return 'Tunnel'
-      if (t.adopt.length) return `Take over ${t.adopt.map((u) => u.replace(/^(varion-tunnel|VarionTunnel)-/, '')).join(', ')} into the tunnel`
       return t.proxies.length ? `Tunnel: publish ${t.proxies.length / 2} name${t.proxies.length === 2 ? '' : 's'}` : 'Tunnel: stop publishing'
     }
     case 'restore': {

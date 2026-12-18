@@ -179,7 +179,7 @@ function dbPlace(m: Managed) {
 
   <p v-if="q.error.value" class="text-sm text-bad">{{ errorMessage(q.error.value) }}</p>
   <Card v-else-if="data && !data.zone" flush>
-    <Empty title="No base DNS zone yet" body="Add your DigitalOcean account and the varion.one zone so the dashboard can read its records.">
+    <Empty title="No base DNS zone yet" body="Add a DNS provider account and your base zone (Settings → Providers) so the dashboard can read its records.">
       <RouterLink to="/settings/providers"><Button>Open settings</Button></RouterLink>
     </Empty>
   </Card>

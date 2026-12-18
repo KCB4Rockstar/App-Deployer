@@ -220,7 +220,7 @@ const pgHome = "/var/lib/postgresql"
 // cloneParallel copies the database into target through a directory-format dump in Postgres's home, with several
 // jobs each way. The dump folder is deleted afterwards, whatever happened.
 func cloneParallel(ctx context.Context, c dbConn, target, pgDump, pgRestore string, exclude []string, out io.Writer) error {
-	dir := filepath.Join(pgHome, "vec-staging-"+c.database)
+	dir := filepath.Join(pgHome, "deployer-staging-"+c.database)
 	_ = os.RemoveAll(dir)
 	defer os.RemoveAll(dir)
 	jobs := strconv.Itoa(copyJobs())

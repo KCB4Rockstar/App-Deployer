@@ -27,7 +27,7 @@ async function gh<T>(path: string, token: string, init?: {method: string; body: 
   const res = init
     ? await fetch(`https://api.github.com${path}`, {
         method: init.method,
-        headers: {Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vec-deploy', 'Content-Type': 'application/json'},
+        headers: {Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'app-deployer', 'Content-Type': 'application/json'},
         body: JSON.stringify(init.body),
         signal: AbortSignal.timeout(30_000),
       })

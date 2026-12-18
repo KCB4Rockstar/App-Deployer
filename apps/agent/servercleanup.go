@@ -3,7 +3,7 @@
 package main
 
 // Cleaning up a server once its clients run in containers (serverCleanup, from 0.20.0). The old pm2 apps are
-// removed from pm2, and each one's folder is packed into a tar.gz under /opt/vec/archive (without node_modules, which
+// removed from pm2, and each one's folder is packed into a tar.gz under /opt/deployer/archive (without node_modules, which
 // npm can rebuild), checked, and then deleted. pm2's static file servers and its Meilisearch are only taken out of
 // pm2: their files stay. The nginx sites the dashboard names are taken out of use (moved, never deleted). pm2 and
 // nginx are then stopped and kept from starting at boot once nothing is left for them; nothing is uninstalled.
@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	archiveRoot     = "/opt/vec/archive"
+	archiveRoot     = "/opt/deployer/archive"
 	nginxDisabledTo = "/etc/nginx/vec-disabled"
 )
 
@@ -79,7 +79,7 @@ func removableDir(dir string, keptDirs []string) string {
 		return "it's a system folder"
 	case parts[0] == "home" && len(parts) == 2, len(parts) == 4 && strings.HasPrefix(dir, "/mnt/c/Users/"):
 		return "it's a user's home folder"
-	case strings.HasPrefix(dir+"/", "/opt/vec/"), strings.HasPrefix(dir+"/", "/etc/"), strings.HasPrefix(dir+"/", "/usr/"),
+	case strings.HasPrefix(dir+"/", "/opt/deployer/"), strings.HasPrefix(dir+"/", "/etc/"), strings.HasPrefix(dir+"/", "/usr/"),
 		strings.HasPrefix(dir+"/", "/var/lib/"), strings.HasPrefix(dir+"/", "/mnt/c/Windows/"):
 		return "it's inside a system or agent folder"
 	}
@@ -482,4 +482,11 @@ func unitExists(ctx context.Context, unit string) bool {
 		return ".service"
 	}())
 	return err == nil && strings.TrimSpace(string(out)) != ""
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
 }

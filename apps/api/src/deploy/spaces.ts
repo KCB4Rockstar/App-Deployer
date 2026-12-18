@@ -34,7 +34,7 @@ export async function backupTarget(): Promise<BackupTarget | null> {
   const t = {
     region: get('region'),
     bucket: get('bucket'),
-    prefix: get('prefix') || 'vec-deploy-backups',
+    prefix: get('prefix') || 'app-deployer-backups',
     accessKeyId: get('accessKeyId'),
     secretAccessKey: get('secretAccessKey'),
   }
@@ -55,7 +55,7 @@ export function spacesClient(t: BackupTarget) {
 /** Writes and removes a small object, so a bad key, bucket or missing write permission shows up when it's saved. */
 export async function checkTarget(t: BackupTarget) {
   const s3 = spacesClient(t)
-  const Key = `${t.prefix}/.vec-deploy-check`
+  const Key = `${t.prefix}/.app-deployer-check`
   await s3.send(new PutObjectCommand({Bucket: t.bucket, Key, Body: `checked ${new Date().toISOString()}\n`}))
   await s3.send(new DeleteObjectCommand({Bucket: t.bucket, Key})).catch(() => {})
 }

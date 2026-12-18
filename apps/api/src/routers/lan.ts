@@ -58,7 +58,7 @@ export const lanRouter = router({
         settings: z
           .object({
             ports: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,30}$/), z.number().int().min(1).max(65535)),
-            addresses: z.array(z.string().regex(LAN_ADDRESS, 'an address such as 192.168.2.100 or a name such as varion-vec.local')).max(10),
+            addresses: z.array(z.string().regex(LAN_ADDRESS, 'an address such as 192.168.2.100 or a name such as homeserver.local')).max(10),
           })
           .nullable(),
       }),

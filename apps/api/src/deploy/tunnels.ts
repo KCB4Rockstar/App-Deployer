@@ -93,11 +93,8 @@ export async function nameClash(name: string, exceptId?: string) {
   return null
 }
 
-/**
- * Sends the server's agent every tunnel it should publish, as a task. `adopt` lists hand-installed units to stop first
- * (their names are moving to deployer-tunnel).
- */
-export async function applyTunnels(serverId: string, opts: {adopt?: string[]; requestedBy: string}) {
+/** Sends the server's agent every tunnel it should publish, as a task. */
+export async function applyTunnels(serverId: string, opts: {requestedBy: string}) {
   const [server] = await db
     .select({facts: schema.servers.facts, agentVersion: schema.servers.agentVersion, kind: schema.servers.kind})
     .from(schema.servers)
@@ -110,7 +107,7 @@ export async function applyTunnels(serverId: string, opts: {adopt?: string[]; re
   const settings = await tunnelSettings()
   if (!tunnelReady(settings)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: NOT_SET})
 
-  const spec = await tunnelSpec(serverId, server.facts.arch, settings, opts.adopt ?? [])
+  const spec = await tunnelSpec(serverId, server.facts.arch, settings)
   return startAgentTask({
     serverId,
     kind: 'tunnel',
@@ -136,7 +133,7 @@ export async function appTunnelNames(serverId: string, domain: string) {
 }
 
 /** Everything a server's frpc should publish: each tunnel's front end and API, to its ports or to the local Caddy, and other apps' services. */
-export async function tunnelSpec(serverId: string, arch: string, settings: Awaited<ReturnType<typeof tunnelSettings>>, adopt: string[] = []): Promise<ApplyTunnel> {
+export async function tunnelSpec(serverId: string, arch: string, settings: Awaited<ReturnType<typeof tunnelSettings>>): Promise<ApplyTunnel> {
   const rows = await db.select().from(schema.tunnels).where(eq(schema.tunnels.serverId, serverId)).orderBy(asc(schema.tunnels.name))
   const apps = await appTunnelNames(serverId, settings.domain)
   return {
@@ -149,7 +146,6 @@ export async function tunnelSpec(serverId: string, arch: string, settings: Await
       {name: `${t.name}-web`, subdomain: t.name, localPort: t.viaCaddy ? LOCAL_CADDY_PORT : t.frontendPort},
       {name: `${t.name}-api`, subdomain: `${t.name}api`, localPort: t.viaCaddy ? LOCAL_CADDY_PORT : t.backendPort},
     ]).concat(apps.map((n) => ({name: `${n}-app`, subdomain: n, localPort: LOCAL_CADDY_PORT}))),
-    adopt,
   }
 }
 

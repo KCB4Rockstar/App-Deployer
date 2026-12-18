@@ -63,11 +63,21 @@ Record the answers in "Decisions made" at the bottom.
       MOVING-TO-THE-CLOUD doc exists). Product name "VEC Deploy" → "App Deployer" in the UI, auth (passkey rpName, 2FA
       issuer), alerts and the dashboard's systemd unit (`deploy/app-deployer.service`, user `deployer`,
       `/opt/app-deployer`, database `app_deployer`).
-- Left for later steps (they're VEC behaviour, not just names): the agent and protocol only accept
-  `ghcr.io/varion-technologies/*` images (step 8); taking over hand-installed `varion-tunnel-*` / `VarionTunnel-*`
-  tunnels (step 7); `localbackup.go` only reading `vec-*` pm2 app folders (step 7); `varion.one` wording in DNS zone
-  and custom-domain screens (step 2); the deploy layout `/opt/vec`, `vec-<codename>-*` container names and the WSL
-  distro `vec` (step 8); old migrations 0002/0003 setting Varion image names (harmless on a fresh database).
+- [x] Follow-ups done the same day (agent 0.34.0):
+  - Images from any GHCR owner (`GhcrImage` in the protocol, `deploy.go`, `routers/components.ts`). The pull token
+    decides what can be pulled, and can be saved before any component has an image (checked against GitHub's
+    `/user` and its `read:packages` scope).
+  - Taking over hand-installed tunnels removed (`wintunnel.go`, `tunnelcleanup.go`, protocol `adopt`,
+    `TunnelStatus.legacy`, `cleanupLegacyTunnel`, `tunnels.adopt` / `removeOld`, the TunnelPanel sections).
+  - On-server names: `/opt/deployer`, `deployer-<code>-<component>-*` containers, `deployer.*` labels, the
+    `deployer` Docker network and Caddy server, `deployer-caddy` / `deployer-meili`, `deployer_*` volumes,
+    `.deployer-release.json`, the `deployer` WSL distro and `C:\ProgramData\deployer`, `Deployer-LAN-<port>`
+    firewall rules, frpc status user `deployer`. Generated database names are `app_<codename>`.
+  - `varion.one` wording in the DNS zone, custom-domain, component and LAN screens; `vec-deploy` names (backup
+    prefix `app-deployer-backups`, GitHub User-Agent, audit export, Postgres `application_name`).
+- Still left, all VEC-only code that step 7 removes: `localbackup.go` reading `vec-*` pm2 app folders,
+  `/etc/nginx/vec-disabled`, discovery and migrations (and their tests) that talk about `varion.one`. Old migrations
+  0002/0003 set Varion image names, which does nothing on a fresh database.
 
 ### 2. Cloudflare provider (DNS)
 DNS today: `dns_zones` (role `base` = varion.one, `custom` = a client's domain) written through the DO DNS API in
@@ -129,20 +139,16 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
 - [ ] VEC assumptions in `appDeploy.ts` / `deployments.ts` (`vecAppId`, required admin+backend pair, the
       `api` / `admin` host prefixes).
 - [ ] The License Plate Reader app: keep the mechanism, drop the app.
-- [ ] Taking over hand-installed Varion tunnels (`varion-tunnel-*` units, `VarionTunnel-*` Windows tasks:
-      `tunnel.go`, `wintunnel.go`, `tunnelcleanup.go`, `routers/tunnels.ts`, protocol `adopt` / `cleanupLegacyTunnel`).
+- [x] Taking over hand-installed tunnels: removed (step 1 follow-ups). None of my machines have one.
 - [ ] `localbackup.go` only reads `.env` files of `vec-*` pm2 app folders (goes with the pm2 discovery removal).
 
 ### 8. Make apps generic
 - [ ] An app is a set of components (container image + ports + env + optional static frontend + optional database),
       defined in Settings, with no hard-coded app. Check `apps`, `components`, `deployment_components` and
       `AppComponentDialog.vue` against this.
-- [ ] Releases from any GitHub repo or GHCR image I own (`deploy/releases.ts`, `settings.ts`). This includes the
-      image allowlist: `DeploySpec.image` in the protocol, `deploy.go`'s `reImage` and `routers/components.ts` only
-      accept `ghcr.io/varion-technologies/*`. Needed before step 4 can deploy a real app. Make the allowed owner(s) a
-      setting the dashboard sends, and bump the agent.
-- [ ] Deploy layout: `/opt/vec`, `vec-<codename>-*` container names, the `vec` Docker network and WSL distro →
-      neutral names.
+- [ ] Releases from any GitHub repo or GHCR image I own (`deploy/releases.ts`, `settings.ts`). The image allowlist
+      is done (any `ghcr.io/<owner>/<name>`, step 1 follow-ups); check that release lookups and release notes work
+      for images under my own account (`ghcr.io/kcb4rockstar/*`).
 - [ ] Clients → projects (decision 5).
 
 ### Bringing up the dashboard (do alongside 1–4)
@@ -153,8 +159,15 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
 
 - 2026-12-17: DigitalOcean support stays as an optional provider. It isn't removed, but nothing may require it.
 - 2026-12-17: First host is my local Ubuntu server. Domain DNS is on Cloudflare.
+- 2026-12-17: **Domain: `fellaguy.in`**, DNS on Cloudflare. It becomes the base zone (step 2), and the
+  tunnel's hostnames go under it.
+- 2026-12-17: **Images live on my personal GitHub account** (GHCR, `ghcr.io/kcb4rockstar/<image>`), pulled with a
+  classic token with `read:packages`. The dashboard doesn't restrict owners itself.
+- 2026-12-17: No tunnel takeover: none of my machines have hand-installed tunnels.
 - 2026-12-17: Names: package scope `@deployer/*`, agent `deployer-agent`, its frp unit `deployer-tunnel`, dashboard
-  unit `app-deployer`.
+  unit `app-deployer`, everything the agent puts on a server `deployer` (`/opt/deployer`, containers, network).
+- 2026-12-17: Node 24 is pinned for this repo in Volta (`package.json` → `volta`), which is ahead of nvm on PATH here.
+  tRPC's offered agent skills are denied in `pnpm-workspace.yaml`.
 - 2026-12-17 (decision 1): **Cloudflare Tunnel.** My apps currently use port forwarding on my router. The goal is to
   move them off it, so the router can eventually close 80/443. Apps can move one at a time: a hostname switches from
   its A record (port forward) to a proxied CNAME (tunnel). Port forwarding isn't built into the dashboard as a route

@@ -4,7 +4,7 @@ package main
 
 // What each client takes on the machine (from 0.17.0), for the server's and the client's pages and the capacity
 // checks before a new client: the memory of its running containers, and the disk its own files take (the dashboard's
-// clients: /opt/vec/deployments/<code> and /opt/vec/frontends/<code>; pm2 apps: the client folders in their folder,
+// clients: /opt/deployer/deployments/<code> and /opt/deployer/frontends/<code>; pm2 apps: the client folders in their folder,
 // public, views, sketches, expenses and logs, the same ones a migration copies). Only reads.
 //
 // Folder sizes change slowly and du can take a while on a big folder, so they're measured at most once an hour.

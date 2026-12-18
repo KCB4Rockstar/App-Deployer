@@ -2,17 +2,15 @@
 
 package main
 
-// The frp tunnel for local servers (machines at a client's site, behind their router). One frpc, run by systemd as
-// deployer-tunnel, publishes every name the dashboard has for this server: https://<name>.remote.varion.one to the front
-// end's port and https://<name>api.remote.varion.one to the backend's. Only an outbound connection to frps is made.
+// The frp tunnel for local servers (machines behind a router). One frpc, run by systemd as
+// deployer-tunnel, publishes every name the dashboard has for this server as https://<name>.<domain>, each to a local
+// port. Only an outbound connection to frps (the dashboard's tunnel server setting) is made.
 //
 // frpc comes from frp's own GitHub release, at the version the dashboard pins, and the downloaded archive must match
-// the sha256 frp publishes for it (the dashboard passes it along). Tunnels set up by hand before (vec-core-admin/tunnel: systemd units varion-tunnel-<name>) are listed in
-// the inventory, and applyTunnel can take them over: it stops the old unit and publishes the same names itself.
+// the sha256 frp publishes for it (the dashboard passes it along).
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -56,7 +54,6 @@ type applyTunnelSpec struct {
 	ServerPort  int           `json:"serverPort"`
 	Token       string        `json:"token"`
 	Proxies     []tunnelProxy `json:"proxies"`
-	Adopt       []string      `json:"adopt"`
 }
 
 type TunnelProxyStatus struct {
@@ -67,29 +64,17 @@ type TunnelProxyStatus struct {
 	RemoteAddr string `json:"remoteAddr"`
 }
 
-type LegacyTunnel struct {
-	Unit         string `json:"unit"`
-	Name         string `json:"name"`
-	FrontendPort *int   `json:"frontendPort"`
-	BackendPort  *int   `json:"backendPort"`
-	Active       bool   `json:"active"`
-	// Windows: a VarionTunnel-<name> scheduled task on Windows (see wintunnel.go); Unit is the task's name.
-	Windows bool `json:"windows,omitempty"`
-}
-
 type TunnelStatus struct {
 	FrpcVersion *string             `json:"frpcVersion"`
 	Active      bool                `json:"active"`
 	Error       *string             `json:"error"`
 	Proxies     []TunnelProxyStatus `json:"proxies"`
-	Legacy      []LegacyTunnel      `json:"legacy"`
 }
 
 var (
 	reProxyName  = regexp.MustCompile(`^[a-z0-9-]{1,70}$`)
 	reSubdomain  = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 	reHost       = regexp.MustCompile(`^[a-z0-9.-]+$`)
-	reLegacyUnit = regexp.MustCompile(`^varion-tunnel-[a-z0-9-]{1,60}$`)
 	reFrpVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 )
 
@@ -99,11 +84,6 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 	for _, p := range s.Proxies {
 		if !reProxyName.MatchString(p.Name) || !reSubdomain.MatchString(p.Subdomain) || p.LocalPort < 1 || p.LocalPort > 65535 {
 			return fmt.Errorf("invalid proxy %q", p.Name)
-		}
-	}
-	for _, u := range s.Adopt {
-		if !reLegacyUnit.MatchString(u) && !reWinTunnelTask.MatchString(u) {
-			return fmt.Errorf("invalid unit %q", u)
 		}
 	}
 
@@ -128,36 +108,6 @@ func applyTunnel(ctx context.Context, s applyTunnelSpec, out io.Writer) error {
 	pass, err := frpcAdminPassword()
 	if err != nil {
 		return err
-	}
-
-	for _, u := range s.Adopt {
-		var extra []string
-		var err error
-		if reWinTunnelTask.MatchString(u) {
-			extra, err = windowsLegacyExtra(ctx, u)
-		} else {
-			extra, err = legacyExtraProxies(u)
-		}
-		if err != nil {
-			return fmt.Errorf("couldn't check what %s publishes, so it wasn't taken over: %w", u, err)
-		}
-		if len(extra) > 0 {
-			return fmt.Errorf("%s also publishes %s, which the agent's tunnel wouldn't keep (it could be how this machine is reached remotely). Nothing was changed", u, strings.Join(extra, ", "))
-		}
-	}
-	for _, u := range s.Adopt {
-		if reWinTunnelTask.MatchString(u) {
-			fmt.Fprintf(out, "Taking over Windows' scheduled task %s: stopping and disabling it, not deleting it (its names move to deployer-tunnel).\n", u)
-			if err := stopWindowsTunnel(ctx, u); err != nil {
-				return fmt.Errorf("couldn't stop %s: %w", u, err)
-			}
-			fmt.Fprintf(out, "To go back to it later: remove the name here, then on Windows run Enable-ScheduledTask %s and Start-ScheduledTask %s.\n", u, u)
-			continue
-		}
-		fmt.Fprintf(out, "Taking over %s: stopping and disabling it (its names move to deployer-tunnel).\n", u)
-		if _, err := run(ctx, 60*time.Second, "systemctl", "disable", "--now", u); err != nil {
-			return fmt.Errorf("couldn't stop %s: %w", u, err)
-		}
 	}
 
 	if err := writeFileAtomic(frpcConf, []byte(frpcConfig(s, pass)), 0o600); err != nil {
@@ -236,7 +186,7 @@ func frpcConfig(s applyTunnelSpec, adminPass string) string {
 	b.WriteString("# Pre-opened work connections and fast heartbeats keep a brief network drop from reaching users as a 502.\n")
 	b.WriteString("transport.tcpMux = true\ntransport.poolCount = 8\ntransport.heartbeatInterval = 10\ntransport.heartbeatTimeout = 30\n\n")
 	b.WriteString("# Status page for deployer-agent, on this machine only.\n")
-	fmt.Fprintf(&b, "webServer.addr = \"127.0.0.1\"\nwebServer.port = %d\nwebServer.user = \"vec\"\nwebServer.password = \"%s\"\n", frpcAdminPort, adminPass)
+	fmt.Fprintf(&b, "webServer.addr = \"127.0.0.1\"\nwebServer.port = %d\nwebServer.user = \"deployer\"\nwebServer.password = \"%s\"\n", frpcAdminPort, adminPass)
 	for _, p := range s.Proxies {
 		fmt.Fprintf(&b, "\n[[proxies]]\nname = %q\ntype = \"http\"\nlocalIP = %q\nlocalPort = %d\nsubdomain = %q\n", p.Name, localTarget(p.LocalPort), p.LocalPort, p.Subdomain)
 	}
@@ -374,7 +324,7 @@ func frpcProxies(ctx context.Context) ([]TunnelProxyStatus, error) {
 	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(rctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/status", frpcAdminPort), nil)
-	req.SetBasicAuth("vec", strings.TrimSpace(string(b)))
+	req.SetBasicAuth("deployer", strings.TrimSpace(string(b)))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -402,29 +352,25 @@ func frpcProxies(ctx context.Context) ([]TunnelProxyStatus, error) {
 	return out, nil
 }
 
-// collectTunnel reports deployer-tunnel and any hand-installed tunnels. Nil on a server with neither (the droplets).
+// collectTunnel reports deployer-tunnel. Nil on a server without it (public servers).
 func collectTunnel(ctx context.Context) *TunnelStatus {
-	legacy := legacyTunnels(ctx)
-	_, unitErr := os.Stat(tunnelUnitFile)
-	if unitErr != nil && len(legacy) == 0 {
+	if _, err := os.Stat(tunnelUnitFile); err != nil {
 		return nil
 	}
-	st := &TunnelStatus{Proxies: []TunnelProxyStatus{}, Legacy: legacy}
+	st := &TunnelStatus{Proxies: []TunnelProxyStatus{}}
 	if v := frpcVersion(ctx); v != "" {
 		st.FrpcVersion = &v
 	}
-	if unitErr == nil {
-		refreshWSLTargets(ctx)
-		st.Active = unitActive(ctx, tunnelUnit)
-		if st.Active {
-			if p, err := frpcProxies(ctx); err == nil {
-				st.Proxies = p
-			} else {
-				st.Error = strPtr("frpc's status page didn't answer: " + err.Error())
-			}
+	refreshWSLTargets(ctx)
+	st.Active = unitActive(ctx, tunnelUnit)
+	if st.Active {
+		if p, err := frpcProxies(ctx); err == nil {
+			st.Proxies = p
 		} else {
-			st.Error = strPtr("deployer-tunnel isn't running (journalctl -u deployer-tunnel shows why)")
+			st.Error = strPtr("frpc's status page didn't answer: " + err.Error())
 		}
+	} else {
+		st.Error = strPtr("deployer-tunnel isn't running (journalctl -u deployer-tunnel shows why)")
 	}
 	return st
 }
@@ -432,81 +378,6 @@ func collectTunnel(ctx context.Context) *TunnelStatus {
 func unitActive(ctx context.Context, unit string) bool {
 	out, _ := run(ctx, 10*time.Second, "systemctl", "is-active", unit)
 	return strings.TrimSpace(string(out)) == "active"
-}
-
-var (
-	reExecConfig = regexp.MustCompile(`-c\s+(\S+)`)
-	reTomlKV     = regexp.MustCompile(`^\s*([A-Za-z.]+)\s*=\s*"?([^"#]*?)"?\s*(#.*)?$`)
-)
-
-// legacyTunnels finds varion-tunnel-<name> units from vec-core-admin/tunnel/install.sh and reads their names and ports
-// from the frpc config each one runs.
-func legacyTunnels(ctx context.Context) []LegacyTunnel {
-	units, _ := filepath.Glob("/etc/systemd/system/varion-tunnel-*.service")
-	out := []LegacyTunnel{}
-	for _, path := range units {
-		unit := strings.TrimSuffix(filepath.Base(path), ".service")
-		if !reLegacyUnit.MatchString(unit) {
-			continue
-		}
-		t := LegacyTunnel{Unit: unit, Name: strings.TrimPrefix(unit, "varion-tunnel-"), Active: unitActive(ctx, unit)}
-		if b, err := os.ReadFile(path); err == nil {
-			for _, line := range strings.Split(string(b), "\n") {
-				if strings.HasPrefix(strings.TrimSpace(line), "ExecStart=") {
-					if m := reExecConfig.FindStringSubmatch(line); m != nil {
-						t.FrontendPort, t.BackendPort = legacyPorts(m[1], t.Name)
-					}
-				}
-			}
-		}
-		out = append(out, t)
-	}
-	return append(out, windowsLegacyTunnels(ctx)...)
-}
-
-// legacyPorts reads the local ports of <name> (front end) and <name>api (backend) from an frpc.toml.
-func legacyPorts(path, name string) (front, back *int) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, nil
-	}
-	defer f.Close()
-	var sub string
-	var port *int
-	flush := func() {
-		if port == nil {
-			return
-		}
-		switch sub {
-		case name:
-			front = port
-		case name + "api":
-			back = port
-		}
-	}
-	s := bufio.NewScanner(f)
-	for s.Scan() {
-		line := s.Text()
-		if strings.TrimSpace(line) == "[[proxies]]" {
-			flush()
-			sub, port = "", nil
-			continue
-		}
-		m := reTomlKV.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		switch m[1] {
-		case "subdomain":
-			sub = strings.TrimSpace(m[2])
-		case "localPort":
-			if n, err := strconv.Atoi(strings.TrimSpace(m[2])); err == nil {
-				port = &n
-			}
-		}
-	}
-	flush()
-	return front, back
 }
 
 // localTarget is the address frpc reaches an app on. Normally 127.0.0.1. Inside WSL on Windows with WSL's default (NAT)
@@ -598,57 +469,4 @@ func refreshWSLTargets(ctx context.Context) {
 		return
 	}
 	_, _ = run(ctx, 60*time.Second, "systemctl", "restart", tunnelUnit)
-}
-
-// legacyExtraProxies lists what a hand-installed tunnel publishes besides <name>-web and <name>-api (for example SSH
-// or remote desktop added by hand). Taking over would drop those, which could cut off remote access, so it's refused.
-func legacyExtraProxies(unit string) ([]string, error) {
-	conf, err := legacyUnitConfig(unit)
-	if err != nil {
-		return nil, err
-	}
-	return configExtraProxies(conf, strings.TrimPrefix(unit, "varion-tunnel-"))
-}
-
-// legacyUnitConfig is the frpc config a varion-tunnel-<name> unit runs (its ExecStart's -c).
-func legacyUnitConfig(unit string) (string, error) {
-	b, err := os.ReadFile("/etc/systemd/system/" + unit + ".service")
-	if err != nil {
-		return "", err
-	}
-	var conf string
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "ExecStart=") {
-			if m := reExecConfig.FindStringSubmatch(line); m != nil {
-				conf = m[1]
-			}
-		}
-	}
-	if conf == "" {
-		return "", fmt.Errorf("couldn't find the config %s runs", unit)
-	}
-	return conf, nil
-}
-
-// configExtraProxies lists what an frpc config publishes besides <name>-web and <name>-api.
-func configExtraProxies(conf, name string) ([]string, error) {
-	c, err := os.ReadFile(conf)
-	if err != nil {
-		return nil, err
-	}
-	var extra []string
-	for _, line := range strings.Split(string(c), "\n") {
-		t := strings.TrimSpace(line)
-		// Old INI-style configs ([section] per proxy) aren't what the installer writes: treat any section as unknown.
-		if strings.HasPrefix(t, "[") && t != "[[proxies]]" && !strings.HasPrefix(t, "[[") {
-			extra = append(extra, t)
-			continue
-		}
-		if m := reTomlKV.FindStringSubmatch(line); m != nil && m[1] == "name" {
-			if n := strings.TrimSpace(m[2]); n != name+"-web" && n != name+"-api" {
-				extra = append(extra, n)
-			}
-		}
-	}
-	return extra, nil
 }

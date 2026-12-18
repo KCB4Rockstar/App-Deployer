@@ -24,7 +24,7 @@ import (
 // worker has no port: on a deploy its old container stops before the new one starts, so two never run at once.
 
 const (
-	labelKind         = "vec.kind"
+	labelKind         = "deployer.kind"
 	internalPortFirst = 3200
 	internalPortLast  = 3299
 )
@@ -153,7 +153,7 @@ func internalURL(port int) string {
 	if hostNet() {
 		return fmt.Sprintf("http://127.0.0.1:%d", port)
 	}
-	return fmt.Sprintf("http://vec-caddy:%d", port)
+	return fmt.Sprintf("http://deployer-caddy:%d", port)
 }
 
 // pointInternal makes the service's internal Caddy server send its traffic to upstream, creating it (on a free port in
@@ -275,7 +275,7 @@ func deployApp(ctx context.Context, s deploySpec, out io.Writer) error {
 
 	if len(s.MigrateCommand) > 0 && s.Migrate {
 		fmt.Fprintf(out, "\n==> %s\n", strings.Join(s.MigrateCommand, " "))
-		oneOff := fmt.Sprintf("vec-%s-%s-migrate", s.Code, s.Component)
+		oneOff := fmt.Sprintf("deployer-%s-%s-migrate", s.Code, s.Component)
 		_ = docker(ctx, io.Discard, "rm", "-f", oneOff)
 		mctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 		args := append([]string{"run", "--rm"}, networkArgs()...)
@@ -310,12 +310,12 @@ func deployApp(ctx context.Context, s deploySpec, out io.Writer) error {
 		}
 	}
 
-	name := fmt.Sprintf("vec-%s-%s-%d", s.Code, s.Component, time.Now().Unix())
+	name := fmt.Sprintf("deployer-%s-%s-%d", s.Code, s.Component, time.Now().Unix())
 	fmt.Fprintf(out, "\n==> Starting %s\n", name)
 	args := append([]string{"run", "-d", "--name", name}, networkArgs()...)
 	args = append(args, "--restart", "unless-stopped", "--env-file", envFile,
-		"--label", "vec.managed=1", "--label", "vec.code="+s.Code, "--label", "vec.component="+s.Component,
-		"--label", "vec.version="+s.Version, "--label", labelKind+"="+s.Kind)
+		"--label", "deployer.managed=1", "--label", "deployer.code="+s.Code, "--label", "deployer.component="+s.Component,
+		"--label", "deployer.version="+s.Version, "--label", labelKind+"="+s.Kind)
 	if hostPort > 0 {
 		args = append(args, "--label", labelHostPort+"="+strconv.Itoa(hostPort))
 	}
@@ -470,7 +470,7 @@ func liveContainers(ctx context.Context, cs []containerInfo) map[string]string {
 	out := map[string]string{}
 	routes := liveUpstreams(ctx)
 	for _, c := range cs {
-		code, comp := c.Labels["vec.code"], c.Labels["vec.component"]
+		code, comp := c.Labels["deployer.code"], c.Labels["deployer.component"]
 		if routes[routeID(code, comp)] == c.Name {
 			out[code+"/"+comp] = c.Name
 		}
@@ -483,15 +483,15 @@ func liveContainers(ctx context.Context, cs []containerInfo) map[string]string {
 		}
 		for _, c := range cs {
 			if c.Name == host {
-				key := c.Labels["vec.code"] + "/" + c.Labels["vec.component"]
-				if c.Labels["vec.code"]+"-"+c.Labels["vec.component"] == rest {
+				key := c.Labels["deployer.code"] + "/" + c.Labels["deployer.component"]
+				if c.Labels["deployer.code"]+"-"+c.Labels["deployer.component"] == rest {
 					out[key] = c.Name
 				}
 			}
 		}
 	}
 	for _, c := range cs { // newest first
-		key := c.Labels["vec.code"] + "/" + c.Labels["vec.component"]
+		key := c.Labels["deployer.code"] + "/" + c.Labels["deployer.component"]
 		if c.Labels[labelKind] == "worker" && out[key] == "" && c.State == "running" {
 			out[key] = c.Name
 		}

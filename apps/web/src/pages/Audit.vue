@@ -74,7 +74,7 @@ async function exportCsv() {
     ].join('\n')
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'}))
-    a.download = `vec-deploy-audit-${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `app-deployer-audit-${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(a.href)
   } catch (e) {

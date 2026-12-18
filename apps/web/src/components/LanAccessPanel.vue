@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Local network access for a client on a machine at its site: Caddy serves its components on ports of the machine's
-// own network too (http://192.168.2.100:1000, http://varion-vec.local:1000), so people there reach it without the
+// own network too (http://192.168.2.100:1000, http://homeserver.local:1000), so people there reach it without the
 // internet. On a move from pm2 it takes the ports nginx and pm2 used, at the switch-over, and is on by default there:
 // settings never saved mean the suggested ones; turned off is saved as no ports. Shown for clients on local servers.
 import {computed, reactive, ref, watch} from 'vue'
@@ -104,7 +104,7 @@ const firstAddress = computed(() => addresses.value.split(/[\s,]+/).filter(Boole
     <div v-if="on" class="mt-2 grid max-w-xl gap-2 sm:grid-cols-3">
       <label v-if="vec !== false" class="text-xs text-fg-muted sm:col-span-3">
         Addresses people use (optional){{ lan.addresses.length ? `: it reports ${lan.addresses.join(', ')}` : '' }}
-        <Input v-model="addresses" mono class="mt-1" placeholder="192.168.2.100, varion-vec.local" />
+        <Input v-model="addresses" mono class="mt-1" placeholder="192.168.2.100, homeserver.local" />
         <span class="mt-1 block">
           Newer backend, admin and inventory assistant releases work at any of the machine's addresses or names (an IP that changes, a
           .local name), so this is only needed for older ones. A .local name is set on the server's page.

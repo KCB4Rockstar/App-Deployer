@@ -236,7 +236,7 @@ export const serversRouter = router({
    * people there reach it at <name>.local, for sites without a fixed address. Not on WSL, where it's Windows' name.
    */
   setLocalName: protectedProcedure
-    .input(z.object({id: z.string().uuid(), name: z.string().trim().toLowerCase().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, 'letters, digits and dashes, such as varion-vec')}))
+    .input(z.object({id: z.string().uuid(), name: z.string().trim().toLowerCase().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/, 'letters, digits and dashes, such as homeserver')}))
     .mutation(async ({ctx, input}) => {
       const [row] = await db
         .select({kind: schema.servers.kind, facts: schema.servers.facts, agentVersion: schema.servers.agentVersion})

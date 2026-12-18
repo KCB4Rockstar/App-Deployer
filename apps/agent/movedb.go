@@ -24,8 +24,8 @@ import (
 // or login that was there before, or one the move has finished with.
 
 const (
-	fillingComment = "vec-deploy: being filled by a database move"
-	movedComment   = "vec-deploy: moved here by a database move"
+	fillingComment = "app-deployer: being filled by a database move"
+	movedComment   = "app-deployer: moved here by a database move"
 )
 
 // The dashboard generates the password (base64url), so it never needs quoting beyond the SQL literal.

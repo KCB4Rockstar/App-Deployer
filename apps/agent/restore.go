@@ -115,7 +115,7 @@ func restoreDatabase(ctx context.Context, s restoreSpec, out io.Writer) error {
 		return errors.New("the backup isn't a custom-format pg_dump file")
 	}
 
-	name := fmt.Sprintf("vec-%s-restore", s.Code)
+	name := fmt.Sprintf("deployer-%s-restore", s.Code)
 	_ = docker(ctx, io.Discard, "rm", "-f", name)
 	sslmode := "disable"
 	if s.SSL {
