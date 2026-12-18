@@ -41,8 +41,8 @@ Record the answers in "Decisions made" at the bottom.
 4. **Off-site backups.** Spaces through the S3 API (`apps/api/src/deploy/spaces.ts`) stays. Add **Cloudflare R2**
    (S3-compatible, no egress fees) as another S3 target: generic endpoint and region instead of the Spaces-only
    `SPACES_REGION` regex and endpoint. Local backups on the server already exist.
-5. **What a "client" becomes.** For one person, probably a **project** (or environment) that owns deployments.
-   Rename it in the UI only at first, and maybe in the schema later.
+5. **What a "client" becomes.** *Decided 2026-12-18: nothing.* No projects layer: an Apps page lists each app's
+   deployments. See step 8.
 
 ## Work list (in order)
 
@@ -197,25 +197,33 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
       Check presigned multipart uploads and downloads against R2.
 - [ ] `BackupSettings.vue`: provider preset plus the generic fields.
 
-### 7. Remove VEC-only features
-Raised 2026-12-18 after the first deploy: the dashboard still reads as VEC's (clients everywhere, Settings → Deploy
-lists VEC's shared values). Do 7 and 8 next, before more apps.
-- [ ] Shared values (`deploy/settings.ts`): `KNOWN_SHARED` is VEC's backend's list (DEV1_PWD, IMAGE_CDN_*, OPENAI,
-      ECOM_AI_*, VEC_TIMEZONE/LOCALE/CURRENCY); `REGION_DEFAULTS`, `regionValueProblem` and `web/src/lib/region.ts`
-      are VEC's region settings; `MANAGED_KEYS` lists VEC's (ACCESS_TOKEN_SECRET, MEILI_HOST, SEARCHKEY, ADMIN_URI…).
-      Shared values become plain user-defined ones (optionally per app), with nothing pre-listed.
-- [ ] Report seeds: `agent/reportseeds.go`, `deploy/reportSeeds.ts`, `ReportSeeds.vue`, protocol messages, schema
-      columns.
-- [ ] Legacy nginx + pm2 discovery and migration to Docker: `discovery.ts`, `agent/legacy.go`,
-      `deploy/migrations.ts`, `localMigrations.ts`, `pages/Migrations.vue`, `FoundClient.vue`, `lib/pm2Clients.ts`,
-      `Cleanup.vue` / `ServerCleanup.vue` (check what's worth keeping).
-- [ ] `deploy/oldSearch.ts` (old Meilisearch cleanup). Check whether `backendEvents.ts` is specific to the VEC
-      backend.
-- [ ] VEC assumptions in `appDeploy.ts` / `deployments.ts` (`vecAppId`, required admin+backend pair, the
-      `api` / `admin` host prefixes).
-- [ ] The License Plate Reader app: keep the mechanism, drop the app.
+### 7. Remove VEC-only features — dashboard side done 2026-12-18
+Raised 2026-12-18 after the first deploy: the dashboard still read as VEC's (clients everywhere, Settings → Deploy
+listed VEC's shared values).
+- [x] Shared values: VEC's list (`KNOWN_SHARED`), the region settings (`REGION_DEFAULTS`, `regionValueProblem`,
+      `web/src/lib/region.ts`, the pickers in `SettingValueInput.vue`) and the "Shared environment" card are gone:
+      only VEC's backend ever got shared values, apps take their own. `MANAGED_KEYS` is now DB2_*, DATABASE_URL and
+      PORT. Idea for later: values shared by an app's deployments (per app, not global).
+- [x] Report seeds (dashboard: `deploy/reportSeeds.ts`, `ReportSeeds.vue`, the procedures).
+- [x] Legacy nginx + pm2 discovery and migration: `discovery.ts`, `deploy/migrations.ts`, `localMigrations.ts`,
+      `oldSearch.ts`, `routers/migrations.ts`, the Migrations / Cleanup / found-client pages, `MigrationPanel.vue`,
+      `ServerCleanup.vue`, `lib/pm2Clients.ts`, pm2 alert checks, the print-service setup step (filtered out; older
+      agents still report it). `pointDns` moved to `deploy/dnsPoint.ts`. The cleanup report went too; its Docker
+      image part could come back as a generic "old images" view.
+- [x] The License Plate Reader: only examples in comments and placeholders; reworded.
+- [x] The VEC new-client form (`NewClient.vue`, `deployments.create`). The VEC app is hidden on the Apps page while
+      nothing of it is deployed.
 - [x] Taking over hand-installed tunnels: removed (step 1 follow-ups). None of my machines have one.
-- [ ] `localbackup.go` only reads `.env` files of `vec-*` pm2 app folders (goes with the pm2 discovery removal).
+- [ ] Agent side (with a version bump): `agent/legacy.go` (pm2/nginx inventory and migration commands),
+      `agent/reportseeds.go`, the `print` setup step, `localbackup.go` reading `vec-*` pm2 `.env` files, and the
+      protocol messages for them (`reportSeeds`, migration commands). `backendEvents.ts` / `logparse.ts` still read
+      pm2 logs as well as containers'.
+- [ ] VEC's branches in the deploy engine: `deploy/deployments.ts` (`provision`, the `api` / `spa` kinds, VEC's
+      environment and frontend config, `refreshBackend` / `refreshFrontends`), `vecAppId` checks in the routers,
+      `lan.ts` / `domains.ts` (VEC's admin + backend pair), `ClientDetail.vue`'s VEC-only panels. Nothing of VEC is
+      deployed, so they're dormant; remove them together with the `vec` app row and the `api` / `spa` component kinds.
+- [ ] Schema: drop the tables only the removed features used (`migrations` and its columns, report seed columns) with
+      a Drizzle migration.
 
 ### 8. Make apps generic
 - [ ] An app is a set of components (container image + ports + env + optional static frontend + optional database),
@@ -224,7 +232,12 @@ lists VEC's shared values). Do 7 and 8 next, before more apps.
 - [ ] Releases from any GitHub repo or GHCR image I own (`deploy/releases.ts`, `settings.ts`). The image allowlist
       is done (any `ghcr.io/<owner>/<name>`, step 1 follow-ups); check that release lookups and release notes work
       for images under my own account (`ghcr.io/kcb4rockstar/*`).
-- [ ] Clients → projects (decision 5).
+- [x] Clients → an Apps page (decision 5, 2026-12-18: no projects layer). `/apps` lists each app with its
+      deployments; a deployment's page is `/deployments/<codename>` (`/clients/...` redirects); the deploy form asks
+      for the deployment's name and codename (no client to pick); the UI says "deployment".
+- [ ] Fold `clients` into `deployments` (codename, display name on the deployment; drop `clients` and `client_id`
+      in `deployments`, `tunnels` and the other references). Each deployment already has a client row of its own,
+      so this is internal.
 
 ### Bringing up the dashboard (do alongside 1–4)
 - [x] New Postgres database, new `.env` (new `MASTER_KEY`, `BETTER_AUTH_SECRET`), `pnpm db:migrate`, create my user
