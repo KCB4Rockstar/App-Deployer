@@ -12,7 +12,7 @@ import SearchBox from '@/components/SearchBox.vue'
 import {matches, useSearchParam} from '@/lib/search'
 import NewAppDeployment from '@/components/NewAppDeployment.vue'
 
-// The apps (Settings → Components defines them) and where each is deployed.
+// The apps (made deployable from GitHub in Settings → Apps) and where each is deployed.
 const apps = useQuery({queryKey: ['components.apps'], queryFn: () => trpc.components.apps.query()})
 const deployments = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), refetchInterval: 30_000})
 
@@ -61,7 +61,7 @@ function deploy(appId?: string) {
   <Empty
     v-else-if="apps.data.value && !cards.length && !search"
     title="No apps yet"
-    body="Add an app and its components (image, port, health path) in Settings → Components, then deploy it from here."
+    body="Make one of your GitHub repos deployable in Settings → Apps (it needs a deployer.json; docs/APP-GUIDE.md says how), then deploy it from here."
   />
   <p v-else-if="apps.data.value && !cards.length" class="text-sm text-fg-muted">Nothing matches "{{ search }}".</p>
 
@@ -74,7 +74,7 @@ function deploy(appId?: string) {
         <template v-if="c.app.components.length">
           <span v-for="k in c.app.components" :key="k.key" class="mr-3">{{ k.name }} <span class="font-mono">{{ k.image ?? 'no image' }}</span></span>
         </template>
-        <template v-else>No components yet: add them in Settings → Components.</template>
+        <template v-else>No components: its deployer.json lists them (Settings → Apps → Update from GitHub).</template>
       </p>
       <p v-if="!c.all.length" class="px-4 py-3 text-sm text-fg-muted">Not deployed anywhere yet.</p>
       <table v-else class="w-full text-sm">

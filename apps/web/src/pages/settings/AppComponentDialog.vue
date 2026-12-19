@@ -98,6 +98,7 @@ const save = useMutation({
   onSuccess: () => {
     qc.invalidateQueries({queryKey: ['components.apps']})
     qc.invalidateQueries({queryKey: ['components.list']})
+    qc.invalidateQueries({queryKey: ['components.github']})
     open.value = false
   },
 })

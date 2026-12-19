@@ -11,6 +11,7 @@ import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
 import {ensureTenantDatabase, dropTenantDatabase} from './postgres.ts'
 import {backupDeployment} from './backups.ts'
+import {withUrls} from './manifest.ts'
 import {baseZone, deployComponent, dnsJobError, ensureDns, loadDeployment, setDeploymentSetting, setStatus, allowServerOnCluster} from './deployments.ts'
 import {localPort} from './dbmoves.ts'
 import {applyTunnelsInJob, tunnelReady, tunnelSettings} from './tunnels.ts'
@@ -55,10 +56,11 @@ async function ownSettings(deploymentId: string) {
 /**
  * A component's environment: the deployment's own settings (not VEC's shared ones), with DATABASE_URL in place of the
  * DB2_* keys for a component that needs the database. Values may hold {{internal:<component>}}, which the agent turns
- * into that service's internal address.
+ * into that service's internal address, and {{url}} / {{url:<component>}}, filled in here with the deployment's (or
+ * that component's) public address.
  */
 export async function appEnv(d: Deployment, c: Component) {
-  const own = await ownSettings(d.deployment.id)
+  const own = withUrls(d, await ownSettings(d.deployment.id))
   // A setting that points at this component's own internal address (the worker's API_URL, given to the server too as
   // settings are shared) is left out of its own environment: it isn't running yet when it's first deployed.
   const self = `{{internal:${c.component.key}}}`

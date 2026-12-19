@@ -69,6 +69,41 @@ watch(
 
 const app = computed(() => apps.value.find((a) => a.id === form.appId))
 watch(() => form.appId, () => (copyEnvFrom.value = ''))
+
+// The settings the app's deployer.json declares, written into the box for a new deployment: defaults filled in,
+// optional ones commented out, generated secrets left to the server. Replaced when another app is chosen, unless edited.
+type Declared = {key: string; description?: string; value?: string; generate: boolean; required?: boolean}
+const isRequired = (s: Declared) => s.required ?? (!s.generate && s.value === undefined)
+function template(declared: Declared[]) {
+  return declared
+    .map((s) => {
+      const about = s.description ? `# ${s.key}: ${s.description}` : null
+      const line = s.generate
+        ? `# ${s.key} is generated (a random secret) unless set here`
+        : s.value !== undefined
+          ? `${s.key}=${s.value}`
+          : isRequired(s)
+            ? `${s.key}=`
+            : `# ${s.key}=`
+      return [about, line].filter(Boolean).join('\n')
+    })
+    .join('\n')
+}
+const lastTemplate = ref('')
+watch(
+  app,
+  (a) => {
+    if (form.settings.trim() && form.settings !== lastTemplate.value) return
+    lastTemplate.value = form.settings = template((a?.settings ?? []) as Declared[])
+  },
+  {immediate: true},
+)
+/** Required declared settings with no value in the box (an environment copied from another deployment has them). */
+const missingSettings = computed(() =>
+  copyEnvFrom.value
+    ? []
+    : ((app.value?.settings ?? []) as Declared[]).filter((d) => isRequired(d) && !settings.value.some((s) => s.key === d.key && s.value)).map((d) => d.key),
+)
 const components = computed(() => (opts.data.value?.components ?? []).filter((c) => c.appId === form.appId))
 const versions = useComponentVersions(() => components.value.filter((c) => c.deployable).map((c) => c.key), open)
 watch(
@@ -156,7 +191,8 @@ const canSubmit = computed(
     chosen.value.every((c) => c.version) &&
     !missingRequired.value.length &&
     nameFits.value &&
-    !badSetting.value,
+    !badSetting.value &&
+    !missingSettings.value.length,
 )
 
 const create = useMutation({
@@ -185,7 +221,7 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
   <Modal v-model:open="open" title="Deploy an app" description="A new deployment of one of your apps: its database, DNS, then each component." wide>
     <div v-if="opts.data.value" class="space-y-4">
       <p v-if="!apps.length" class="flex items-center gap-2 rounded-md border border-warn/40 bg-warn/8 p-3 text-sm">
-        <AlertTriangle class="size-4 shrink-0 text-warn" />No apps yet. Add one in Settings → Components.
+        <AlertTriangle class="size-4 shrink-0 text-warn" />No apps yet. Make one of your GitHub repos deployable in Settings → Apps.
       </p>
       <template v-else>
         <Field label="App">
@@ -287,12 +323,18 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
 
         <Field
           label="Settings"
-          :error="badSetting ? `${badSetting} isn't a setting name (UPPER_CASE letters, digits and _)` : null"
-          hint="The containers' environment, KEY=value per line, saved (as secrets) before the first deploy; edit them later on the deployment's page. DATABASE_URL and PORT are set for you. {{internal:<component key>}} is another component's internal address."
+          :error="
+            badSetting
+              ? `${badSetting} isn't a setting name (UPPER_CASE letters, digits and _)`
+              : missingSettings.length
+                ? `${app?.name} needs ${missingSettings.join(', ')} (its deployer.json asks for ${missingSettings.length === 1 ? 'it' : 'them'})`
+                : null
+          "
+          hint="The containers' environment, KEY=value per line, saved (as secrets) before the first deploy; edit them later on the deployment's page. DATABASE_URL and PORT are set for you. {{url}} is this deployment's address, {{internal:<component key>}} another component's internal one."
         >
           <textarea
             v-model="form.settings"
-            rows="5"
+            :rows="Math.min(16, Math.max(5, form.settings.split('\n').length + 1))"
             spellcheck="false"
             class="w-full rounded-md border border-border bg-panel px-3 py-2 font-mono text-xs"
             :placeholder="'API_URL={{internal:myapp-api}}/api\nSMTP_HOST=smtp.example.com\nSMTP_PASSWORD=…'"

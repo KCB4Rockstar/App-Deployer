@@ -14,7 +14,7 @@ import UsersTab from './settings/UsersTab.vue'
 const props = defineProps<{tab?: string}>()
 const me = useQuery({queryKey: ['me'], queryFn: () => trpc.me.query()})
 const allTabs = [
-  {key: 'components', label: 'Apps & components', view: ComponentsTab},
+  {key: 'components', label: 'Apps', view: ComponentsTab},
   {key: 'deploy', label: 'Deploy', view: DeployTab},
   {key: 'providers', label: 'Providers & DNS', view: ProvidersTab},
   {key: 'alerts', label: 'Alerts', view: AlertsTab},

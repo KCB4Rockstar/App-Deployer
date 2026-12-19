@@ -266,12 +266,17 @@ listed VEC's shared values).
       a Drizzle migration.
 
 ### 8. Make apps generic
-- [ ] An app is a set of components (container image + ports + env + optional static frontend + optional database),
-      defined in Settings, with no hard-coded app. Check `apps`, `components`, `deployment_components` and
-      `AppComponentDialog.vue` against this.
-- [ ] Releases from any GitHub repo or GHCR image I own (`deploy/releases.ts`, `settings.ts`). The image allowlist
-      is done (any `ghcr.io/<owner>/<name>`, step 1 follow-ups); check that release lookups and release notes work
-      for images under my own account (`ghcr.io/kcb4rockstar/*`).
+- [x] Apps come from GitHub (2026-12-19). Each app repo carries a `deployer.json` (components: image, port, health
+      path, prefix, database, migrate command, volumes; settings it reads, with defaults, `{{url}}`, or generated
+      secrets), parsed by `deploy/manifest.ts`. Settings → Apps lists the repos the GitHub token sees (one GraphQL
+      query, `deploy/githubRepos.ts`): ticking one with a manifest makes it an app (`apps.repo`, `apps.manifest`),
+      "Update from GitHub" applies a changed manifest, unticking removes the app only when no deployment of it is
+      left. Older apps were linked through their components' repo (following GitHub renames). The deploy form
+      prefills the declared settings and won't deploy without the required ones; `generate` settings get a random
+      secret; `{{url}}` becomes the deployment's address when its env is written. VEC's app is hidden there (its
+      row stays until VEC's code goes). `docs/APP-GUIDE.md` is the copy-paste guide that converts a repo.
+- [x] Releases from my own repos (2026-12-19): the Releases page lists the deployable apps' repos (once each), not
+      VEC's; the GitHub token is fine-grained, so packages aren't listed (it can't), repos are found by contents.
 - [x] Clients → an Apps page (decision 5, 2026-12-18: no projects layer). `/apps` lists each app with its
       deployments; a deployment's page is `/deployments/<codename>` (`/clients/...` redirects); the deploy form asks
       for the deployment's name and codename (no client to pick); the UI says "deployment".

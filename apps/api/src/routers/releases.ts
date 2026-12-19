@@ -1,20 +1,28 @@
 import {z} from 'zod'
-import {asc, eq} from 'drizzle-orm'
+import {asc, eq, ne} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
+import {vecAppId} from '../apps.ts'
 import {createRelease, githubToken, imageBuilds, nextVersion, releaseBase, repoRelease, type RepoRelease} from '../deploy/releases.ts'
 
 const Version = z.string().regex(/^\d+\.\d+\.\d+$/, 'A version like 1.2.3')
 let cache: {at: number; value: RepoRelease[]} | null = null
 const CACHE_MS = 60_000
 
+/** The components whose repos have releases here: the deployable apps' (not VEC's), one per repo. */
+async function releasable() {
+  const vecId = await vecAppId()
+  const comps = await db.select().from(schema.components).where(ne(schema.components.appId, vecId)).orderBy(asc(schema.components.sort))
+  return comps.filter((c, i) => comps.findIndex((o) => o.repo.toLowerCase() === c.repo.toLowerCase()) === i)
+}
+
 async function overview(fresh = false) {
   const token = await githubToken()
   if (!token) return {token: false as const, repos: [] as RepoRelease[]}
   if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return {token: true as const, repos: cache.value}
-  const comps = await db.select().from(schema.components).orderBy(asc(schema.components.sort))
+  const comps = await releasable()
   const repos = await Promise.all(
     comps.map((c) =>
       repoRelease(c, token).catch((e: Error) => ({key: c.key, name: c.name, repo: c.repo, kind: c.kind, image: c.image, running: [], error: e.message, branch: null}) as RepoRelease),
@@ -136,7 +144,7 @@ export const releasesRouter = router({
   builds: protectedProcedure.query(async () => {
     const token = await githubToken()
     if (!token) return {token: false as const, repos: []}
-    const comps = await db.select().from(schema.components).orderBy(asc(schema.components.sort))
+    const comps = await releasable()
     const repos = await Promise.all(
       comps.map(async (c) => ({
         key: c.key,

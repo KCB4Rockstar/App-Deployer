@@ -1,6 +1,8 @@
 import type {CommandArgs} from '@deployer/shared'
 import {vecAppId} from '../apps.ts'
 import {z} from 'zod'
+import {randomBytes} from 'node:crypto'
+import {declaredSettings, isRequired} from '../deploy/manifest.ts'
 import {defaultWave} from '../deploy/helpers.ts'
 import {and, desc, eq, inArray, ne} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
@@ -118,7 +120,7 @@ export const deploymentsRouter = router({
       .leftJoin(schema.deployments, eq(schema.deployments.clientId, schema.clients.id))
       .orderBy(schema.clients.displayName)
     return {
-      apps: apps.map((a) => ({id: a.id, key: a.key, name: a.name, vec: a.id === vecId})),
+      apps: apps.map((a) => ({id: a.id, key: a.key, name: a.name, vec: a.id === vecId, settings: a.manifest?.settings ?? []})),
       /** Existing clients, with the apps each already has (another app can be added to one). */
       clients: Object.values(
         clients.reduce<Record<string, {codename: string; displayName: string; apps: string[]}>>((acc, c) => {
@@ -543,6 +545,10 @@ export const deploymentsRouter = router({
         const [src] = await db.select({appId: schema.deployments.appId}).from(schema.deployments).where(eq(schema.deployments.id, input.copyEnvFrom))
         if (src?.appId !== app.id) throw new TRPCError({code: 'BAD_REQUEST', message: `The environment can only be copied from another deployment of ${app.name}`})
       }
+      const missing = (app.manifest?.settings ?? [])
+        .filter((s) => isRequired(s) && !input.settings.some((g) => g.key === s.key && g.value !== '') && !copied.some((c) => c.key === s.key))
+        .map((s) => s.key)
+      if (missing.length) throw new TRPCError({code: 'BAD_REQUEST', message: `${app.name} needs ${missing.join(', ')} (its deployer.json asks for ${missing.length === 1 ? 'it' : 'them'})`})
 
       // A deployment's codename is its own (its folder, containers and database are named after it).
       const [taken] = await db.select({id: schema.clients.id}).from(schema.clients).where(eq(schema.clients.codename, input.codename))
@@ -574,13 +580,17 @@ export const deploymentsRouter = router({
         if (!MANAGED_KEYS.has(s.key) && !/^DB2_/.test(s.key) && s.key !== 'DATABASE_URL')
           await setDeploymentSetting(deploymentId, s.key, decryptSecret(s.valueEnc), s.secret, ctx.user.label)
       for (const s of input.settings) await setDeploymentSetting(deploymentId, s.key, s.value, true, ctx.user.label)
+      // What the app's deployer.json declares and nothing above set: its default value, or a generated secret.
+      const set = new Set([...input.settings.map((s) => s.key), ...copied.map((s) => s.key)])
+      const declared = declaredSettings(app.manifest ?? null, [], () => randomBytes(48).toString('base64url')).filter((s) => !set.has(s.key))
+      for (const s of declared) await setDeploymentSetting(deploymentId, s.key, s.value, true, ctx.user.label)
 
       const versions = Object.fromEntries(chosen.map((c) => [c.comp.key, c.version]))
       const r = await startJob(
         {serverId: server.id, deploymentId, kind: 'provision', args: {}, requestedBy: ctx.user.label},
         (job) => provisionApp(job, deploymentId, versions, ctx.user.label),
       )
-      await audit(ctx.user, 'app.deploy', `deployment:${deploymentId}`, {app: app.key, codename: input.codename, server: server.name, versions, takeOver, copyEnvFrom: input.copyEnvFrom, copiedKeys: copied.map((s) => s.key)}, ctx.ip)
+      await audit(ctx.user, 'app.deploy', `deployment:${deploymentId}`, {app: app.key, codename: input.codename, server: server.name, versions, takeOver, copyEnvFrom: input.copyEnvFrom, copiedKeys: copied.map((s) => s.key), declaredKeys: declared.map((s) => s.key)}, ctx.ip)
       return {deploymentId, taskId: r.taskId, app: app.key}
     }),
 

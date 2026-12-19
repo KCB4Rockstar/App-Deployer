@@ -116,9 +116,13 @@ export const apps = pgTable(
     name: text('name').notNull(),
     notes: text('notes'),
     sort: integer('sort').notNull().default(100),
+    /** The GitHub repo (owner/name) it was made deployable from (Settings → Apps); its deployer.json describes it. */
+    repo: text('repo'),
+    /** Its deployer.json as last read (components, declared settings); see deploy/manifest.ts. */
+    manifest: jsonb('manifest').$type<import('../deploy/manifest.ts').Manifest>(),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('apps_key').on(t.key)],
+  (t) => [uniqueIndex('apps_key').on(t.key), uniqueIndex('apps_repo').on(t.repo)],
 )
 
 /** The key of the VEC app, which the backups, moves, report seeds, migrations from pm2 and so on are built for. */
