@@ -167,9 +167,14 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
         Environment (`FIREBASE_*`) and written into `/env.js` when the container starts: config lives in the
         dashboard, never in GitHub (the repos' workflows use no secrets of their own). Use this pattern for any
         static site that needs config.
-      - TTRL Toilets App (`KCB4Rockstar/ttrl-toilets-rental`): client + API + Postgres, Puppeteer, uploads. Not done:
-        needs app changes (database settings from the dashboard, no SSL to the local Postgres, Chromium in the image,
-        an uploads folder that survives deploys, the Maps key at build time).
+      - TTRL Toilets App (`KCB4Rockstar/ttrl-toilets-rental`): client + API + Postgres, Puppeteer, uploads. App
+        changes done 2026-12-19 (`4195687`, tag v1.0.0): one image where the API serves the built client; the
+        database from `DATABASE_URL` (SSL only with `?sslmode=require`); `npm run db:deploy` (migrations, then
+        seeders recorded so each runs once) as the component's migrate command; the first admin's password from
+        `ADMIN_INITIAL_PASSWORD`; Debian's Chromium; the Maps key at runtime (`/env.js`); uploads in the volume
+        `/app/server/uploads`. App `ttrl` and component `ttrl` added (port 8080, `/api/health`, needs a database).
+        Not done: the v1.0.0 image build hasn't reached GHCR yet; first deploy (`ttrl.fellaguy.in`) with JWT, SMTP,
+        `CLIENT_URL`, Maps and admin settings, and the server's Postgres.
       The three static sites have a Dockerfile, a Caddyfile (`/healthz` gives the version) and
       `.github/workflows/image.yml` (tag vX.Y.Z → `ghcr.io/kcb4rockstar/<image>:X.Y.Z`), pushed 2026-12-18.
 - [x] Move a name from nginx to a deployment (2026-12-18). The name check lists names held only by an nginx site or
