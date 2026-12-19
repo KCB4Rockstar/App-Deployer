@@ -174,8 +174,10 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
         `ADMIN_INITIAL_PASSWORD`; Debian's Chromium; the Maps key at runtime (`/env.js`); uploads in the volume
         `/app/server/uploads`. App `ttrl` and component `ttrl` added (port 8080, `/api/health`, needs a database).
         Image `ttrl:1.0.0` built (the tag pushed together with the new
-        workflow started no run; pushing the tag again did). Not done: first deploy (`ttrl.fellaguy.in`) with JWT, SMTP,
-        `CLIENT_URL`, Maps and admin settings, and the server's Postgres.
+        workflow started no run; pushing the tag again did). Deployed 2026-12-19 as `ttrl` on `ttrl.fellaguy.in`: database
+        `ttrl_ttrl` on the server's own Postgres (the first use of it), migrations and seeders ran, JWT secrets and
+        the first admin's password generated into the deployment's settings. Not done: SMTP (dev had none either),
+        invoice PDFs not yet tried there.
       The three static sites have a Dockerfile, a Caddyfile (`/healthz` gives the version) and
       `.github/workflows/image.yml` (tag vX.Y.Z → `ghcr.io/kcb4rockstar/<image>:X.Y.Z`), pushed 2026-12-18.
 - [x] Move a name from nginx to a deployment (2026-12-18). The name check lists names held only by an nginx site or
