@@ -39,11 +39,16 @@ async function lookup(r: Resolver, host: string): Promise<Answer> {
 
 const nsCache = new Map<string, {at: number; server: string | null; ip: string | null}>()
 
-/** The zone's name server for a hostname: the NS of the closest parent that has one, and its address. */
+/**
+ * The zone's name server for a hostname: the NS of the hostname itself when it's a zone's apex (fellaguy.in), else of
+ * the closest parent that has one, and its address. A hostname that's a CNAME is never an apex (the NS answer for it
+ * would be its target zone's).
+ */
 async function authoritativeFor(host: string) {
   const labels = host.split('.')
   const pub = resolver(['8.8.8.8', '1.1.1.1'])
-  for (let i = 1; i < labels.length - 1; i++) {
+  const isCname = await pub.resolveCname(host).then((r) => r.length > 0, () => false)
+  for (let i = isCname ? 1 : 0; i < labels.length - 1; i++) {
     const zone = labels.slice(i).join('.')
     const hit = nsCache.get(zone)
     if (hit && Date.now() - hit.at < 60 * 60_000) return hit
