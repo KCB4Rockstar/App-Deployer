@@ -173,7 +173,8 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
         seeders recorded so each runs once) as the component's migrate command; the first admin's password from
         `ADMIN_INITIAL_PASSWORD`; Debian's Chromium; the Maps key at runtime (`/env.js`); uploads in the volume
         `/app/server/uploads`. App `ttrl` and component `ttrl` added (port 8080, `/api/health`, needs a database).
-        Not done: the v1.0.0 image build hasn't reached GHCR yet; first deploy (`ttrl.fellaguy.in`) with JWT, SMTP,
+        Image `ttrl:1.0.0` built (the tag pushed together with the new
+        workflow started no run; pushing the tag again did). Not done: first deploy (`ttrl.fellaguy.in`) with JWT, SMTP,
         `CLIENT_URL`, Maps and admin settings, and the server's Postgres.
       The three static sites have a Dockerfile, a Caddyfile (`/healthz` gives the version) and
       `.github/workflows/image.yml` (tag vX.Y.Z → `ghcr.io/kcb4rockstar/<image>:X.Y.Z`), pushed 2026-12-18.
