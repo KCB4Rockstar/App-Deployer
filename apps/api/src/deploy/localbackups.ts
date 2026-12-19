@@ -16,6 +16,8 @@ const UPLOAD_HOURS = 12
 
 /** Agents that read a moved client's database settings from its deployment (see settingsFor). */
 export const LOCAL_CONTAINER_DB_SINCE = '0.15.0'
+/** Agent version that reads an app deployment's database from its DATABASE_URL (VEC's settings had DB2_*). */
+export const LOCAL_APP_DB_SINCE = '0.38.0'
 /** Stopping and starting pm2 for Windows apps, and staging copies on Windows' Postgres: moving those apps to containers. */
 export const LOCAL_WINDOWS_MOVE_SINCE = '0.16.0'
 
@@ -47,10 +49,14 @@ export async function settingsFor(ldb: LocalDb, agentVersion: string | null) {
   if (!ldb.deploymentId) return {args: {pm2Name: ldb.pm2Name}, code: null, apis: [] as string[]}
   const {loadDeployment} = await import('./deployments.ts')
   const d = await loadDeployment(ldb.deploymentId)
-  const apis = d.components.filter((c) => c.component.kind === 'api').map((c) => c.component.key)
-  if (!apis.length) throw new JobError(`${d.client.codename} has no backend, so its database settings aren't on the machine`)
-  if (compareVersions(agentVersion ?? '0', LOCAL_CONTAINER_DB_SINCE) < 0)
-    throw new JobError(`Backing up ${d.client.codename}'s database from its containers' settings needs agent ${LOCAL_CONTAINER_DB_SINCE} or later. Update it on the server's page.`)
+  // The components whose settings hold the database (and which a restore stops): VEC's backend, or an app's
+  // services and workers that use the database.
+  const isApp = d.components.some((c) => c.component.kind === 'service' || c.component.kind === 'worker')
+  const apis = d.components.filter((c) => c.component.kind === 'api' || c.component.needsDatabase).map((c) => c.component.key)
+  if (!apis.length) throw new JobError(`${d.client.codename} has no component that uses the database, so its database settings aren't on the machine`)
+  const since = isApp ? LOCAL_APP_DB_SINCE : LOCAL_CONTAINER_DB_SINCE
+  if (compareVersions(agentVersion ?? '0', since) < 0)
+    throw new JobError(`Backing up ${d.client.codename}'s database from its containers' settings needs agent ${since} or later. Update it on the server's page.`)
   return {args: {pm2Name: ldb.pm2Name, code: d.client.codename, component: apis[0]!}, code: d.client.codename, apis}
 }
 

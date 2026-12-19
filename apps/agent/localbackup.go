@@ -75,7 +75,7 @@ func connFor(ctx context.Context, pm2Name, code, component string, windows bool)
 			return c, "", fmt.Errorf("%s aren't on this machine (%w)", from, err)
 		}
 		defer f.Close()
-		env = parseEnv(f)
+		env = withDatabaseURL(parseEnv(f))
 	} else {
 		from = pm2Name + "'s .env"
 		p, err := findPm2In(ctx, pm2Name, windows)
@@ -320,7 +320,7 @@ func collectDatabases(ctx context.Context, pm2 []Pm2Process) []LocalDatabase {
 		out = append(out, d)
 	}
 	// On a local machine, clients that moved into containers keep using its Postgres: their deployments' settings
-	// name the database (the pm2 app that used it may be stopped or gone).
+	// name the database (the pm2 app that used it may be stopped or gone). An app deployment's name it in DATABASE_URL.
 	if hostNet() {
 		files, _ := filepath.Glob(filepath.Join(deploymentsDir, "*", "*.env"))
 		for _, file := range files {
@@ -329,7 +329,7 @@ func collectDatabases(ctx context.Context, pm2 []Pm2Process) []LocalDatabase {
 			if err != nil {
 				continue
 			}
-			env := parseEnv(f)
+			env := withDatabaseURL(parseEnv(f))
 			f.Close()
 			if env["DB2_DATABASE"] == "" {
 				continue

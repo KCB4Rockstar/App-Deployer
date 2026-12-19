@@ -62,4 +62,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.36.0', adds: 'Server folders: an app can read folders already on the server (under /srv, /var/www, /mnt or /media), mounted read-only.'},
   {version: '0.37.0', adds: 'Virtual directories: URL paths of an app served by the server’s Caddy from folders on the server (read-only), set from the deployment’s page without a rebuild.'},
   {version: '0.37.1', adds: 'Starting Caddy again (for virtual directories, or its setup step) waits for the new Caddy to answer instead of failing on the old one’s socket.'},
+  {version: '0.38.0', adds: 'Local backups and restores of an app deployment’s database on this machine (it reads DATABASE_URL from the deployment’s settings).'},
 ]

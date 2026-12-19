@@ -190,6 +190,12 @@ export async function provisionApp(job: Job, deploymentId: string, versions: Rec
 /** Backs up an app's database before a version with migrations is deployed (when a bucket is set up). */
 export async function backupBeforeAppUpdate(job: Job, d: Deployment, c: Component, from: string, to: string, by: string) {
   if (!c.component.needsDatabase || !c.component.migrateCommand?.length || !d.deployment.databaseName) return
+  // The machine's own Postgres: a local backup, kept on the machine (no bucket needed). If it fails, so does the update.
+  if (d.server.kind === 'local' && !d.deployment.dbClusterId) {
+    await job.log(`\n### Backup before updating ${c.component.name} from ${from} to ${to}`)
+    await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${c.component.name} from ${from} to ${to}`)
+    return
+  }
   const {backupTarget} = await import('./spaces.ts')
   if (!(await backupTarget())) {
     await job.log('! No backup bucket is set up (Settings → Deploy → Backups), so the database is NOT backed up before this update')

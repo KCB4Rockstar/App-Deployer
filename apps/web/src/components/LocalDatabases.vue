@@ -105,7 +105,7 @@ function restorable(b: LocalBackupRow) {
 }
 const restoringApps = computed(() => {
   const f = data.value?.databases.find((x) => x.tracked?.id === restoring.value?.localDatabaseId)?.found
-  return [...(f?.pm2Names.filter((n) => !/^meil/i.test(n)).map((n) => `pm2 app ${n}`) ?? []), ...(f?.deployments ?? []).map((c) => `${c}'s backend container`)]
+  return [...(f?.pm2Names.filter((n) => !/^meil/i.test(n)).map((n) => `pm2 app ${n}`) ?? []), ...(f?.deployments ?? []).map((c) => `${c}'s containers that use it`)]
 })
 
 // Another task on the server turns a new one away with a message; this only greys out the obvious cases.
@@ -215,7 +215,7 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
               <Button
                 v-else-if="d.found"
                 size="sm"
-                @click="(adding = {database: d.found.database, host: d.found.host, port: d.found.port, apps: d.found.pm2Names}), (addLabel = ''), add.reset()"
+                @click="(adding = {database: d.found.database, host: d.found.host, port: d.found.port, apps: [...d.found.pm2Names, ...(d.found.deployments ?? []).map((c) => `deployment ${c}`)]}), (addLabel = ''), add.reset()"
               >
                 Back up
               </Button>

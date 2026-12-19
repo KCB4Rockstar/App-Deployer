@@ -208,7 +208,12 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       `ntac.fellaguy.in` in its authorized domains (likely already, from nginx days).
 - [ ] jar: `jar.fellaguy.in` is also the Minecraft server's SRV target, so the site needs another name, or the SRV
       another target (an unproxied `mc-jar` A record; Java clients follow the SRV, `:port` and Bedrock users don't).
-- [ ] Local backup, restore, and upload to the off-site bucket (R2).
+- [x] Local backup and restore (2026-12-19, agent 0.38.0). VEC's local-backup code (dumps in
+      /var/backups/deployer-agent on the machine, restore into a copy then swap, a "pre-restore" backup first) now
+      covers app deployments: the agent reads their DATABASE_URL, the components that use the database are the ones
+      read and stopped, the deployment page shows its Backups card, and an update with migrations makes a local
+      backup first without a bucket (a failed backup stops the update). Tried on TTRL: backup, restore, app healthy.
+- [ ] Off-site copies to R2 (the generic S3 target below).
 - [ ] Heartbeat, metrics, logs and alerts all show for it.
 
 - [ ] **Later (after the first app runs): the dashboard on the Ubuntu server, updating itself.** The same server

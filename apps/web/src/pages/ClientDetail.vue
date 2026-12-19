@@ -577,7 +577,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <p v-if="saveSetting.error.value || reveal.error.value" class="px-4 pb-3 text-sm text-bad">{{ errorMessage(saveSetting.error.value ?? reveal.error.value) }}</p>
         </Card>
         <LocalDatabases
-          v-if="vec && d.data.value.localDatabase"
+          v-if="d.data.value.localDatabase"
           :server-id="d.data.value.server.id"
           :online="d.data.value.server.online"
           :database="d.data.value.databaseName!"
