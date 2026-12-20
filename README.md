@@ -17,7 +17,6 @@ servers.
 | `apps/agent` | `deployer-agent`, the Go daemon installed on each server |
 | `packages/shared` | Agent protocol (zod), shared by the API and mirrored by the Go agent |
 | `deploy/` | Caddyfile and systemd unit for hosting the dashboard itself ([docs/SELF-HOSTING.md](docs/SELF-HOSTING.md)) |
-| `tunnel/` | Publishes a dashboard running on this machine through an frp server of your own |
 
 ## Requirements
 
@@ -65,16 +64,9 @@ pnpm --filter @deployer/api test
 pnpm --filter @deployer/shared protocol:schema   # after changing the agent protocol; keep apps/agent/protocol.go in sync
 ```
 
-## Publishing a dashboard that runs on this machine
+## Publishing the dashboard
 
-Until the Cloudflare Tunnel work lands (CONVERSION.md, step 3), `tunnel/tunnel.ps1` publishes it through an frp
-server of your own:
-
-1. In `apps/api/.env` set `WEB_ORIGIN=https://deployer.<domain>`,
-   `EXTRA_ORIGINS=http://localhost:4100,http://localhost:5190` and
-   `AGENT_PUBLIC_URL=wss://deployerapi.<domain>/agent/ws`.
-2. `pnpm start` builds the web app and serves it from the API on port 4100.
-3. Put the frps token in `tunnel/.token` (gitignored), then run
-   `.\tunnel\tunnel.ps1 -Server <frps host> -Domain <domain> -Frpc <path to frpc.exe>` and leave it open.
-
-Passkeys are tied to `WEB_ORIGIN`, so add them while signed in through that address.
+The dashboard deploys itself: it's an app like any other (`deployer.json` at the root, image built by
+`.github/workflows/image.yml` from a version tag) and runs on a server through that server's Cloudflare Tunnel.
+docs/SELF-HOSTING.md covers moving a dashboard there (Settings → Hosting). Passkeys are tied to `WEB_ORIGIN`, so add
+them while signed in through that address.

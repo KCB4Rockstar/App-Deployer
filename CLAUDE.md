@@ -35,7 +35,6 @@ why something was built the way it was. Commits from before the split talk about
 | `apps/agent` | The Go agent (`deployer-agent`). `setup/*.sh` are the server setup steps it runs. `build.ps1` / `Makefile` build `bin/`. |
 | `packages/shared` | Agent protocol (zod). `apps/agent/protocol.go` mirrors it by hand. |
 | `deploy/` | Caddyfile and systemd unit for hosting the dashboard itself |
-| `tunnel/` | Script that publishes the dashboard through an frp server of your own (to be replaced by Cloudflare Tunnel) |
 | `docs/` | ARCHITECTURE, SELF-HOSTING, SERVER-LAYOUT: written for VEC Deploy, useful for how things work |
 
 ## Running it

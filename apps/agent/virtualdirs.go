@@ -123,7 +123,12 @@ func applyVirtualDirs(ctx context.Context, s applyVirtualDirsSpec, out io.Writer
 		paths = append(paths, d.Path, d.Path+"/*")
 		fs := map[string]any{"handler": "file_server", "root": hostRoot + reals[i], "hide": []string{".*"}}
 		if d.Listing {
-			fs["browse"] = map[string]any{}
+			// Caddy reads the template from its run folder, mounted at /run/caddy in its container.
+			name := browseTemplateName(d.Path)
+			if err := os.WriteFile(filepath.Join(caddyRunDir, name), []byte(browseTemplate(d.Path)), 0o644); err != nil {
+				return fmt.Errorf("writing the file list template: %w", err)
+			}
+			fs["browse"] = map[string]any{"template_file": "/run/caddy/" + name}
 		}
 		routes = append(routes,
 			map[string]any{

@@ -36,8 +36,8 @@ Record the answers in "Decisions made" at the bottom.
    (`AGENT_PUBLIC_URL`). Agents on the same machine can also dial `ws://127.0.0.1:4101`. Restrict the web address
    with Cloudflare Access?
 3. **Databases.** For the Ubuntu server: the per-server Postgres that already exists for local servers
-   (`setup/postgres-local.sh`, `local_databases`). DO managed clusters stay supported. Later, maybe "any Postgres
-   I can reach" (self-hosted, Neon…) as a cluster with no provider.
+   (`setup/postgres-local.sh`, `local_databases`). DO managed clusters were removed on 2026-12-20 (step 7): every
+   deployment's database is on its server's own Postgres, on cloud servers too.
 4. **Off-site backups.** Spaces through the S3 API (`apps/api/src/deploy/spaces.ts`) stays. Add **Cloudflare R2**
    (S3-compatible, no egress fees) as another S3 target: generic endpoint and region instead of the Spaces-only
    `SPACES_REGION` regex and endpoint. Local backups on the server already exist.
@@ -135,8 +135,9 @@ DNS was: `dns_zones` (role `base`, `custom`) written straight through the DO DNS
 - [x] The token needs **Account → Cloudflare Tunnel → Edit** too (Settings → Providers lists it). Mine already
       reaches the tunnel API (read-only check, 2026-12-18).
 - [x] frp stays as an option with no defaults: server, port, domain and token are settings (done in step 1).
-- [ ] Publish the dashboard itself the same way (replaces `tunnel/tunnel.ps1`). Waits for the dashboard to run on
-      the Ubuntu server (step 4): its two hostnames (web and agent) become ingress rules on that server's tunnel.
+- [x] Publish the dashboard itself the same way (2026-12-20): it runs on the Ubuntu server as deployment `deploy`,
+      on `deploy.fellaguy.in` through that server's tunnel (one hostname: `AGENT_PORT=0`). `tunnel/tunnel.ps1` is
+      deleted.
 - [x] Certificates for proxied hostnames: decided 2026-12-18, see Decisions made. App names are one level under
       `fellaguy.in`, which the free Universal SSL certificate covers.
 - [x] Try it on the Ubuntu server (step 4). Done 2026-12-18 with ntac-test: tunnel, CNAME, `cloudflared` 2026.12.2
@@ -192,8 +193,8 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       under /srv, /var/www, /mnt or /media mounted read-only into `deployer-caddy` (its setup step adds the mounts;
       an older Caddy is restarted once, routes kept). Saving changes only that route. Also **server folders** (agent
       0.36.0): folders mounted read-only into an app's own container, for apps that read files themselves.
-      Known: a listing's title and top breadcrumb say `/` instead of the directory's path (the prefix is stripped
-      before Caddy lists it); the file links work. nginx's `/_h5ai/` pointed at a folder that doesn't exist; dropped.
+      A listing's title and breadcrumbs said `/` (the prefix is stripped before Caddy lists it); fixed in agent
+      0.40.0 with a listing template per directory (`browsetpl.go`), written on the next Save of the directories. nginx's `/_h5ai/` pointed at a folder that doesn't exist; dropped.
       Tested 2026-12-18 on `fellaguy-in-test.fellaguy.in` (fellaguy-site 1.3.0): every path GameSync uses gives the same
       files as nginx (manifests, version.json, GameSync.exe, a 113 MB map zip).
 - [x] Switched `fellaguy.in` itself (2026-12-18): deployment `fellaguy` (fellaguy-site 1.3.0, main name `@`) took
@@ -228,8 +229,8 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       Done 2026-12-20: 1.0.0 deployed as deployment `deploy` on `https://deploy.fellaguy.in` (database
       `app_deployer_deploy` on the server's Postgres, local address 127.0.0.1:3203), keys given, 2,927 rows in 38
       tables handed over, the agent pointed at `ws://127.0.0.1:3203/agent/ws` then `wss://deploy.fellaguy.in/agent/ws`,
-      the dashboard on my PC stopped. Still to try: an update of it from its own page (the self-deploy path).
-      `tunnel/tunnel.ps1` (frp) is no longer how the dashboard is reached. The dev setup on my PC still has a copy
+      the dashboard on my PC stopped. Updating it from its own page works (1.0.0 → 1.0.1 → 1.0.2, 2026-12-20).
+      `tunnel/tunnel.ps1` (frp) is deleted. The dev setup on my PC still has a copy
       of the real data and provider tokens: before running it again, give it its own empty database.
 
 ### 5. DigitalOcean optional, not removed
@@ -308,14 +309,27 @@ listed VEC's shared values).
 - [x] Clients → an Apps page (decision 5, 2026-12-18: no projects layer). `/apps` lists each app with its
       deployments; a deployment's page is `/deployments/<codename>` (`/clients/...` redirects); the deploy form asks
       for the deployment's name and codename (no client to pick); the UI says "deployment".
-- [ ] Fold `clients` into `deployments` (codename, display name on the deployment; drop `clients` and `client_id`
-      in `deployments`, `tunnels` and the other references). Each deployment already has a client row of its own,
-      so this is internal.
+- [x] Fold `clients` into `deployments` (2026-12-20, migrations 0049/0050): `codename` (unique) and `display_name`
+      live on the deployment; the `clients` table and `client_id` in `deployments` and `tunnels` are gone. The frp
+      tunnel's optional link to a deployment went with `tunnels.client_id` (the Tunnel card has no Deployment
+      column any more; frp tunnel hostnames no longer count requests under a deployment).
+- [x] Remove rollouts (2026-12-20, migration 0046): the Rollouts page, waves and pinning. A deployment updates from
+      its own page ("Update to latest").
+- [x] Remove database clusters (2026-12-20, migrations 0047/0048): the Clusters page, database moves and switches,
+      restoring a bucket backup into a new database, cluster sampling, the deploy form's cluster picker and the
+      per-deployment auto-backup switch (nightly backups are per server). What was useful moved to the server page:
+      a Postgres card (agent 0.40.0 `readPostgres`: version, connections against the limit, each database with its
+      size, owner, connections, deployment and local backups, queries running long). The Errors page's slow queries
+      come from each server's Postgres. Old bucket backups stay listed on Backups (download, delete).
+- [x] The app guide downloads from Settings → Apps and the Apps page (built into the web app). CLAUDE.md: update it
+      whenever apps would need to change.
 
 ### Bringing up the dashboard (do alongside 1–4)
 - [x] New Postgres database, new `.env` (new `MASTER_KEY`, `BETTER_AUTH_SECRET`), `pnpm db:migrate`, create my user
       (2026-12-18; the API creates `admin` on first start). Runs at http://localhost:5190.
-      Consider squashing the Drizzle migrations into one fresh baseline once the schema settles.
+      Consider squashing the Drizzle migrations into one fresh baseline once the schema settles. Not done
+      (2026-12-20): the live dashboard's database tracks the 51 migrations by hash, so a new baseline would need
+      its `__drizzle_migrations` rewritten by hand; not worth the risk for a single user.
 
 ## Decisions made
 

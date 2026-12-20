@@ -7,5 +7,4 @@ dist/
 *.log
 apps/agent/bin/
 .claude/
-tunnel/.token
 tunnel/generated/

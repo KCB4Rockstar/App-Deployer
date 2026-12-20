@@ -28,6 +28,7 @@ import (
 const (
 	vecRoot        = "/opt/deployer"
 	deploymentsDir = "/opt/deployer/deployments"
+	caddyRunDir    = "/opt/deployer/caddy/run"
 	caddySocket    = "/opt/deployer/caddy/run/admin.sock"
 	appUID         = 1000 // the image's `node` user
 	apiPort        = 3000
