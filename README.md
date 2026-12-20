@@ -3,7 +3,7 @@
 A personal dashboard that deploys, updates and monitors my apps on my own servers and local machines. Each machine
 runs a small Go agent that dials out to the dashboard over one WebSocket and only runs typed commands, never
 arbitrary shell. The dashboard handles DNS, tunnels for machines behind NAT, Caddy routes, Postgres databases with
-backups and restores, releases from GitHub/GHCR, rollouts, alerts, logs and metrics.
+backups and restores, releases from GitHub/GHCR, alerts, logs and metrics.
 
 It started as a copy of VEC Deploy, a single-product deployment dashboard, and is being made general.
 **[docs/CONVERSION.md](docs/CONVERSION.md) is the plan and its current state.** The other files in `docs/` were

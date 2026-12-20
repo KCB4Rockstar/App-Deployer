@@ -210,7 +210,7 @@ export const componentsRouter = router({
         await tx.delete(schema.apps).where(eq(schema.apps.id, a.id))
       })
     } catch (e) {
-      throw new TRPCError({code: 'CONFLICT', message: `${a.name} is still referenced (old rollouts, say), so it can't be removed: ${(e as Error).message}`})
+      throw new TRPCError({code: 'CONFLICT', message: `${a.name} is still referenced, so it can't be removed: ${(e as Error).message}`})
     }
     forgetRepos()
     await audit(ctx.user, 'app.disable', `app:${a.id}`, {repo: a.repo, key: a.key}, ctx.ip)

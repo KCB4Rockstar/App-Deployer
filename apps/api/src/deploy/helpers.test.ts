@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {defaultWave, isCloudflare, lastDue, nextDue, sameSiteApiHost, suggestedApiHost} from './helpers.ts'
+import {isCloudflare, lastDue, nextDue, sameSiteApiHost, suggestedApiHost} from './helpers.ts'
 
 test('nightly due times', () => {
   const now = new Date('2026-12-03T08:30:00Z')
@@ -14,12 +14,6 @@ test('cloudflare proxy addresses', () => {
   assert.ok(isCloudflare('104.21.30.100'))
   assert.ok(isCloudflare('172.67.172.187'))
   assert.ok(!isCloudflare('138.197.9.201'))
-})
-
-test('default waves put test clients first', () => {
-  assert.equal(defaultWave('testdemo'), 1)
-  assert.equal(defaultWave('pilot'), 1)
-  assert.equal(defaultWave('tyvm'), 2)
 })
 
 test('same-site API host for a frontend', () => {

@@ -2,7 +2,7 @@
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useIsFetching, useQuery} from '@tanstack/vue-query'
-import {LayoutDashboard, Boxes, Server, Database, Settings, ScrollText, LogOut, ShieldAlert, Rocket, Bell, ChartLine, Bug, ListChecks, Search, Menu, X, Tag, Archive} from 'lucide-vue-next'
+import {LayoutDashboard, Boxes, Server, Database, Settings, ScrollText, LogOut, ShieldAlert, Bell, ChartLine, Bug, ListChecks, Search, Menu, X, Tag, Archive} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 import {authClient} from '@/lib/auth'
 import QuickJump from '@/components/QuickJump.vue'
@@ -23,7 +23,6 @@ const nav = [
   {to: '/errors', label: 'Errors', icon: Bug},
   {to: '/analytics', label: 'Analytics', icon: ChartLine},
   {to: '/releases', label: 'Releases', icon: Tag},
-  {to: '/rollouts', label: 'Rollouts', icon: Rocket},
   {to: '/clusters', label: 'DB clusters', icon: Database},
   {to: '/backups', label: 'Backups', icon: Archive},
   {to: '/audit', label: 'Audit log', icon: ScrollText},

@@ -19,7 +19,7 @@ why something was built the way it was. Commits from before the split talk about
   no DO account at all.
 - **Keeping:** the Go agent on every machine (outbound WSS, typed commands only, never arbitrary shell), tunnels for
   machines behind NAT, Postgres databases with backups and restore, Caddy on servers, releases from GitHub/GHCR,
-  rollouts, alerts, logs and metrics.
+  alerts, logs and metrics.
 - **Generic apps, not one product.** The "apps + components" model (`apps`, `components` tables, Settings →
   Components) is the base to build on. VEC-only features (report seeds, legacy nginx/pm2 discovery and migration,
   the old-search cleanup) get removed, not generalized.

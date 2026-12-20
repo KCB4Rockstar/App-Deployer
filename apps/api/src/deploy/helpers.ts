@@ -30,7 +30,6 @@ const inCidr = (ip: string, cidr: string) => {
 export const isCloudflare = (ip: string) => CLOUDFLARE.some((c) => inCidr(ip, c))
 
 /** Which wave a client goes in by default: test and demo clients first. */
-export const defaultWave = (codename: string) => (/demo|test|pilot|staging/.test(codename) ? 1 : 2)
 
 /** How many trailing labels two hostnames share: admin.pilot.example.com and api.pilot.example.com share 3. */
 const sharedLabels = (a: string, b: string) => {

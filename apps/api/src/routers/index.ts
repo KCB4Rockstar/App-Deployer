@@ -13,7 +13,6 @@ import {deploySettingsRouter} from './deploySettings.ts'
 import {backupsRouter} from './backups.ts'
 import {lanRouter} from './lan.ts'
 import {domainsRouter} from './domains.ts'
-import {rolloutsRouter} from './rollouts.ts'
 import {alertsRouter} from './alerts.ts'
 import {fleetRouter} from './fleet.ts'
 import {metricsRouter} from './metrics.ts'
@@ -40,7 +39,6 @@ export const appRouter = router({
   backups: backupsRouter,
   lan: lanRouter,
   domains: domainsRouter,
-  rollouts: rolloutsRouter,
   alerts: alertsRouter,
   fleet: fleetRouter,
   metrics: metricsRouter,

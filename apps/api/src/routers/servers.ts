@@ -242,14 +242,13 @@ export const serversRouter = router({
 
   /**
    * Every server's agent: its version, what updating to the latest would add, and whether now is a safe time to
-   * update it (connected, no task running on it, no rollout running). Updating only restarts deployer-agent; pm2 apps and
+   * update it (connected, no task running on it). Updating only restarts deployer-agent; pm2 apps and
    * containers keep running.
    */
   agents: protectedProcedure.query(async () => {
     const release = await agentRelease()
     const rows = await db.select({id: schema.servers.id, name: schema.servers.name, kind: schema.servers.kind, agentVersion: schema.servers.agentVersion, facts: schema.servers.facts}).from(schema.servers).orderBy(schema.servers.name)
     const running = await db.select({serverId: schema.serverTasks.serverId, kind: schema.serverTasks.kind}).from(schema.serverTasks).where(eq(schema.serverTasks.status, 'running'))
-    const [rollout] = await db.select({id: schema.rollouts.id}).from(schema.rollouts).where(eq(schema.rollouts.status, 'running')).limit(1)
     const latest = release?.version ?? null
     return {
       latest,
@@ -263,7 +262,6 @@ export const serversRouter = router({
           !isConnected(s.id) && "The agent isn't connected.",
           !canSelfUpdate(s.agentVersion) && `Agents older than ${SELF_UPDATE_SINCE} can't update themselves; run the install command on the server once.`,
           busy.length > 0 && `A ${busy.map((b) => b.kind).join(', ')} task is running on it.`,
-          !!rollout && 'A rollout is running.',
         ].filter((x): x is string => !!x)
         return {
           id: s.id,

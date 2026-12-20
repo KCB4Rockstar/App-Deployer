@@ -17,11 +17,9 @@ import {startAlerts} from './deploy/alerts.ts'
 import {startMetrics} from './deploy/metrics.ts'
 import {startBackendEvents} from './deploy/backendEvents.ts'
 import {startRequestStats} from './deploy/requests.ts'
-import {pauseInterruptedRollouts} from './deploy/rollouts.ts'
 import {pool} from './db/index.ts'
 
 await failOrphanedJobs()
-await pauseInterruptedRollouts()
 
 // maxParamLength: batched tRPC calls put every procedure name in one path segment ("a.list,b.versions,…"). Past
 // Fastify's default of 100 characters the route doesn't match, and the page gets a plain 404 it can't read.

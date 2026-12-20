@@ -23,7 +23,6 @@ export const router = createRouter({
         {path: 'alerts', name: 'alerts', component: () => import('@/pages/Alerts.vue')},
         {path: 'errors', name: 'errors', component: () => import('@/pages/Errors.vue')},
         {path: 'tasks', name: 'tasks', component: () => import('@/pages/Tasks.vue')},
-        {path: 'rollouts', name: 'rollouts', component: () => import('@/pages/Rollouts.vue')},
         {path: 'releases', name: 'releases', component: () => import('@/pages/Releases.vue')},
         {path: 'clusters', name: 'clusters', component: () => import('@/pages/Clusters.vue')},
         {path: 'backups', name: 'backups', component: () => import('@/pages/Backups.vue')},

@@ -1,6 +1,6 @@
 // Control-plane tables. Phase 1 (read-only fleet view) uses providers, servers, db_clusters, dns_zones, components
 // and audit_log. clients / deployments / deployment_components are created now so import (Phase 3) has a home;
-// releases, jobs and rollouts arrive with the deploy pipeline in Phase 2.
+// releases and jobs arrive with the deploy pipeline in Phase 2.
 import {sql} from 'drizzle-orm'
 import {
   bigint,
@@ -221,9 +221,6 @@ export const deployments = pgTable(
       .notNull()
       .default(sql`'{}'::text[]`),
     status: deploymentStatus('status').notNull().default('legacy'),
-    pinned: boolean('pinned').notNull().default(false),
-    /** The rollout wave this client goes in. Null: from its codename (test and demo clients first). */
-    rolloutWave: integer('rollout_wave'),
     /** Included in the nightly backups (when they're on in Settings). Off for a client whose site can't take it. */
     autoBackup: boolean('auto_backup').notNull().default(true),
     /**
@@ -478,41 +475,6 @@ export const domainAliases = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('domain_aliases_hostname').on(t.hostname)],
-)
-
-// ---- rollouts: one component updated to one version across many clients, in waves
-
-export const rollouts = pgTable('rollouts', {
-  id: id(),
-  componentId: uuid('component_id')
-    .notNull()
-    .references(() => components.id, {onDelete: 'restrict'}),
-  version: text('version').notNull(),
-  /** running: working through the waves. paused: stopped by a restart of the dashboard or by hand; can resume. */
-  status: text('status', {enum: ['running', 'paused', 'succeeded', 'failed', 'cancelled']}).notNull().default('running'),
-  error: text('error'),
-  createdBy: text('created_by'),
-  createdAt: createdAt(),
-  finishedAt: timestamp('finished_at', {withTimezone: true}),
-})
-
-export const rolloutTargets = pgTable(
-  'rollout_targets',
-  {
-    rolloutId: uuid('rollout_id')
-      .notNull()
-      .references(() => rollouts.id, {onDelete: 'cascade'}),
-    deploymentId: uuid('deployment_id')
-      .notNull()
-      .references(() => deployments.id, {onDelete: 'cascade'}),
-    wave: integer('wave').notNull(),
-    status: text('status', {enum: ['pending', 'running', 'succeeded', 'failed', 'skipped']}).notNull().default('pending'),
-    fromVersion: text('from_version'),
-    taskId: uuid('task_id').references(() => serverTasks.id, {onDelete: 'set null'}),
-    error: text('error'),
-    finishedAt: timestamp('finished_at', {withTimezone: true}),
-  },
-  (t) => [primaryKey({columns: [t.rolloutId, t.deploymentId]})],
 )
 
 export type AlertDelivery = {channel: 'discord' | 'telegram' | 'email' | 'browser'; ok: boolean; error: string | null}

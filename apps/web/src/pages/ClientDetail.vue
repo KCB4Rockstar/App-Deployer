@@ -269,17 +269,6 @@ const setAutoBackup = useMutation({
   onSuccess: () => qc.invalidateQueries({queryKey: ['deployments.get']}),
 })
 
-// ---- pinned: left out of rollouts
-const setPinned = useMutation({
-  mutationFn: (pinned: boolean) => trpc.deployments.setPinned.mutate({id: d.data.value!.id, pinned}),
-  onSettled: reload,
-})
-
-const setWave = useMutation({
-  mutationFn: (wave: number) => trpc.deployments.setRolloutWave.mutate({id: d.data.value!.id, wave}),
-  onSettled: reload,
-})
-
 // ---- moving to another server
 const moveOpen = ref(false)
 const moveTo = ref('')
@@ -649,24 +638,6 @@ const usage = useQuery({
                 {{ c.state === 'files' ? `${c.component}/${c.container}` : c.container }} <span class="text-fg-muted">{{ c.state === 'files' ? 'files' : `${c.version} · ${c.state}` }}{{ c.live ? ' · live' : '' }}</span>
               </div>
               <span v-if="!d.data.value.containers.length" class="text-xs text-fg-muted">none</span>
-            </dd>
-            <dt class="text-fg-muted">Rollouts</dt>
-            <dd class="col-span-2 text-sm">
-              <label class="inline-flex items-center gap-2" title="A pinned deployment is left out of rollouts and only updated by hand">
-                <input type="checkbox" :checked="d.data.value.pinned" :disabled="setPinned.isPending.value" @change="setPinned.mutate(($event.target as HTMLInputElement).checked)" />
-                Pinned (skipped by rollouts)
-              </label>
-              <label class="ml-4 inline-flex items-center gap-2" title="Rollouts update wave 1 first; each later wave starts only once the one before updated and is healthy">
-                Wave
-                <select
-                  :value="d.data.value.rolloutWave"
-                  :disabled="setWave.isPending.value"
-                  class="h-7 rounded-md border border-border bg-panel px-1 text-sm"
-                  @change="setWave.mutate(Number(($event.target as HTMLSelectElement).value))"
-                >
-                  <option v-for="w in 9" :key="w" :value="w">{{ w }}</option>
-                </select>
-              </label>
             </dd>
           </dl>
         </Card>
