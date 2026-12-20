@@ -39,7 +39,6 @@ export async function rolloutCandidates(componentKey: string, version: string) {
     .innerJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
     .where(eq(schema.deploymentComponents.componentId, component.id))
     .orderBy(schema.clients.codename)
-  const migrating = await db.select({deploymentId: schema.migrations.deploymentId, stage: schema.migrations.stage}).from(schema.migrations)
   return {
     component,
     clients: rows.map((r) => {
@@ -49,9 +48,7 @@ export async function rolloutCandidates(componentKey: string, version: string) {
           ? `already on ${version}`
           : r.pinned
             ? 'pinned'
-            : migrating.some((m) => m.deploymentId === r.deploymentId && m.stage !== 'live')
-              ? 'being migrated'
-              : null
+            : null
       const {rolloutWave, ...rest} = r
       return {...rest, excluded, wave: rolloutWave ?? defaultWave(r.codename)}
     }),
@@ -169,8 +166,6 @@ async function runTarget(rolloutId: string, deploymentId: string, component: typ
   if (!row) return {status: 'skipped', error: `No longer has ${component.name}`}
   if (row.current === version) return {status: 'skipped', error: `Already on ${version}`}
   if (row.deployment.pinned) return {status: 'skipped', error: 'Pinned since the rollout started'}
-  const [m] = await db.select({stage: schema.migrations.stage}).from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
-  if (m && m.stage !== 'live') return {status: 'skipped', error: 'Being migrated'}
   const notReady = serverNotReady(row.server)
   if (notReady) return {status: 'failed', error: notReady}
   if (!isConnected(row.server.id)) return {status: 'failed', error: `${row.server.name}'s agent isn't connected`}

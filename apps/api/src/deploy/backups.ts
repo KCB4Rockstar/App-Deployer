@@ -262,7 +262,7 @@ export async function restoreDeployment(job: Job, deploymentId: string, backupId
   // 3. Swap it in with the backend stopped, so nothing writes to the old database during the switch.
   await job.log('\n### Switching to the restored database')
   const running = d.deployment.status !== 'stopped'
-  const apis = running ? d.components.filter((c) => c.component.kind === 'api').map((c) => c.component.key) : []
+  const apis = running ? d.components.filter((c) => c.component.needsDatabase).map((c) => c.component.key) : []
   const action = (component: string, a: 'stop' | 'start') =>
     job.agent('componentAction', {componentAction: {code: d.client.codename, component, action: a}}, 3 * 60_000)
   let swapped = false

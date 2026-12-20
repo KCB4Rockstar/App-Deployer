@@ -4,8 +4,8 @@ package main
 
 // What each client takes on the machine (from 0.17.0), for the server's and the client's pages and the capacity
 // checks before a new client: the memory of its running containers, and the disk its own files take (the dashboard's
-// clients: /opt/deployer/deployments/<code> and /opt/deployer/frontends/<code>; pm2 apps: the client folders in their folder,
-// public, views, sketches, expenses and logs, the same ones a migration copies). Only reads.
+// clients: /opt/deployer/deployments/<code> and /opt/deployer/frontends/<code>). Only reads. pm2 apps' folders were
+// measured too until 0.39.0; `pm2` is now always empty.
 //
 // Folder sizes change slowly and du can take a while on a big folder, so they're measured at most once an hour.
 
@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// UsageReport goes with the inventory. Folder sizes are keyed by deployment codename and by pm2 app name.
+// UsageReport goes with the inventory. Folder sizes are keyed by deployment codename.
 type UsageReport struct {
 	MeasuredAt string            `json:"measuredAt"`
 	Clients    map[string]uint64 `json:"clients"`
@@ -34,7 +34,7 @@ var usageCache struct {
 	report *UsageReport
 }
 
-func collectUsage(ctx context.Context, pm2 []Pm2Process) *UsageReport {
+func collectUsage(ctx context.Context) *UsageReport {
 	usageCache.Lock()
 	defer usageCache.Unlock()
 	if usageCache.report != nil && time.Since(usageCache.at) < time.Hour {
@@ -51,31 +51,10 @@ func collectUsage(ctx context.Context, pm2 []Pm2Process) *UsageReport {
 			}
 		}
 	}
-	for _, p := range pm2 {
-		dir := appDir(p)
-		// Windows' own apps are reached through /mnt/c, where walking folders is very slow: left out.
-		if dir == "" || p.Windows {
-			continue
-		}
-		var total uint64
-		found := false
-		for _, d := range legacyClientDirs {
-			if n, ok := dirSize(ctx, filepath.Join(dir, d)); ok {
-				total += n
-				found = true
-			}
-		}
-		if found {
-			r.Pm2[p.Name] = total
-		}
-	}
 	usageCache.at = time.Now()
 	usageCache.report = r
 	return r
 }
-
-// The client folders of a pm2 backend.
-var legacyClientDirs = []string{"public", "views", "sketches", "expenses", "logs"}
 
 // dirSize: bytes used by a folder and everything in it (du -sb), false when it isn't there.
 func dirSize(ctx context.Context, path string) (uint64, bool) {

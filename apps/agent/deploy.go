@@ -29,7 +29,6 @@ const (
 	vecRoot        = "/opt/deployer"
 	deploymentsDir = "/opt/deployer/deployments"
 	caddySocket    = "/opt/deployer/caddy/run/admin.sock"
-	meiliEnvFile   = "/opt/deployer/meili/meili.env"
 	appUID         = 1000 // the image's `node` user
 	apiPort        = 3000
 )
@@ -40,25 +39,23 @@ var (
 	reVersion  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	reHostname = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 	reEnvKey   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	reIndex    = regexp.MustCompile(`^[a-z0-9_-]+$`)
 )
 
 // Folders of an API component that outlive its containers, mounted at /app/<name>.
 var apiDataDirs = []string{"public", "views", "sketches", "expenses", "logs"}
 
 type deploySpec struct {
-	Code        string            `json:"code"`
-	Component   string            `json:"component"`
-	Image       string            `json:"image"`
-	Version     string            `json:"version"`
-	Hostnames   []string          `json:"hostnames"`
-	Env         map[string]string `json:"env"`
-	Registry    *registryAuth     `json:"registry"`
-	SearchIndex *string           `json:"searchIndex"`
-	Migrate     bool              `json:"migrate"`
-	DrainSecs   int               `json:"drainSeconds"`
-	Kind        string            `json:"kind"`       // api (default) | spa | service | worker
-	SiteConfig  map[string]string `json:"siteConfig"` // spa: written as config.json
+	Code       string            `json:"code"`
+	Component  string            `json:"component"`
+	Image      string            `json:"image"`
+	Version    string            `json:"version"`
+	Hostnames  []string          `json:"hostnames"`
+	Env        map[string]string `json:"env"`
+	Registry   *registryAuth     `json:"registry"`
+	Migrate    bool              `json:"migrate"`
+	DrainSecs  int               `json:"drainSeconds"`
+	Kind       string            `json:"kind"`       // api (default) | spa | service | worker
+	SiteConfig map[string]string `json:"siteConfig"` // spa: written as config.json
 	// service and worker (see service.go)
 	Port           *int           `json:"port"`
 	HealthPath     string         `json:"healthPath"`
@@ -121,9 +118,6 @@ func (s *deploySpec) validate() error {
 		if strings.ContainsAny(v, "\r\n\x00") {
 			return fmt.Errorf("env %s has a line break, which an env file can't hold", k)
 		}
-	}
-	if s.SearchIndex != nil && !reIndex.MatchString(*s.SearchIndex) {
-		return fmt.Errorf("bad search index %q", *s.SearchIndex)
 	}
 	if s.Registry != nil && s.Registry.Server != "ghcr.io" {
 		return fmt.Errorf("registry %q isn't allowed", s.Registry.Server)
@@ -333,120 +327,6 @@ func liveUpstreams(ctx context.Context) map[string]string {
 	return out
 }
 
-// ---- meilisearch
-
-func meiliMasterKey() (string, error) {
-	b, err := os.ReadFile(meiliEnvFile)
-	if err != nil {
-		return "", errors.New("Meilisearch isn't set up on this server (run the Meilisearch setup step)")
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(line, "MEILI_MASTER_KEY="); ok {
-			return strings.TrimSpace(v), nil
-		}
-	}
-	return "", errors.New("no master key in " + meiliEnvFile)
-}
-
-func meili(ctx context.Context, method, path string, body any) ([]byte, int, error) {
-	key, err := meiliMasterKey()
-	if err != nil {
-		return nil, 0, err
-	}
-	addr := meiliAddr(ctx)
-	if addr == "" {
-		return nil, 0, errors.New("the deployer-meili container isn't running")
-	}
-	var r io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		r = bytes.NewReader(b)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://%s%s", addr, path), r)
-	req.Header.Set("Authorization", "Bearer "+key)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer res.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	return b, res.StatusCode, nil
-}
-
-type meiliKey struct {
-	UID     string   `json:"uid"`
-	Key     string   `json:"key"`
-	Name    string   `json:"name"`
-	Indexes []string `json:"indexes"`
-}
-
-func meiliKeyName(code string) string { return "deployer-" + code }
-
-func findMeiliKey(ctx context.Context, code string) (*meiliKey, error) {
-	b, status, err := meili(ctx, http.MethodGet, "/keys?limit=1000", nil)
-	if err != nil {
-		return nil, err
-	}
-	if status != http.StatusOK {
-		return nil, fmt.Errorf("listing Meilisearch keys: %d %s", status, string(b))
-	}
-	var page struct {
-		Results []meiliKey `json:"results"`
-	}
-	if err := json.Unmarshal(b, &page); err != nil {
-		return nil, err
-	}
-	for _, k := range page.Results {
-		if k.Name == meiliKeyName(code) {
-			return &k, nil
-		}
-	}
-	return nil, nil
-}
-
-// tenantSearchKey returns the deployment's own key, creating it if needed. It can only reach its own index and
-// can't manage keys, so one deployment can't read another's data.
-func tenantSearchKey(ctx context.Context, code, index string, out io.Writer) (string, error) {
-	k, err := findMeiliKey(ctx, code)
-	if err != nil {
-		return "", err
-	}
-	if k != nil {
-		if len(k.Indexes) == 1 && k.Indexes[0] == index {
-			fmt.Fprintf(out, "Using the existing search key for index %s\n", index)
-			return k.Key, nil
-		}
-		// Index changed: replace the key rather than widen it.
-		if _, _, err := meili(ctx, http.MethodDelete, "/keys/"+k.UID, nil); err != nil {
-			return "", err
-		}
-	}
-	b, status, err := meili(ctx, http.MethodPost, "/keys", map[string]any{
-		"name":        meiliKeyName(code),
-		"description": "app-deployer: " + code,
-		"actions":     []string{"search", "documents.*", "indexes.*", "tasks.*", "settings.*", "stats.*", "version"},
-		"indexes":     []string{index},
-		"expiresAt":   nil,
-	})
-	if err != nil {
-		return "", err
-	}
-	if status >= 300 {
-		return "", fmt.Errorf("creating the search key: %d %s", status, string(b))
-	}
-	var created meiliKey
-	if err := json.Unmarshal(b, &created); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(out, "Created a search key limited to index %s\n", index)
-	return created.Key, nil
-}
-
 // ---- files
 
 func writeEnvFile(path string, env map[string]string) error {
@@ -508,18 +388,6 @@ func deploy(ctx context.Context, s deploySpec, out io.Writer) error {
 	env := map[string]string{}
 	for k, v := range s.Env {
 		env[k] = v
-	}
-	if s.SearchIndex != nil {
-		key, err := tenantSearchKey(ctx, s.Code, *s.SearchIndex, out)
-		if err != nil {
-			return fmt.Errorf("search key: %w", err)
-		}
-		env["MEILI_HOST"] = "http://deployer-meili:7700"
-		if hostNet() {
-			env["MEILI_HOST"] = fmt.Sprintf("http://%s:%d", localMeiliHost, localMeiliPort)
-		}
-		env["SEARCHKEY"] = key
-		env["SEARCH_INDEX_NAME"] = *s.SearchIndex
 	}
 	// On a local machine each container listens on its own port of the machine (see hostmode.go).
 	hostPort := 0
@@ -826,24 +694,6 @@ func removeDeploymentFiles(ctx context.Context, r removeSpec, out io.Writer) err
 				return fmt.Errorf("removing Caddy server %s failed (%d): %v", name, status, err)
 			}
 			fmt.Fprintf(out, "Removed Caddy server %s\n", name)
-		}
-	}
-
-	if _, err := meiliMasterKey(); err == nil {
-		k, err := findMeiliKey(ctx, r.Code)
-		if err != nil {
-			fmt.Fprintf(out, "Couldn't read search keys: %v\n", err)
-		} else if k != nil {
-			if r.DeleteFiles {
-				for _, idx := range k.Indexes {
-					if reIndex.MatchString(idx) {
-						_, _, _ = meili(ctx, http.MethodDelete, "/indexes/"+idx, nil)
-						fmt.Fprintf(out, "Deleted search index %s\n", idx)
-					}
-				}
-			}
-			_, _, _ = meili(ctx, http.MethodDelete, "/keys/"+k.UID, nil)
-			fmt.Fprintln(out, "Deleted its search key")
 		}
 	}
 

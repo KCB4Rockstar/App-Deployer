@@ -9,7 +9,7 @@ import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {deployComponent, loadDeployment} from '../deploy/deployments.ts'
-import {LAN_ADDRESS, LAN_AGENT_SINCE, applyLan, lanAgentProblem, suggestedAddresses, suggestedLan} from '../deploy/lan.ts'
+import {LAN_ADDRESS, LAN_AGENT_SINCE, applyLan, lanAgentProblem, suggestedAddresses} from '../deploy/lan.ts'
 import type {LanAccessSettings} from '../db/schema.ts'
 
 const fail = (code: 'PRECONDITION_FAILED' | 'NOT_FOUND' | 'BAD_REQUEST', message: string): never => {
@@ -21,29 +21,24 @@ function lanPortAllowed(p: number) {
   return p !== 22 && p !== 7400 && p !== 7700 && p !== 7701 && p !== 8090 && !(p >= 3100 && p <= 3299)
 }
 
-/** The deployment and its move from pm2, if any. Before the switch-over, settings are only saved for it. */
 async function lanContext(deploymentId: string) {
-  const d = await loadDeployment(deploymentId).catch(() => fail('NOT_FOUND', 'Client not found'))
-  const [m] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
-  const fromPm2 = !!m?.tunnelId
-  return {d, m: fromPm2 ? m! : null, live: !fromPm2 || m!.stage === 'live'}
+  const d = await loadDeployment(deploymentId).catch(() => fail('NOT_FOUND', 'Deployment not found'))
+  return {d, live: true}
 }
 
 export const lanRouter = router({
   /** What's set, what's suggested (a move from pm2: the ports nginx and pm2 used), and the machine's addresses. Null off local servers. */
   get: protectedProcedure.input(z.object({deploymentId: z.string().uuid()})).query(async ({input}) => {
-    const {d, m, live} = await lanContext(input.deploymentId)
+    const {d, live} = await lanContext(input.deploymentId)
     if (d.server.kind !== 'local') return null
     return {
       settings: d.deployment.lanAccess ?? null,
-      suggested: m ? await suggestedLan(m) : null,
+      suggested: null,
       addresses: suggestedAddresses(d.server.inventory),
       agentSince: LAN_AGENT_SINCE,
       agentReady: !lanAgentProblem(d),
       /** Applied now (it runs in containers here), or saved for a move's switch-over. */
       live,
-      /** Moving (or moved) from pm2: nginx's sites on those ports are taken over, and given back on a switch back. */
-      fromPm2: !!m,
     }
   }),
 
@@ -86,12 +81,10 @@ export const lanRouter = router({
       await db.update(schema.deployments).set({lanAccess: stored}).where(eq(schema.deployments.id, input.deploymentId))
       await audit(ctx.user, 'deployment.lan', `deployment:${input.deploymentId}`, {settings: s}, ctx.ip)
       if (!live) return {taskId: null}
-      const api = d.components.find((c) => c.component.kind === 'api' && c.link.version)
       const r = await startJob(
         {serverId: d.server.id, deploymentId: input.deploymentId, kind: 'deploy', args: {}, requestedBy: ctx.user.label},
         async (job) => {
           await job.log(`## Local network access for ${d.client.codename}`)
-          if (api) await deployComponent(job, input.deploymentId, api.component.key, api.link.version!, ctx.user.label)
           await applyLan(job, input.deploymentId)
         },
       )

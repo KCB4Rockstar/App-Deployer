@@ -24,8 +24,6 @@ const matchesDeployment = (d: Deployment) =>
 
 const cards = computed(() =>
   (apps.data.value ?? [])
-    // VEC is the product this dashboard came from: shown only while something of it is still deployed.
-    .filter((a) => !a.vec || a.deployments > 0)
     .map((a) => {
       const all = (deployments.data.value ?? []).filter((d) => d.appKey === a.key)
       const shown = all.filter(matchesDeployment)

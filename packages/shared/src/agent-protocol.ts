@@ -39,7 +39,7 @@ export const Heartbeat = z.object({
 })
 export type Heartbeat = z.infer<typeof Heartbeat>
 
-/** One pm2 process, from `pm2 jlist`. */
+/** One pm2 process, from `pm2 jlist`. Agents from 0.39.0 don't read pm2: Inventory.pm2 is always empty. */
 export const Pm2Process = z.object({
   name: z.string(),
   pmId: z.number().int(),
@@ -59,7 +59,7 @@ export const Pm2Process = z.object({
 })
 export type Pm2Process = z.infer<typeof Pm2Process>
 
-/** One `server { }` block from an enabled nginx site. */
+/** One `server { }` block from an enabled nginx site. Agents from 0.39.0 don't list them: Inventory.nginx is always empty. */
 export const NginxSite = z.object({
   file: z.string(),
   serverNames: z.array(z.string()),
@@ -73,18 +73,23 @@ export type NginxSite = z.infer<typeof NginxSite>
 /**
  * The standard setup of a server, in the order it runs. The scripts are built into the agent, so the control plane
  * can only ask for a step by name, never send its own commands.
- *   updates  stops Ubuntu's automatic updates from restarting pm2, Docker or containerd (updates still install)
+ *   updates  stops Ubuntu's automatic updates from restarting Docker or containerd (updates still install)
  *   swap   a 2 GB swap file, so a deploy on a 2 GB droplet doesn't get killed for memory
- *   docker Docker Engine + compose from Docker's apt repository, log rotation, the `vec` network and /opt/deployer
- *   caddy  Caddy in Docker on ports 80/443, serving TLS for every deployment (replaces nginx + certbot)
- *   meilisearch  one Meilisearch container (deployer-meili) shared by the server's deployments. Each deployment gets its
- *          own key that only reaches its own index. The master key is generated on the server and never leaves it.
+ *   docker Docker Engine + compose from Docker's apt repository, log rotation, the `deployer` network and /opt/deployer
+ *   caddy  Caddy in Docker on ports 80/443, serving TLS for every deployment
+ *   caddy-local  Caddy on a local machine's own network, on 127.0.0.1:8090 behind the tunnel
+ *   wsl-mirrored  WSL's mirrored networking, on a machine whose agent runs in WSL
+ *   postgres-local  a PostgreSQL of the machine's own, for apps that keep their database there
+ * Agents before 0.39.0 also had print (print-service libraries) and meilisearch / meilisearch-local (VEC's search).
  */
-export const SetupStep = z.enum(['updates', 'swap', 'print', 'docker', 'caddy', 'caddy-local', 'meilisearch', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
+export const SetupStep = z.enum(['updates', 'swap', 'docker', 'caddy', 'caddy-local', 'wsl-mirrored', 'postgres-local'])
 export type SetupStep = z.infer<typeof SetupStep>
 
+/** Steps agents before 0.39.0 still report (VEC's print libraries and Meilisearch): accepted, then ignored. */
+export const RetiredSetupStep = z.enum(['print', 'meilisearch', 'meilisearch-local'])
+
 export const SetupCheck = z.object({
-  step: SetupStep,
+  step: z.union([SetupStep, RetiredSetupStep]),
   /** done: in place. missing: can be installed. blocked: can't be installed yet; `detail` says why. */
   state: z.enum(['done', 'missing', 'blocked']),
   detail: z.string().nullable(),
@@ -115,12 +120,15 @@ export type DeployedContainer = z.infer<typeof DeployedContainer>
 export const Inventory = z.object({
   type: z.literal('inventory'),
   collectedAt: z.string(), // ISO time on the agent
+  /** Always empty (and pm2Error null) from 0.39.0: the agent no longer reads pm2. */
   pm2: z.array(Pm2Process),
   /** Set when pm2 couldn't be read (not installed, permission error). */
   pm2Error: z.string().nullable(),
+  /** Always empty (and nginxError null) from 0.39.0. */
   nginx: z.array(NginxSite),
   nginxError: z.string().nullable(),
   docker: z.object({available: z.boolean(), version: z.string().nullable()}),
+  /** Always {running: false, version: null} from 0.39.0: Meilisearch is no longer set up. */
   meilisearch: z.object({running: z.boolean(), version: z.string().nullable()}),
   /** How far the server is through the standard setup. Missing from agents older than 0.2.0. */
   setup: z.array(SetupCheck).optional(),
@@ -130,13 +138,16 @@ export const Inventory = z.object({
   tunnel: z.lazy(() => TunnelStatus).optional(),
   /** The Cloudflare Tunnel the agent runs (deployer-cloudflared), when it's installed. From 0.35.1. */
   cloudflared: z.lazy(() => CloudflaredStatus).optional(),
-  /** Databases named in the pm2 apps' .env files (DB2_*), with the dumps kept on the machine. From 0.11.0. */
+  /**
+   * Databases named in the local machine's deployments' settings (DATABASE_URL or DB2_*), with the dumps kept on the
+   * machine. From 0.11.0; until 0.39.0 also those in pm2 apps' .env files.
+   */
   databases: z.array(z.lazy(() => LocalDatabase)).nullable().optional(),
   /** The pg_dump local backups would use ("pg_dump (PostgreSQL) 16.4"), or null when none is installed. From 0.11.0. */
   pgDump: z.string().nullable().optional(),
   /**
    * Disk each client's own files take, measured at most hourly (agents from 0.17.0): `clients` by deployment codename
-   * (/opt/deployer/deployments and /opt/deployer/frontends), `pm2` by pm2 app name (its public, views, sketches, expenses, logs).
+   * (/opt/deployer/deployments and /opt/deployer/frontends). `pm2` (by pm2 app name) is always empty from 0.39.0.
    */
   usage: z.object({measuredAt: z.string(), clients: z.record(z.string(), z.number()), pm2: z.record(z.string(), z.number())}).optional(),
   /** The machine's private IPv4 addresses on its network cards, for local network access. From 0.18.0. */
@@ -147,17 +158,19 @@ export const Inventory = z.object({
 export type Inventory = z.infer<typeof Inventory>
 
 /**
- * A database a server's pm2 apps use, from their .env. `onMachine`: its host is the server itself (a local server's
- * own Postgres); only then is its size asked for (hourly). `dumps` are the backups kept on the server's disk.
+ * A database a local server's deployments use, from their settings. `onMachine`: its host is the server itself (a
+ * local server's own Postgres); only then is its size asked for (hourly). `dumps` are the backups kept on the server's
+ * disk.
  */
 export const LocalDatabase = z.object({
+  /** Always empty from 0.39.0 (pm2 apps aren't read). */
   pm2Names: z.array(z.string()),
   host: z.string(),
   port: z.number().int(),
   database: z.string(),
   username: z.string(),
   onMachine: z.boolean(),
-  /** Used by a pm2 for Windows app (agents from 0.14.1): backed up with Windows' own pg_dump; not restored from here. */
+  /** Served by Windows' own Postgres (agent in WSL, from 0.14.1): backed up with Windows' own pg_dump; not restored from here. */
   windows: z.boolean().optional(),
   /** Dashboard clients in containers on the machine whose settings name it (agents from 0.15.0). */
   deployments: z.array(z.string()).optional(),
@@ -206,7 +219,7 @@ export const CommandResult = z.object({
   id: z.string(),
   ok: z.boolean(),
   error: z.string().nullable(),
-  /** What a command hands back besides success, e.g. readLegacyEnv's values. Never logged. */
+  /** What a command hands back besides success, e.g. localBackup's file and size. Never logged. */
   data: z.record(z.string(), z.string()).nullable().optional(),
 })
 
@@ -232,9 +245,6 @@ export const CommandName = z.enum([
   'removeDeployment',
   'backupDatabase',
   'restoreDatabase',
-  'readLegacyEnv',
-  'pm2Action',
-  'packLegacyFiles',
   'packFiles',
   'unpackFiles',
   'readErrorLogs',
@@ -248,14 +258,11 @@ export const CommandName = z.enum([
   'uploadLocalBackup',
   'readLiveLog',
   'removeComponent',
-  'copyLegacyFiles',
   'localDatabase',
   'lanAccess',
   'readTableSizes',
   'setLocalName',
-  'serverCleanup',
   'moveDatabase',
-  'reportSeeds',
   'deleteLocalDump',
 ])
 export type CommandName = z.infer<typeof CommandName>
@@ -315,8 +322,6 @@ export const DeploySpec = z.object({
   env: z.record(z.string(), z.string()),
   /** Pull credentials, used for this pull only and not kept on the server. */
   registry: z.object({server: z.literal('ghcr.io'), username: z.string(), password: z.string()}).nullable(),
-  /** When set, the agent creates (or reuses) a Meilisearch key limited to this index and sets MEILI_HOST/SEARCHKEY. */
-  searchIndex: z.string().regex(/^[a-z0-9_-]+$/).nullable(),
   migrate: z.boolean(),
   /** How long the old container keeps serving open connections after traffic moves. */
   drainSeconds: z.number().int().min(0).max(600),
@@ -332,22 +337,7 @@ export const ComponentAction = z.object({
 })
 export type ComponentAction = z.infer<typeof ComponentAction>
 
-/**
- * reportSeeds (agents from 0.22.0): the report builder's seeded reports in a client's live backend container. apply
- * false only reads: answers {result: JSON {reports: [{key, name, status: missing | outdated | current | edited |
- * user-owned | error, error?}]} or {unsupported: true} for a backend without them}, without taking the task slot.
- * apply true runs the backend's `node server/rb/seeds/sync.js` as a task (creates missing ones, updates unedited ones).
- */
-export const ReportSeeds = z.object({
-  code: Codename,
-  component: ComponentKey,
-  apply: z.boolean(),
-  /** With apply (agent 0.25.0+): seeded reports edited in the builder to overwrite with the seed before the sync. */
-  force: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/)).max(500).optional(),
-})
-export type ReportSeeds = z.infer<typeof ReportSeeds>
-
-/** Stops and removes a deployment's containers, Caddy routes and search key; deleteFiles also drops its index and folder. */
+/** Stops and removes a deployment's containers and Caddy routes; deleteFiles also drops its folder. */
 export const RemoveDeployment = z.object({
   code: Codename,
   deleteFiles: z.boolean(),
@@ -399,34 +389,12 @@ export const RestoreDatabase = z.object({
 })
 export type RestoreDatabase = z.infer<typeof RestoreDatabase>
 
-/** A pm2 process name, as `pm2 jlist` reports it. */
+/** A pm2 process name, as `pm2 jlist` reported it. Only still in commands for wire compatibility; agents from 0.39.0 ignore it. */
 const Pm2Name = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)
-
-/**
- * readLegacyEnv: reads the .env in a pm2 app's working folder, for migrating it. The values come back in the
- * command result (over the agent's TLS connection) and are never written to the task log.
- */
-export const ReadLegacyEnv = z.object({pm2Name: Pm2Name})
-export type ReadLegacyEnv = z.infer<typeof ReadLegacyEnv>
-
-/** pm2Action: stops or starts one pm2 app and saves pm2's process list, so a reboot keeps it that way. */
-export const Pm2Action = z.object({pm2Name: Pm2Name, action: z.enum(['stop', 'start'])})
-export type Pm2Action = z.infer<typeof Pm2Action>
 
 const SpacesUrl = z.string().url().regex(/^https:\/\/[a-z0-9.-]+\.digitaloceanspaces\.com\//)
 
-/**
- * packLegacyFiles: uploads a pm2 app's client folders (public, views, sketches, expenses) as one tar.gz, in parts to
- * pre-signed PUT URLs. Only reads the old server.
- */
-export const PackLegacyFiles = z.object({
-  pm2Name: Pm2Name,
-  partSize: z.number().int().min(5 * 1024 * 1024).max(512 * 1024 * 1024),
-  partUrls: z.array(SpacesUrl).min(1).max(2000),
-})
-export type PackLegacyFiles = z.infer<typeof PackLegacyFiles>
-
-/** packFiles (agents from 0.8.0): the same folders from a deployed backend, to move the client to another server. */
+/** packFiles (agents from 0.8.0): a deployed backend's client folders (public, views, sketches, expenses) as one tar.gz, in parts to pre-signed PUT URLs, to move the client to another server. Only reads. */
 export const PackFiles = z.object({
   code: Codename,
   component: ComponentKey,
@@ -440,17 +408,17 @@ export type UnpackFiles = z.infer<typeof UnpackFiles>
 
 /**
  * readErrorLogs (agents from 0.8.0): what client backends wrote to their error output since `cursor` (what the last
- * call returned; empty the first time). A pm2 app's error log file, or the stderr of a container the agent started.
- * Only reads. The result's data has one key, `logs`: a JSON array of LogChunk.
+ * call returned; empty the first time): the stderr of a container the agent started (pm2 apps' error logs until
+ * 0.39.0). Only reads. The result's data has one key, `logs`: a JSON array of LogChunk.
  */
 export const ReadErrorLogs = z.object({
   sources: z
-    .array(z.object({kind: z.enum(['pm2', 'container']), name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/), cursor: z.string().max(100)}))
+    .array(z.object({kind: z.enum(['container']), name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/), cursor: z.string().max(100)}))
     .max(100),
 })
 export type ReadErrorLogs = z.infer<typeof ReadErrorLogs>
 export const LogChunk = z.object({
-  kind: z.enum(['pm2', 'container']),
+  kind: z.enum(['container']),
   name: z.string(),
   cursor: z.string(),
   text: z.string(),
@@ -570,14 +538,16 @@ export const ApplyVirtualDirs = z.object({
 export type ApplyVirtualDirs = z.infer<typeof ApplyVirtualDirs>
 
 /**
- * localBackup (agents from 0.11.0): dumps the database a pm2 app's .env names (DB2_*) with the machine's own pg_dump,
- * to /var/backups/deployer-agent on the server, then deletes dumps there older than keepDays. The password is read from
- * the .env on the server and never sent. The result's data: file, sizeBytes, database, port, host.
+ * localBackup (agents from 0.11.0): dumps the database a deployment's settings name (DATABASE_URL or DB2_*) with the
+ * machine's own pg_dump, to /var/backups/deployer-agent on the server, then deletes dumps there older than keepDays.
+ * The password is read from the env file on the server and never sent. The result's data: file, sizeBytes, database,
+ * port, host.
  */
 export const LocalBackup = z.object({
-  /** From 0.15.0: read the settings from this deployment's env file instead of the pm2 app's .env (a client moved to containers). */
+  /** The deployment whose env file names the database. Required by agents from 0.39.0 (before, a pm2 app's .env could be used instead). */
   code: z.string().optional(),
   component: z.string().optional(),
+  /** Ignored by agents from 0.39.0. */
   pm2Name: Pm2Name,
   database: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
   reason: z.enum(['nightly', 'manual', 'pre-restore']),
@@ -607,12 +577,12 @@ export const DeleteLocalDump = z.object({
 export type DeleteLocalDump = z.infer<typeof DeleteLocalDump>
 
 /**
- * readLiveLog (agents from 0.12.0): what a pm2 app or a container the agent started wrote (output and errors) since
- * `cursor` (what the last call returned; empty the first time, which gives the last few hundred lines). Only reads.
- * The result's data has one key, `log`: a JSON LiveLog.
+ * readLiveLog (agents from 0.12.0): what a container the agent started wrote (output and errors) since `cursor` (what
+ * the last call returned; empty the first time, which gives the last few hundred lines). pm2 apps until 0.39.0. Only
+ * reads. The result's data has one key, `log`: a JSON LiveLog.
  */
 export const ReadLiveLog = z.object({
-  kind: z.enum(['pm2', 'container']),
+  kind: z.enum(['container']),
   name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/),
   cursor: z.string().max(200),
 })
@@ -628,19 +598,17 @@ export type LiveLog = z.infer<typeof LiveLog>
 /** removeComponent (agents from 0.12.0): removes one component of a deployment: its containers, Caddy route and files. */
 export const RemoveComponent = z.object({code: Codename, component: ComponentKey})
 
-/** copyLegacyFiles (agents from 0.13.0): copies a pm2 app's client folders into a backend on the same machine. */
-export const CopyLegacyFiles = z.object({pm2Name: Pm2Name, code: Codename, component: ComponentKey})
-
 /**
- * localDatabase (agents from 0.13.0): clone makes <database>_staging on the machine's Postgres, a full copy of the
- * database the pm2 app's .env names (an older copy is dropped first); drop removes <database>_staging.
+ * localDatabase (agents from 0.13.0): staging copies (clone makes <database>_staging on the machine's Postgres, a full
+ * copy of the database the deployment's settings name, dropping an older copy first; drop removes it) and restores
+ * (restore from file or url, swap, cleanup); see the agent's localdb.go.
  */
-/** localDatabase: staging copies (clone, drop) and restores (restore from file or url, swap, cleanup); see the agent's localdb.go. */
 export const LocalDatabaseCmd = z.object({
   action: z.enum(['clone', 'drop', 'restore', 'swap', 'cleanup']),
-  /** From 0.15.0: read the settings from this deployment's env file instead of the pm2 app's .env. */
+  /** The deployment whose env file names the database. Required by agents from 0.39.0. */
   code: z.string().optional(),
   component: z.string().optional(),
+  /** Ignored by agents from 0.39.0. */
   pm2Name: Pm2Name,
   database: z.string().regex(/^[a-z_][a-z0-9_]{0,47}$/),
   file: z.string().optional(),
@@ -657,6 +625,7 @@ export const TableName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}\.[A-Za-z
  * leaves out. Answers "schema.table" -> "<bytes> <rows> <1 if another table has a foreign key to it, else 0>".
  */
 export const ReadTableSizes = z.object({
+  /** Ignored by agents from 0.39.0: the database is found from code and component. */
   pm2Name: Pm2Name,
   code: z.string().optional(),
   component: z.string().optional(),
@@ -686,13 +655,9 @@ export const CommandArgs = z.object({
   sha256: z.string().optional(),
   deploy: DeploySpec.optional(),
   componentAction: ComponentAction.optional(),
-  reportSeeds: ReportSeeds.optional(),
   removeDeployment: RemoveDeployment.optional(),
   backupDatabase: BackupDatabase.optional(),
   restoreDatabase: RestoreDatabase.optional(),
-  readLegacyEnv: ReadLegacyEnv.optional(),
-  pm2Action: Pm2Action.optional(),
-  packLegacyFiles: PackLegacyFiles.optional(),
   packFiles: PackFiles.optional(),
   readRequestStats: ReadRequestStats.optional(),
   unpackFiles: UnpackFiles.optional(),
@@ -700,18 +665,6 @@ export const CommandArgs = z.object({
   applyTunnel: ApplyTunnel.optional(),
   applyCloudflared: ApplyCloudflared.optional(),
   applyVirtualDirs: ApplyVirtualDirs.optional(),
-  /**
-   * serverCleanup (agents from 0.20.0): once a server's clients run in containers, removes the stopped old pm2 apps
-   * (each folder packed into /opt/deployer/archive, checked, then deleted; keepFiles leaves it), takes the named nginx sites
-   * out of use, and stops pm2 and nginx at boot once nothing is left for them. dryRun reports it all and changes nothing.
-   */
-  serverCleanup: z
-    .object({
-      dryRun: z.boolean(),
-      apps: z.array(z.object({name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/), windows: z.boolean(), keepFiles: z.boolean()})),
-      sites: z.array(z.string().regex(/^\/etc\/nginx\/(sites-enabled|conf\.d)\/[^/]+$/)),
-    })
-    .optional(),
   /**
    * moveDatabase (agents from 0.21.0): on a local machine, makes a login and an empty database on its own Postgres for a
    * database move to fill (create), marks them in use once the move has switched to them (commit), or drops them after
@@ -731,7 +684,6 @@ export const CommandArgs = z.object({
   uploadLocalBackup: UploadLocalBackup.optional(),
   readLiveLog: ReadLiveLog.optional(),
   removeComponent: RemoveComponent.optional(),
-  copyLegacyFiles: CopyLegacyFiles.optional(),
   localDatabase: LocalDatabaseCmd.optional(),
   lanAccess: LanAccess.optional(),
   readTableSizes: ReadTableSizes.optional(),

@@ -9,7 +9,6 @@ import {decryptSecret, encryptSecret} from '../crypto.ts'
 import {cloudflare, cloudflareWrite, CloudflareError} from '../providers/cloudflare.ts'
 import {zoneDns, DnsPermissionError} from '../providers/dns.ts'
 import {compareVersions} from '../agent/release.ts'
-import {vecAppId} from '../apps.ts'
 import {type Job, JobError} from './jobs.ts'
 import {LOCAL_CADDY_PORT} from './tunnels.ts'
 import {inZone, recordTarget, relativeName} from './hostnameLabels.ts'
@@ -73,7 +72,7 @@ export async function serverAppHostnames(serverId: string, zoneDomain: string) {
     .select({hostnames: schema.deploymentComponents.hostnames})
     .from(schema.deploymentComponents)
     .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
-    .where(and(eq(schema.deployments.serverId, serverId), ne(schema.deployments.appId, await vecAppId())))
+    .where(eq(schema.deployments.serverId, serverId))
   return [...new Set(rows.flatMap((r) => r.hostnames).filter((h) => inZone(h, zoneDomain)))].sort()
 }
 

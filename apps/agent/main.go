@@ -43,9 +43,9 @@ func watchStuck(log *slog.Logger) {
 	}
 }
 
-// ensureKillMode makes systemd stop only the agent itself on a restart, not everything it started. A pm2 daemon
-// that a `pm2 jlist` happened to start belongs to the agent's cgroup, and restarting the agent must not take down
-// the apps under it. install.sh writes this into the unit; servers installed before get it here.
+// ensureKillMode makes systemd stop only the agent itself on a restart, not everything it started (a daemon a command
+// of its happened to start, as `pm2 jlist` once could, belongs to the agent's cgroup), so restarting the agent never
+// takes down apps. install.sh writes this into the unit; servers installed before get it here.
 func ensureKillMode(log *slog.Logger) {
 	const dir = "/etc/systemd/system/deployer-agent.service.d"
 	const file = dir + "/10-killmode.conf"
@@ -330,7 +330,7 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
-	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packLegacyFiles", "packFiles", "unpackFiles", "copyLegacyFiles", "localDatabase", "lanAccess", "setLocalName", "moveDatabase":
+	case "deploy", "componentAction", "removeDeployment", "removeComponent", "backupDatabase", "restoreDatabase", "packFiles", "unpackFiles", "localDatabase", "lanAccess", "setLocalName", "moveDatabase":
 		fn, err := deployCommand(ctx, m)
 		if err != nil {
 			sendLive(result(m.ID, err))
@@ -360,18 +360,6 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			data, err := deleteLocalDump(*m.Args.DeleteLocalDump)
 			r := result(m.ID, err)
 			r.Data = data
-			sendLive(r)
-		}()
-	case "readLegacyEnv":
-		// Only reads one small file, so it doesn't take the task slot.
-		go func() {
-			if m.Args.ReadLegacyEnv == nil {
-				sendLive(result(m.ID, errors.New("readLegacyEnv without its arguments")))
-				return
-			}
-			env, err := readLegacyEnv(ctx, *m.Args.ReadLegacyEnv)
-			r := result(m.ID, err)
-			r.Data = env
 			sendLive(r)
 		}()
 	case "readErrorLogs":
@@ -435,14 +423,6 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		spec := *m.Args.ApplyVirtualDirs
 		log.Info("applying virtual directories", "code", spec.Code, "component", spec.Component, "dirs", len(spec.Dirs))
 		startTask(m.ID, log, func(out io.Writer) error { return applyVirtualDirs(ctx, spec, out) }, nil)
-	case "serverCleanup":
-		if m.Args.ServerCleanup == nil {
-			sendLive(result(m.ID, errors.New("serverCleanup without its arguments")))
-			return
-		}
-		spec := *m.Args.ServerCleanup
-		log.Info("server cleanup", "apps", len(spec.Apps), "sites", len(spec.Sites), "dryRun", spec.DryRun)
-		startTask(m.ID, log, func(out io.Writer) error { return serverCleanup(ctx, spec, out) }, func(error) { sendLive(collectInventory(ctx)) })
 	case "localBackup":
 		if m.Args.LocalBackup == nil {
 			sendLive(result(m.ID, errors.New("localBackup without its arguments")))
@@ -459,32 +439,6 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 		spec := *m.Args.UploadLocal
 		log.Info("uploading local backup", "file", spec.File)
 		startTask(m.ID, log, func(out io.Writer) error { return uploadLocalBackup(ctx, spec, out) }, nil)
-	case "reportSeeds":
-		if m.Args.ReportSeeds == nil {
-			sendLive(result(m.ID, errors.New("reportSeeds without its arguments")))
-			return
-		}
-		spec := *m.Args.ReportSeeds
-		if !spec.Apply {
-			// Checking only reads, so it doesn't take the task slot.
-			go func() {
-				data, err := checkReportSeeds(ctx, spec)
-				r := result(m.ID, err)
-				r.Data = data
-				sendLive(r)
-			}()
-			return
-		}
-		log.Info("syncing report seeds", "code", spec.Code, "component", spec.Component)
-		startTask(m.ID, log, func(out io.Writer) error { return syncReportSeeds(ctx, spec, out) }, nil)
-	case "pm2Action":
-		if m.Args.Pm2Action == nil {
-			sendLive(result(m.ID, errors.New("pm2Action without its arguments")))
-			return
-		}
-		a := *m.Args.Pm2Action
-		log.Info("pm2", "action", a.Action, "app", a.Pm2Name)
-		startTask(m.ID, log, func(out io.Writer) error { return pm2Action(ctx, a, out) }, func(error) { sendLive(collectInventory(ctx)) })
 	default:
 		sendLive(result(m.ID, fmt.Errorf("unknown command %s", m.Name)))
 	}
@@ -511,15 +465,9 @@ func deployCommand(ctx context.Context, m serverMessage) (func(io.Writer) error,
 	case m.Name == "restoreDatabase" && m.Args.RestoreDatabase != nil:
 		r := *m.Args.RestoreDatabase
 		return func(out io.Writer) error { return restoreDatabase(ctx, r, out) }, nil
-	case m.Name == "packLegacyFiles" && m.Args.PackLegacyFiles != nil:
-		p := *m.Args.PackLegacyFiles
-		return func(out io.Writer) error { return packLegacyFiles(ctx, p, out) }, nil
 	case m.Name == "packFiles" && m.Args.PackFiles != nil:
 		p := *m.Args.PackFiles
 		return func(out io.Writer) error { return packFiles(ctx, p, out) }, nil
-	case m.Name == "copyLegacyFiles" && m.Args.CopyLegacyFiles != nil:
-		c := *m.Args.CopyLegacyFiles
-		return func(out io.Writer) error { return copyLegacyFiles(ctx, c, out) }, nil
 	case m.Name == "localDatabase" && m.Args.LocalDatabase != nil:
 		l := *m.Args.LocalDatabase
 		return func(out io.Writer) error { return localDatabase(ctx, l, out) }, nil

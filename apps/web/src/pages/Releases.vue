@@ -38,11 +38,6 @@ const builds = useQuery({
 })
 const buildsOf = (key: string) => builds.data.value?.repos.find((r) => r.key === key)
 
-const backendLatest = computed(() => {
-  const b = q.data.value?.repos.find((r) => r.key === 'backend')
-  return b && 'latest' in b ? b.latest : null
-})
-
 function next(v: string, bump: Bump) {
   const [a, b, c] = v.split('.').map(Number) as [number, number, number]
   return bump === 'major' ? `${a + 1}.0.0` : bump === 'minor' ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`
@@ -59,14 +54,14 @@ const open = computed({get: () => !!releasing.value, set: (v) => !v && (releasin
 /** The API's limit for a release title. */
 const TITLE_MAX = 120
 const titleLength = computed(() => form.value.title.trim().length)
-const form = ref({bump: 'patch' as Bump, title: '', notes: '', requires: '' as string, confirm: ''})
+const form = ref({bump: 'patch' as Bump, title: '', notes: '', confirm: ''})
 watch(releasing, (r) => {
   if (!r || !('latest' in r)) return
   // The latest commit's first line names the release; one past the title's limit is shortened at a word, and kept whole in the notes.
   const subject = (r.commits[0]?.message ?? '').split('\n')[0]!.trim()
   const long = subject.length > TITLE_MAX
   const title = long ? subject.slice(0, TITLE_MAX - 1).replace(/\s+\S*$/, '') + '…' : subject
-  form.value = {bump: r.suggest?.bump ?? 'patch', title, notes: long ? subject : '', requires: r.kind === 'spa' ? (backendLatest.value ?? '') : '', confirm: ''}
+  form.value = {bump: r.suggest?.bump ?? 'patch', title, notes: long ? subject : '', confirm: ''}
   create.reset()
 })
 const version = computed(() => (releasing.value && 'base' in releasing.value && releasing.value.base ? next(releasing.value.base, form.value.bump) : ''))
@@ -81,7 +76,6 @@ const create = useMutation({
       head: r.commits[0]!.sha,
       title: form.value.title.trim(),
       notes: form.value.notes,
-      requiresBackend: r.kind === 'spa' && /^\d+\.\d+\.\d+$/.test(form.value.requires.trim()) ? form.value.requires.trim() : null,
     })
   },
   onSuccess: () => {
@@ -128,7 +122,7 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
       <Layers class="size-4" />Release several…
     </Button>
   </PageHeader>
-  <ReleaseManyDialog v-model:open="manyOpen" :repos="q.data.value?.repos ?? []" :backend-latest="backendLatest" @started="batchStarted" />
+  <ReleaseManyDialog v-model:open="manyOpen" :repos="q.data.value?.repos ?? []" @started="batchStarted" />
 
   <Card v-if="batch.data.value" :title="batch.data.value.running ? 'Releasing several' : 'Several releases'" :description="`Started by ${batch.data.value.startedBy} ${ago(batch.data.value.startedAt)}`" class="mb-4" flush>
     <template #actions>
@@ -259,9 +253,6 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
         </Field>
         <Field label="Notes" hint="Optional. Markdown. The commits since the last release are listed under it.">
           <textarea v-model="form.notes" rows="4" class="w-full rounded-md border border-border bg-panel px-3 py-2 text-sm outline-none focus:border-fg-muted" />
-        </Field>
-        <Field v-if="releasing.kind === 'spa'" label="Needs vec-core-backend" hint="The oldest backend this front end works with. Leave empty if any will do.">
-          <Input v-model="form.requires" mono placeholder="0.9.2" />
         </Field>
         <p class="text-xs text-fg-muted">
           <template v-if="releasing.tagOnly">

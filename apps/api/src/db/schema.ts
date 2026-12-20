@@ -125,18 +125,14 @@ export const apps = pgTable(
   (t) => [uniqueIndex('apps_key').on(t.key), uniqueIndex('apps_repo').on(t.repo)],
 )
 
-/** The key of the VEC app, which the backups, moves, report seeds, migrations from pm2 and so on are built for. */
-export const VEC_APP_KEY = 'vec'
-
 /**
- * Component kinds. api and spa are VEC's (the vec-core backend, with its migrations, search and report seeds, and its
- * static frontends). service and worker are any other app's containers: a service answers HTTP on `port` (routed by
- * hostname, health checked on `healthPath`), a worker has no port and runs next to them.
+ * Component kinds: an app's containers. A service answers HTTP on `port` (routed by hostname, health checked on
+ * `healthPath`); a worker has no port and runs next to them. (VEC's api and spa kinds went with migration 0045.)
  */
-export const COMPONENT_KINDS = ['api', 'spa', 'service', 'worker'] as const
+export const COMPONENT_KINDS = ['service', 'worker'] as const
 export type ComponentKind = (typeof COMPONENT_KINDS)[number]
 
-/** Repos the dashboard can deploy, each in one app. VEC's backend and admin are required; the rest are optional. */
+/** Repos the dashboard can deploy, each in one app (from its deployer.json). Required ones go in every deployment of it. */
 export const components = pgTable(
   'components',
   {
@@ -447,66 +443,6 @@ export const localBackups = pgTable('local_backups', {
   requestedBy: text('requested_by'),
   createdAt: createdAt(),
   finishedAt: timestamp('finished_at', {withTimezone: true}),
-})
-
-// ---- migrations: moving a client off pm2 on an old server onto a deployment the dashboard runs
-
-export const migrationStage = pgEnum('migration_stage', [
-  'review', // the old .env has been read; nothing deployed yet
-  'staging', // running on the staging hostnames against a copy of the database; the old backend still serves
-  'verified', // staging was checked by a person; the switch-over can run
-  'live', // the new deployment serves the real hostnames and database; the old pm2 app is stopped
-])
-
-/** One line of the settings review: what happened to each key of the old .env. */
-export type MigrationSetting = {
-  key: string
-  /** known: carried over. extra: not one the dashboard knows, carried over anyway. dropped: belongs to the old
-   *  server. shared: same as the shared value, so it's inherited. added: missing from the old .env, generated. */
-  kind: 'known' | 'extra' | 'dropped' | 'shared' | 'added'
-  secret: boolean
-  note: string | null
-}
-
-export const migrations = pgTable('migrations', {
-  id: id(),
-  deploymentId: uuid('deployment_id')
-    .notNull()
-    .references(() => deployments.id, {onDelete: 'cascade'}),
-  sourceServerId: uuid('source_server_id').references(() => servers.id, {onDelete: 'set null'}),
-  pm2Name: text('pm2_name').notNull(),
-  stage: migrationStage('stage').notNull().default('review'),
-  /** component key -> the hostnames it had on the old server, taken over at the switch. */
-  liveHostnames: jsonb('live_hostnames').$type<Record<string, string[]>>().notNull(),
-  /** component key -> the temporary hostnames used while testing. */
-  stagingHostnames: jsonb('staging_hostnames').$type<Record<string, string[]>>().notNull(),
-  liveDatabase: text('live_database').notNull(),
-  stagingDatabase: text('staging_database').notNull(),
-  /** Settings that differ between staging and live, as they were on the old server (put back at the switch). */
-  liveSettings: jsonb('live_settings').$type<Record<string, string>>().notNull(),
-  settingsReview: jsonb('settings_review').$type<MigrationSetting[]>().notNull(),
-  /**
-   * A local server's client moving to containers on the same machine: the tunnel that publishes it. At the switch it
-   * goes to the local Caddy instead of DNS moving. Null for a move between cloud servers.
-   */
-  tunnelId: uuid('tunnel_id').references(() => tunnels.id, {onDelete: 'set null'}),
-  /** The old pm2 Meilisearch apps stopped after this switch-over (nobody used them any more); switching back starts them. */
-  stoppedSearch: text('stopped_search').array(),
-  /** How staging was made: a full copy, a light one (lightTables' rows left out), or skipped. Null before staging. */
-  stagingMode: text('staging_mode').$type<'full' | 'light' | 'skip'>(),
-  /** When the server cleanup removed the old pm2 app (archived its folder): switching back is no longer possible. */
-  sourceCleanedAt: timestamp('source_cleaned_at', {withTimezone: true}),
-  /** Tables whose rows the light staging copy left out ("schema.table"). */
-  lightTables: text('light_tables').array(),
-  /** Staging skipped: the versions chosen for the switch-over, since nothing was deployed yet. */
-  stagingVersions: jsonb('staging_versions').$type<Record<string, string>>(),
-  verifiedBy: text('verified_by'),
-  verifiedAt: timestamp('verified_at', {withTimezone: true}),
-  switchedAt: timestamp('switched_at', {withTimezone: true}),
-  /** Set once someone dismissed the finished migration: its card moves to the bottom of the client's page. */
-  dismissedAt: timestamp('dismissed_at', {withTimezone: true}),
-  createdBy: text('created_by'),
-  createdAt: createdAt(),
 })
 
 // ---- custom domains: a client's own hostname served next to its base-domain one

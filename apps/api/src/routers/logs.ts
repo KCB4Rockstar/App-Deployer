@@ -1,6 +1,5 @@
-// The live log window: what a client's backend writes, read from its server a little at a time. For a client the
-// dashboard deploys, the backend's live container (found again at every read, so a deploy that swaps containers
-// doesn't end the stream); for a client still on pm2, its pm2 app's log files.
+// The live log window: what a component's live container writes, read from its server a little at a time (the
+// container is found again at every read, so a deploy that swaps containers doesn't end the stream).
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {eq} from 'drizzle-orm'
@@ -15,14 +14,11 @@ import {loadDeployment} from '../deploy/deployments.ts'
 
 export const LIVE_LOG_SINCE = '0.12.0'
 
-const Target = z.union([
-  z.object({deploymentId: z.string().uuid(), component: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)}),
-  z.object({serverId: z.string().uuid(), pm2Name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)}),
-])
+const Target = z.object({deploymentId: z.string().uuid(), component: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)})
 
 /** Which server and log a target means, and what to call it in the window's title. */
 async function resolve(target: z.infer<typeof Target>) {
-  if ('deploymentId' in target) {
+  {
     const d = await loadDeployment(target.deploymentId).catch(() => null)
     if (!d) throw new TRPCError({code: 'NOT_FOUND', message: 'No such deployment'})
     const c = d.components.find((c) => c.component.key === target.component)
@@ -34,15 +30,6 @@ async function resolve(target: z.infer<typeof Target>) {
       source: live ? {kind: 'container' as const, name: live.container} : null,
       missing: `${c.component.name} has no running container on ${d.server.name}`,
     }
-  }
-  const [server] = await db.select().from(schema.servers).where(eq(schema.servers.id, target.serverId))
-  if (!server) throw new TRPCError({code: 'NOT_FOUND', message: 'No such server'})
-  const found = server.inventory?.pm2.some((p) => p.name === target.pm2Name)
-  return {
-    server,
-    title: `${target.pm2Name} · ${server.name}`,
-    source: found ? {kind: 'pm2' as const, name: target.pm2Name} : null,
-    missing: `pm2 on ${server.name} has no app called ${target.pm2Name}`,
   }
 }
 

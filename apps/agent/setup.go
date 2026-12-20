@@ -22,8 +22,8 @@ import (
 var setupScripts embed.FS
 
 // setupOrder is the order steps run in when several are asked for at once.
-// caddy-local and meilisearch-local are the local-machine versions (see hostmode.go).
-var setupOrder = []string{"wsl-mirrored", "updates", "swap", "print", "docker", "caddy", "caddy-local", "meilisearch", "meilisearch-local", "postgres-local"}
+// caddy-local is the local-machine version of caddy (see hostmode.go).
+var setupOrder = []string{"wsl-mirrored", "updates", "swap", "docker", "caddy", "caddy-local", "postgres-local"}
 
 func isSetupStep(name string) bool {
 	for _, s := range setupOrder {
@@ -37,7 +37,7 @@ func isSetupStep(name string) bool {
 // ---- checks, reported with every inventory
 
 func collectSetup(ctx context.Context) []SetupCheck {
-	checks := []SetupCheck{checkUpdates(), checkSwap(), checkPrint(ctx), checkDocker(ctx), checkCaddy(ctx), checkMeili(ctx), checkLocal(ctx, "caddy-local", "deployer-caddy"), checkLocal(ctx, "meilisearch-local", "deployer-meili"), checkPostgresLocal(ctx)}
+	checks := []SetupCheck{checkUpdates(), checkSwap(), checkDocker(ctx), checkCaddy(ctx), checkLocal(ctx, "caddy-local", "deployer-caddy"), checkPostgresLocal(ctx)}
 	if isWSL() {
 		checks = append(checks, checkMirrored(ctx))
 	}
@@ -45,13 +45,13 @@ func collectSetup(ctx context.Context) []SetupCheck {
 }
 
 // checkMirrored: inside WSL, whether WSL runs with mirrored networking, so that containers on the host's network
-// reach what Windows itself serves on localhost (Postgres for a client moved from pm2 for Windows).
+// reach what Windows itself serves on localhost (Postgres running on Windows, say).
 func checkMirrored(ctx context.Context) SetupCheck {
 	if wslNetworkingMode(ctx) == "mirrored" {
 		// From 0.28.0 the step also sets hostAddressLoopback, so a browser on this machine opens local network
 		// access at the machine's own address. WSL doesn't report it, so .wslconfig says, and whether WSL started
-		// after it was saved. Both details start with "Mirrored": the dashboard counts that as mirrored for moving
-		// pm2 for Windows apps (only the loopback is missing).
+		// after it was saved. Both details start with "Mirrored": the dashboard counts that as mirrored (only the
+		// loopback is missing).
 		env, err := winEcho(ctx, "USERPROFILE")
 		if err != nil || env["USERPROFILE"] == "" {
 			return check("wsl-mirrored", "done", "")
@@ -102,7 +102,7 @@ func wslNetworkingMode(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
-// checkLocal: a local machine's Caddy or Meilisearch, running on the host's network (see hostmode.go).
+// checkLocal: a local machine's Caddy, running on the host's network (see hostmode.go).
 func checkLocal(ctx context.Context, step, container string) SetupCheck {
 	out, err := run(ctx, 10*time.Second, "docker", "inspect", "-f", "{{.HostConfig.NetworkMode}} {{.State.Running}}", container)
 	if err != nil && strings.Contains(err.Error(), "executable file not found") {
@@ -122,7 +122,7 @@ func checkLocal(ctx context.Context, step, container string) SetupCheck {
 }
 
 // checkPostgresLocal: a PostgreSQL of this machine's own (Ubuntu's package), for apps that keep their database here
-// (from 0.31.0). Not needed by VEC clients moved from pm2, which keep the Postgres they had.
+// (from 0.31.0).
 func checkPostgresLocal(ctx context.Context) SetupCheck {
 	out, err := run(ctx, 10*time.Second, "pg_lsclusters", "--no-header")
 	if err == nil {
@@ -140,47 +140,15 @@ func checkPostgresLocal(ctx context.Context) SetupCheck {
 	return check("postgres-local", "missing", "Only needed for apps that keep their database on this machine, such as the License Plate Reader.")
 }
 
-func checkMeili(ctx context.Context) SetupCheck {
-	out, err := run(ctx, 10*time.Second, "docker", "inspect", "-f", "{{.State.Running}}", "deployer-meili")
-	if err == nil && strings.TrimSpace(string(out)) == "true" {
-		return check("meilisearch", "done", "")
-	}
-	if err != nil && strings.Contains(err.Error(), "executable file not found") {
-		return check("meilisearch", "missing", "Needs Docker first.")
-	}
-	return check("meilisearch", "missing", "")
-}
-
-// checkUpdates: whether Ubuntu's automatic updates can restart pm2 or Docker (and with them every app) on their own.
+// checkUpdates: whether Ubuntu's automatic updates can restart Docker (and with it every app) on their own.
 func checkUpdates() SetupCheck {
 	if _, err := os.Stat("/etc/needrestart"); err != nil {
 		return check("updates", "done", "")
 	}
 	if _, err := os.Stat("/etc/needrestart/conf.d/90-deployer.conf"); err != nil {
-		return check("updates", "missing", "Automatic updates can restart pm2 or Docker, and every app with them, at a random time of day.")
+		return check("updates", "missing", "Automatic updates can restart Docker, and every app with it, at a random time of day.")
 	}
 	return check("updates", "done", "")
-}
-
-// printPackages: what the print service's headless browser needs (setup/print.sh installs them). Each may carry
-// Ubuntu 24.04's t64 suffix instead.
-var printPackages = []string{"libgbm1", "libnss3", "libatk1.0-0", "libatk-bridge2.0-0", "libcups2", "libxkbcommon0", "libxcomposite1", "libxdamage1", "libxfixes3", "libxrandr2", "libpango-1.0-0", "libcairo2", "libasound2", "libxshmfence1", "fonts-liberation", "fonts-dejavu-core"}
-
-func checkPrint(ctx context.Context) SetupCheck {
-	installed := func(p string) bool {
-		b, err := run(ctx, 10*time.Second, "dpkg-query", "-W", "-f=${db:Status-Abbrev}", p)
-		return err == nil && strings.HasPrefix(string(b), "ii")
-	}
-	var missing []string
-	for _, p := range printPackages {
-		if !installed(p) && !installed(p+"t64") {
-			missing = append(missing, p)
-		}
-	}
-	if len(missing) == 0 {
-		return check("print", "done", "")
-	}
-	return check("print", "missing", fmt.Sprintf("%d of the print service's libraries and fonts aren't installed: %s.", len(missing), strings.Join(missing, ", ")))
 }
 
 func check(step, state string, detail string) SetupCheck {

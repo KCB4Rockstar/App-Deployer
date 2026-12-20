@@ -95,7 +95,6 @@ export async function appSpec(d: Deployment, c: Component, version: string, regi
     hostnames: k.kind === 'worker' ? [] : c.link.hostnames,
     env: await appEnv(d, c),
     registry: {server: 'ghcr.io', ...registry},
-    searchIndex: null,
     migrate: !rollback && !!k.migrateCommand?.length,
     drainSeconds: c.link.version ? 10 : 0,
     siteConfig: null,

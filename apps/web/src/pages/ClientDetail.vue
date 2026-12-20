@@ -151,7 +151,7 @@ const add = useMutation({
   mutationFn: (key: string) => trpc.deployments.addComponent.mutate({id: d.data.value!.id, component: key, version: pick[key]!}),
   onSuccess: started,
 })
-const rollingBack = ref<{key: string; name: string; kind: string; version: string | null; previousVersion: string | null} | null>(null)
+const rollingBack = ref<{key: string; name: string; kind: string; needsDatabase: boolean; version: string | null; previousVersion: string | null} | null>(null)
 const rollbackOpen = computed({
   get: () => !!rollingBack.value,
   set: (v) => {
@@ -172,7 +172,7 @@ const latestPick = reactive<Record<string, boolean>>({})
 const latestRows = computed(() =>
   (d.data.value?.components ?? [])
     .filter((c) => c.deployable && c.version)
-    .map((c) => ({key: c.key, name: c.name, kind: c.kind, version: c.version!, latest: versionsOf(c.key)[0] ?? null, error: versions.data.value?.[c.key]?.error ?? null})),
+    .map((c) => ({key: c.key, name: c.name, kind: c.kind, needsDatabase: c.needsDatabase, version: c.version!, latest: versionsOf(c.key)[0] ?? null, error: versions.data.value?.[c.key]?.error ?? null})),
 )
 const latestChosen = computed(() => latestRows.value.filter((r) => r.latest && r.latest !== r.version && latestPick[r.key]))
 function openLatest() {
@@ -191,13 +191,16 @@ const updateLatest = useMutation({
 })
 
 const actionError = computed(() => deploy.error.value ?? action.error.value ?? reprovision.error.value ?? add.error.value)
-const frontendHealth = (key: string) => health.data.value?.frontends.find((f) => f.key === key) ?? null
+const componentHealth = (key: string) => health.data.value?.components.find((f) => f.key === key) ?? null
 const live = (key: string) => d.data.value?.containers.find((c) => c.component === key && c.live) ?? null
 const neverDeployed = computed(() => !!d.data.value && d.data.value.components.every((c) => !c.version))
-/** VEC's deployment (with its backups, migrations, report seeds and so on), or another app's. */
-const vec = computed(() => d.data.value?.app.vec ?? true)
+/**
+ * Moving a deployment (or its database) to another server or cluster was built for VEC's backend and now works on
+ * the components that use the database, but hasn't been tried with an app yet: hidden until it has.
+ */
+const movesReady = false
 /** Containers the dashboard can restart, stop and start, and show the live log of. */
-const isContainer = (kind: string) => kind === 'api' || kind === 'service' || kind === 'worker'
+const isContainer = (kind: string) => kind === 'service' || kind === 'worker'
 
 const statusTone = (s: string) =>
   s === 'healthy' ? 'ok' : s === 'failed' ? 'bad' : s === 'stopped' ? 'neutral' : 'warn'
@@ -321,13 +324,6 @@ const usage = useQuery({
   refetchInterval: 60_000,
 })
 
-const h = computed(() => (health.data.value?.body ?? null) as null | {
-  status?: string
-  version?: string
-  commit?: string
-  uptimeSeconds?: number
-  migrations?: {applied?: number; pending?: number}
-})
 </script>
 
 <template>
@@ -378,7 +374,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         </li>
         <li v-if="!latestRows.length" class="px-3 py-2 text-sm text-fg-muted">Nothing here can be deployed from the dashboard.</li>
       </ul>
-      <p v-if="latestChosen.some((r) => r.kind === 'api')" class="mt-3 text-xs text-fg-muted">The backend's database is backed up before its update, and its migrations run.</p>      <p v-if="updateLatest.error.value" class="mt-3 text-sm text-bad">{{ errorMessage(updateLatest.error.value) }}</p>
+      <p v-if="latestChosen.some((r) => r.needsDatabase)" class="mt-3 text-xs text-fg-muted">The database is backed up before the update, and its migrations run.</p>      <p v-if="updateLatest.error.value" class="mt-3 text-sm text-bad">{{ errorMessage(updateLatest.error.value) }}</p>
       <div class="mt-4 flex justify-end gap-2">
         <Button variant="ghost" @click="latestOpen = false">Cancel</Button>
         <Button :disabled="!latestChosen.length || !!running" :loading="updateLatest.isPending.value" @click="updateLatest.mutate()">
@@ -387,11 +383,11 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       </div>
     </Modal>
 
-    <nav v-if="d.data.value.apps.length > 1 || !vec" class="mb-4 flex flex-wrap gap-1.5" aria-label="This deployment's apps">
+    <nav v-if="d.data.value.apps.length > 1" class="mb-4 flex flex-wrap gap-1.5" aria-label="This deployment's apps">
       <RouterLink
         v-for="a in d.data.value.apps"
         :key="a.key"
-        :to="{name: 'deployment', params: {codename: d.data.value.client.codename}, query: a.key === 'vec' ? {} : {app: a.key}}"
+        :to="{name: 'deployment', params: {codename: d.data.value.client.codename}, query: {app: a.key}}"
         :class="[
           'rounded-md border px-2.5 py-1 text-xs',
           a.key === d.data.value.app.key ? 'border-fg bg-fg text-bg' : 'border-border text-fg-muted hover:text-fg',
@@ -410,12 +406,10 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 <span class="font-medium">{{ c.name }}</span>
                 <Badge v-if="c.version" tone="ok">{{ c.version }}</Badge>
                 <Badge v-else>not deployed</Badge>
-                <template v-if="c.kind === 'spa'">
-                  <Badge v-if="frontendHealth(c.key)" :tone="frontendHealth(c.key)!.ok && frontendHealth(c.key)!.version === c.version ? 'ok' : 'warn'" :title="frontendHealth(c.key)!.error ?? ''">
-                    {{ frontendHealth(c.key)!.ok ? `serving ${frontendHealth(c.key)!.version ?? '?'}` : frontendHealth(c.key)!.status || 'unreachable' }}
-                  </Badge>
-                </template>
-                <template v-else-if="live(c.key)">
+                <Badge v-if="componentHealth(c.key) && !componentHealth(c.key)!.ok" tone="bad" :title="componentHealth(c.key)!.error ?? componentHealth(c.key)!.url">
+                  {{ componentHealth(c.key)!.status ? `answers ${componentHealth(c.key)!.status}` : 'unreachable' }}
+                </Badge>
+                <template v-if="live(c.key)">
                   <Badge :tone="live(c.key)!.state !== 'running' ? 'bad' : live(c.key)!.health === 'healthy' ? 'ok' : 'warn'">
                     {{ live(c.key)!.state }}{{ live(c.key)!.health ? ` · ${live(c.key)!.health}` : '' }}
                   </Badge>
@@ -426,7 +420,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                     <ScrollText class="size-3.5" />Log
                   </Button>
                   <Button
-                    v-if="!c.required && c.kind === 'spa'"
+                    v-if="!c.required"
                     size="sm"
                     variant="ghost"
                     :disabled="!!running || !d.data.value.server.online"
@@ -438,7 +432,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
                 </span>
               </div>
               <div class="flex flex-wrap gap-3">
-                <a v-for="host in c.hostnames" :key="host" :href="c.kind === 'api' ? `https://${host}/healthz` : `https://${host}/`" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-xs text-fg-muted hover:text-fg">
+                <a v-for="host in c.hostnames" :key="host" :href="`https://${host}/`" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-xs text-fg-muted hover:text-fg">
                   {{ host }}<ExternalLink class="size-3" />
                 </a>
               </div>
@@ -501,7 +495,6 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
 
 
         <LanAccessPanel
-          :vec="vec"
           :deployment-id="d.data.value.id"
           :components="d.data.value.components"
           :busy="!!running || !d.data.value.server.online"
@@ -509,7 +502,6 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         />
 
         <VirtualDirsPanel
-          v-if="!vec"
           :deployment-id="d.data.value.id"
           :components="d.data.value.components"
           :agent-ready="d.data.value.virtualDirsAgentReady"
@@ -518,7 +510,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
         />
 
         <DomainList
-          v-if="vec"
+          v-if="d.data.value.server.kind !== 'local'"
           :deployment-id="d.data.value.id"
           :components="d.data.value.components"
           :busy="!!running || !d.data.value.server.online"
@@ -584,7 +576,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           title="Backups"
           :description="`This deployment's database is ${d.data.value.server.name}'s own Postgres, so its backups are kept on the machine (/var/backups/deployer-agent) and uploaded to the backup bucket when Off-site is on for the server. Nightly and Off-site are the server's switches. Backups before updates and deletes still happen.`"
         />
-        <Card v-else-if="vec || d.data.value.clusterName" title="Backups" description="Successful backups of this deployment's database. Failed attempts are in History." flush scroll>
+        <Card v-else-if="d.data.value.clusterName" title="Backups" description="Successful backups of this deployment's database. Failed attempts are in History." flush scroll>
           <template #actions>
             <label
               class="flex items-center gap-2 text-xs text-fg-muted"
@@ -613,26 +605,20 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       </div>
 
       <div class="min-w-0 space-y-6" data-section-group="side">
-        <Card v-if="vec" title="Health">
+        <Card title="Health" description="Each component's health path on its address, as people reach it.">
           <template v-if="health.data.value">
-            <div v-if="health.data.value.api" class="mb-2 flex items-center gap-2">
-              <Badge :tone="health.data.value.ok ? 'ok' : 'bad'">{{ health.data.value.ok ? 'ready' : health.data.value.status || 'unreachable' }}</Badge>
+            <div class="mb-2 flex items-center gap-2">
+              <Badge :tone="health.data.value.ok ? 'ok' : 'bad'">{{ health.data.value.ok ? 'answering' : 'not answering' }}</Badge>
               <span class="text-xs text-fg-muted">checked {{ ago(health.data.value.checkedAt) }}</span>
             </div>
-            <dl v-if="h" class="grid grid-cols-2 gap-y-1 text-sm">
-              <dt class="text-fg-muted">Version</dt><dd class="font-mono text-xs">{{ h.version }} <span class="text-fg-muted">{{ h.commit }}</span></dd>
-              <dt class="text-fg-muted">Up</dt><dd>{{ duration(h.uptimeSeconds ?? null) }}</dd>
-              <dt class="text-fg-muted">Migrations</dt><dd>{{ h.migrations?.applied ?? '?' }} applied, {{ h.migrations?.pending ?? '?' }} pending</dd>
-            </dl>
-            <p v-else-if="health.data.value.api && 'error' in health.data.value" class="text-xs text-bad">{{ health.data.value.error }}</p>
-            <dl v-if="health.data.value.frontends.length" class="mt-3 grid grid-cols-2 gap-y-1 border-t border-border pt-3 text-sm">
-              <template v-for="f in health.data.value.frontends" :key="f.key">
-                <dt class="text-fg-muted capitalize">{{ f.key }}</dt>
-                <dd class="font-mono text-xs" :class="f.ok ? '' : 'text-bad'" :title="f.error ?? ''">{{ f.ok ? (f.version ?? 'no version.json') : f.status || 'unreachable' }}</dd>
+            <dl class="grid grid-cols-2 gap-y-1 text-sm">
+              <template v-for="c in health.data.value.components" :key="c.key">
+                <dt class="text-fg-muted">{{ c.name }}</dt>
+                <dd class="font-mono text-xs" :class="c.ok ? '' : 'text-bad'" :title="c.error ?? c.url">{{ c.ok ? (c.version ?? 'ok') : c.status || 'unreachable' }}</dd>
               </template>
             </dl>
           </template>
-          <p v-else class="text-sm text-fg-muted">Nothing deployed yet.</p>
+          <p v-else class="text-sm text-fg-muted">Nothing deployed with a health path yet.</p>
         </Card>
 
         <Card title="Where it runs">
@@ -698,7 +684,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           </ul>
         </Card>
 
-        <Card v-if="vec" title="Move to another server">
+        <Card v-if="movesReady" title="Move to another server">
           <p class="mb-3 text-sm text-fg-muted">
             Moves the apps, the deployment's files and its DNS to another server, at the versions it runs now. The database stays on its cluster (moving it is
             separate, below). The deployment is
@@ -707,9 +693,9 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           <Button variant="secondary" :disabled="!!running" @click="openMove"><Truck class="size-4" />Move {{ d.data.value.client.codename }}</Button>
         </Card>
 
-        <DatabaseMove v-if="vec" :deployment-id="d.data.value.id" :codename="d.data.value.client.codename" :busy="!!running" @started="started" @open-task="(id) => (openTaskId = id)" />
+        <DatabaseMove v-if="movesReady" :deployment-id="d.data.value.id" :codename="d.data.value.client.codename" :busy="!!running" @started="started" @open-task="(id) => (openTaskId = id)" />
 
-        <Card v-if="!vec" :title="`Remove ${d.data.value.app.name}`">
+        <Card :title="`Remove ${d.data.value.app.name}`">
           <p class="mb-3 text-sm text-fg-muted">
             Removes {{ d.data.value.app.name }} from this deployment: {{ d.data.value.components.map((c) => c.name).join(', ') }}, their containers and folders on
             {{ d.data.value.server.name }}, and their DNS records.
@@ -720,13 +706,6 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
             The deployment's other apps stay.
           </p>
           <Button variant="danger" :disabled="!!running" @click="(deleteOpen = true), (confirmText = '')"><Trash2 class="size-4" />Remove {{ d.data.value.app.name }}</Button>
-        </Card>
-        <Card v-else title="Delete deployment">
-          <p class="mb-3 text-sm text-fg-muted">
-            Deletes <strong class="text-fg">every app of this deployment</strong> ({{ d.data.value.components.map((c) => c.name).join(', ') }})
-            <strong class="text-fg">and its database</strong>. The database is backed up first; nothing is deleted if that backup fails.
-          </p>
-          <Button variant="danger" :disabled="!!running" @click="(deleteOpen = true), (confirmText = '')"><Trash2 class="size-4" />Delete {{ d.data.value.client.codename }}</Button>
         </Card>
       </div>
     </div>
@@ -771,7 +750,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
           {{ rollingBack.version }} serving.
         </p>
         <VersionChanges v-if="rollingBack.version && rollingBack.previousVersion" :component="rollingBack.key" :from="rollingBack.version" :to="rollingBack.previousVersion" class="mb-3" />
-        <p v-if="rollingBack.kind === 'api'" class="mb-3 rounded-md border border-warn/40 bg-warn/8 p-3 text-sm">
+        <p v-if="rollingBack.needsDatabase" class="mb-3 rounded-md border border-warn/40 bg-warn/8 p-3 text-sm">
           The database is left as it is: the update's migrations aren't undone, and data entered since stays. If you need the data as it was
           before the update, restore the "Before update" backup under Backups afterwards.
         </p>
@@ -821,7 +800,7 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       </div>
     </Modal>
 
-    <Modal v-if="!vec" v-model:open="deleteOpen" :title="`Remove ${d.data.value.app.name} from ${d.data.value.client.displayName}?`">
+    <Modal v-model:open="deleteOpen" :title="`Remove ${d.data.value.app.name} from ${d.data.value.client.displayName}?`">
       <p class="mb-3 text-sm text-fg-muted">
         Its containers, folders and DNS records go{{ d.data.value.databaseName ? `, after a backup of ${d.data.value.databaseName}` : '' }}.
       </p>
@@ -829,32 +808,6 @@ const h = computed(() => (health.data.value?.body ?? null) as null | {
       <Input v-model="confirmText" mono autocomplete="off" />
       <div class="mt-3 flex gap-2">
         <Button variant="danger" :disabled="confirmText !== d.data.value.client.codename" :loading="remove.isPending.value" @click="remove.mutate()">Remove {{ d.data.value.app.name }}</Button>
-        <Button variant="ghost" @click="deleteOpen = false">Cancel</Button>
-      </div>
-      <p v-if="remove.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(remove.error.value) }}</p>
-    </Modal>
-    <Modal v-else v-model:open="deleteOpen" :title="`Delete ${d.data.value.client.displayName} (${d.data.value.client.codename})?`">
-      <div class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
-        <p class="mb-1 font-medium text-bad">This deletes the deployment's apps AND its database.</p>
-        <ul class="list-disc space-y-0.5 pl-5">
-          <li>
-            <strong>Apps:</strong> {{ d.data.value.components.map((c) => c.name).join(', ') }}: their containers, files and Caddy routes on
-            {{ d.data.value.server.name }}, plus the DNS records {{ d.data.value.components.flatMap((c) => c.hostnames).join(', ') }}
-          </li>
-          <li>
-            <strong>Database:</strong> <span class="font-mono">{{ d.data.value.databaseName }}</span> and its role on {{ d.data.value.clusterName }},
-            and its search index
-          </li>
-        </ul>
-      </div>
-      <p class="mb-3 text-sm text-fg-muted">
-        First the database is backed up to the backup bucket. If the backup fails, nothing is deleted. The backup is kept and stays
-        downloadable from Settings → Deploy → Backups.
-      </p>
-      <p class="mb-2 text-sm">Type <span class="font-mono font-medium">{{ d.data.value.client.codename }}</span> to confirm.</p>
-      <Input v-model="confirmText" mono autocomplete="off" />
-      <div class="mt-3 flex gap-2">
-        <Button variant="danger" :disabled="confirmText !== d.data.value.client.codename" :loading="remove.isPending.value" @click="remove.mutate()">Back up, then delete apps and database</Button>
         <Button variant="ghost" @click="deleteOpen = false">Cancel</Button>
       </div>
       <p v-if="remove.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(remove.error.value) }}</p>

@@ -219,7 +219,7 @@ export async function switchBlocker(deploymentId: string) {
   const d = await loadDeployment(deploymentId)
   if (['legacy', 'provisioning'].includes(d.deployment.status)) return 'Its backend has to run in containers from the dashboard first'
   if (d.deployment.status === 'stopped') return 'The deployment is stopped; start it first'
-  if (!d.components.some((c) => c.component.kind === 'api' && c.link.version)) return "Its backend isn't deployed yet"
+  if (!d.components.some((c) => c.component.needsDatabase && c.link.version)) return "Nothing that uses its database is deployed yet"
   if (d.server.kind === 'local' && !d.server.publicIp) return `${d.server.name} has no public IP to let into a cluster's trusted sources`
   if (!isConnected(d.server.id)) return `${d.server.name} isn't connected`
   return null
@@ -241,7 +241,7 @@ export async function switchDatabase(job: Job, deploymentId: string, clusterId: 
   const [c] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
   const from = await placeOf(d)
   const to = {kind: 'cluster', clusterId, clusterName: c!.name, database} as const
-  const apis = d.components.filter((x) => x.component.kind === 'api' && x.link.version)
+  const apis = d.components.filter((x) => x.component.needsDatabase && x.link.version)
 
   const own = await db
     .select()

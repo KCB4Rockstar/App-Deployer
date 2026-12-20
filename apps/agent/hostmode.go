@@ -10,23 +10,21 @@ import (
 	"strconv"
 )
 
-// Local machines (at a client's site) run their containers on the host's network instead of the deployer network. Their
-// Postgres listens on localhost for the pm2 apps already there, and the machine's firewall may refuse anything coming
-// from a Docker network, so containers that share the host's network reach it the way pm2 does, with nothing about
-// Postgres or the firewall changed. Caddy listens on 127.0.0.1:8090 only (the tunnel brings traffic to it; nginx
-// keeps ports 80/443), Meilisearch on 127.0.0.1:7701 (a pm2 Meilisearch may hold 7700), and each backend container
-// gets its own port in 3100-3199 so a new version can start beside the old one.
+// Local machines run their containers on the host's network instead of the deployer network. Their Postgres listens on
+// localhost, and the machine's firewall may refuse anything coming from a Docker network, so containers that share the
+// host's network reach it as any program on the machine does, with nothing about Postgres or the firewall changed.
+// Caddy listens on 127.0.0.1:8090 only (the tunnel brings traffic to it; ports 80/443 stay free for whatever else
+// the machine runs), and each backend container gets its own port in 3100-3199 so a new version can start beside the
+// old one.
 //
-// The caddy-local and meilisearch-local setup steps write the marker; nothing else switches a machine to this mode.
+// The caddy-local setup step writes the marker; nothing else switches a machine to this mode.
 
 const (
 	hostNetMarker   = "/opt/deployer/hostnet"
 	localCaddyPort  = 8090
-	localMeiliPort  = 7701
 	localPortFirst  = 3100
 	localPortLast   = 3199
 	labelHostPort   = "deployer.port"
-	localMeiliHost  = "127.0.0.1"
 	localCaddyHost  = "127.0.0.1"
 	localApiBindTip = "Another program may be using ports 3100-3199."
 )
@@ -76,17 +74,6 @@ func apiAddr(ctx context.Context, name string) string {
 	}
 	if ip := containerIP(ctx, name); ip != "" {
 		return fmt.Sprintf("%s:%d", ip, apiPort)
-	}
-	return ""
-}
-
-// meiliAddr is where the agent and the containers reach deployer-meili.
-func meiliAddr(ctx context.Context) string {
-	if hostNet() {
-		return fmt.Sprintf("%s:%d", localMeiliHost, localMeiliPort)
-	}
-	if ip := containerIP(ctx, "deployer-meili"); ip != "" {
-		return ip + ":7700"
 	}
 	return ""
 }

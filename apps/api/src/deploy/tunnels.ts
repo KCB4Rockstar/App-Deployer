@@ -9,7 +9,6 @@ import {decryptSecret} from '../crypto.ts'
 import {startAgentTask} from '../agent/tasks.ts'
 import {compareVersions} from '../agent/release.ts'
 import type {Job} from './jobs.ts'
-import {vecAppId} from '../apps.ts'
 
 /** frp version agents install. Changing it reinstalls frpc on each local server at its next tunnel change. */
 export const FRP_VERSION = '0.72.0'
@@ -127,7 +126,7 @@ export async function appTunnelNames(serverId: string, domain: string) {
     .select({hostnames: schema.deploymentComponents.hostnames})
     .from(schema.deploymentComponents)
     .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
-    .where(and(eq(schema.deployments.serverId, serverId), ne(schema.deployments.appId, await vecAppId())))
+    .where(eq(schema.deployments.serverId, serverId))
   const names = rows.flatMap((r) => r.hostnames).filter((h) => h.endsWith('.' + domain)).map((h) => h.slice(0, -(domain.length + 1)))
   return [...new Set(names.filter((n) => /^[a-z0-9-]{1,63}$/.test(n)))].sort()
 }

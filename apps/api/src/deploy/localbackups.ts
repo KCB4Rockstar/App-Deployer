@@ -52,7 +52,7 @@ export async function settingsFor(ldb: LocalDb, agentVersion: string | null) {
   // The components whose settings hold the database (and which a restore stops): VEC's backend, or an app's
   // services and workers that use the database.
   const isApp = d.components.some((c) => c.component.kind === 'service' || c.component.kind === 'worker')
-  const apis = d.components.filter((c) => c.component.kind === 'api' || c.component.needsDatabase).map((c) => c.component.key)
+  const apis = d.components.filter((c) => c.component.needsDatabase).map((c) => c.component.key)
   if (!apis.length) throw new JobError(`${d.client.codename} has no component that uses the database, so its database settings aren't on the machine`)
   const since = isApp ? LOCAL_APP_DB_SINCE : LOCAL_CONTAINER_DB_SINCE
   if (compareVersions(agentVersion ?? '0', since) < 0)
@@ -224,10 +224,7 @@ export async function restoreLocalBackup(job: Job, backupId: string, by: string,
 
   // 3. Swap it in with the apps stopped, so nothing writes to the old database during the switch.
   await job.log('\n### Switching to the restored database')
-  const online = new Set((server.inventory?.pm2 ?? []).filter((p) => p.status === 'online' && !p.windows).map((p) => p.name))
-  const stoppers: {name: string; act: (a: 'stop' | 'start') => Promise<unknown>}[] = apps
-    .filter((a) => online.has(a))
-    .map((a) => ({name: `pm2 app ${a}`, act: (action) => job.agent('pm2Action', {pm2Action: {pm2Name: a, action}}, 2 * 60_000)}))
+  const stoppers: {name: string; act: (a: 'stop' | 'start') => Promise<unknown>}[] = []
   if (settings.code) {
     const running = (server.inventory?.deployments ?? []).filter((c) => c.code === settings.code && c.state === 'running').map((c) => c.component)
     for (const component of settings.apis.filter((c) => running.includes(c)))
@@ -293,12 +290,11 @@ export async function localDatabaseOf(deploymentId: string) {
     .where(and(eq(schema.localDatabases.serverId, d.server.id), eq(schema.localDatabases.database, name)))
   if (!ldb) {
     if (!found) throw new JobError(`The agent doesn't report ${name} on ${d.server.name}, so it can't be backed up; refresh the inventory`)
-    const [m] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
     ;[ldb] = await db
       .insert(schema.localDatabases)
       .values({
         serverId: d.server.id,
-        pm2Name: m?.pm2Name ?? found.pm2Names[0] ?? d.client.codename,
+        pm2Name: found.pm2Names[0] ?? d.client.codename,
         host: found.host,
         port: found.port,
         database: name,

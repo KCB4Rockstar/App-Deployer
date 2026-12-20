@@ -19,7 +19,7 @@ const props = defineProps<{appId?: string}>()
 const router = useRouter()
 
 const opts = useQuery({queryKey: ['deployments.formOptions'], queryFn: () => trpc.deployments.formOptions.query(), enabled: open})
-const apps = computed(() => (opts.data.value?.apps ?? []).filter((a) => !a.vec))
+const apps = computed(() => opts.data.value?.apps ?? [])
 // Other deployments of the chosen app, to copy the environment from (on the server; values aren't shown here).
 const deployments = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), enabled: open})
 const copyEnvFrom = ref('')
@@ -143,8 +143,8 @@ watch(() => form.serverKind, () => {
   if (!servers.value.some((s) => s.id === form.serverId)) form.serverId = ''
 })
 const server = computed(() => servers.value.find((s) => s.id === form.serverId))
-const blockedBy = (s: {online: boolean; appNotReady: string | null; appNotReadyShort: string | null}) =>
-  s.appNotReadyShort ?? (s.appNotReady ? 'not ready' : s.online ? null : 'offline')
+const blockedBy = (s: {online: boolean; notReady: string | null; notReadyShort: string | null}) =>
+  s.notReadyShort ?? (s.notReady ? 'not ready' : s.online ? null : 'offline')
 const chosen = computed(() => components.value.filter((c) => c.deployable && picked[c.key]?.on).map((c) => ({key: c.key, version: picked[c.key]!.version})))
 const needsDb = computed(() => components.value.some((c) => c.needsDatabase && picked[c.key]?.on))
 const missingRequired = computed(() => components.value.filter((c) => c.required && !picked[c.key]?.on).map((c) => c.name))

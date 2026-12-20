@@ -1,5 +1,4 @@
 import type {CommandArgs} from '@deployer/shared'
-import {vecAppId} from '../apps.ts'
 import {z} from 'zod'
 import {randomBytes} from 'node:crypto'
 import {declaredSettings, isRequired} from '../deploy/manifest.ts'
@@ -25,9 +24,7 @@ import {
   componentAction,
   databaseNameFor,
   deployComponent,
-  initialSettings,
   loadDeployment,
-  provision,
   deploySummary,
   removeComponent,
   removeDeployment,
@@ -58,10 +55,8 @@ async function assertHostnamesFit(hosts: string[], opts: Parameters<typeof hostn
 import {compareVersions} from '../agent/release.ts'
 import {VIRTUAL_DIRS_AGENT_SINCE, VirtualDirs, applyVirtualDirs, virtualDirsProblem} from '../deploy/virtualDirs.ts'
 
-/** VEC's components the dashboard can deploy (each also needs an image). Other apps' components all can. */
-const DEPLOYABLE = new Set(['backend', 'admin', 'inventory-assistant'])
-const deployable = (c: {key: string; image: string | null; appId: string}, vecId: string) =>
-  !!c.image && (c.appId !== vecId || DEPLOYABLE.has(c.key))
+/** A component the dashboard can deploy: one with an image. */
+const deployable = (c: {image: string | null}) => !!c.image
 
 type Ctx = {user: {id: string; email: string; label: string}; ip: string}
 
@@ -83,7 +78,7 @@ function containersFor(inventory: typeof schema.servers.$inferSelect.inventory, 
 
 async function startDeploy(ctx: Ctx, deploymentId: string, component: string, version: string, rollback = false) {
   const d = await deploymentOrThrow(deploymentId)
-  const notReady = serverNotReady(d.server, d.deployment.appId !== (await vecAppId()))
+  const notReady = serverNotReady(d.server)
   if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
   const r = await startJob(
     {
@@ -112,7 +107,6 @@ export const deploymentsRouter = router({
       .select({serverId: schema.deployments.serverId})
       .from(schema.deployments)
       .where(inArray(schema.deployments.status, ['provisioning', 'healthy', 'degraded', 'deploying', 'failed', 'stopped']))
-    const vecId = await vecAppId()
     const apps = await db.select().from(schema.apps).orderBy(schema.apps.sort, schema.apps.name)
     const clients = await db
       .select({codename: schema.clients.codename, displayName: schema.clients.displayName, appId: schema.deployments.appId})
@@ -120,7 +114,7 @@ export const deploymentsRouter = router({
       .leftJoin(schema.deployments, eq(schema.deployments.clientId, schema.clients.id))
       .orderBy(schema.clients.displayName)
     return {
-      apps: apps.map((a) => ({id: a.id, key: a.key, name: a.name, vec: a.id === vecId, settings: a.manifest?.settings ?? []})),
+      apps: apps.map((a) => ({id: a.id, key: a.key, name: a.name, settings: a.manifest?.settings ?? []})),
       /** Existing clients, with the apps each already has (another app can be added to one). */
       clients: Object.values(
         clients.reduce<Record<string, {codename: string; displayName: string; apps: string[]}>>((acc, c) => {
@@ -142,9 +136,6 @@ export const deploymentsRouter = router({
         deployments: deployments.filter((d) => d.serverId === s.id).length,
         notReady: serverNotReady(s),
         notReadyShort: serverReadiness(s)?.short ?? null,
-        /** The same for another app than VEC (no Meilisearch needed). */
-        appNotReady: serverNotReady(s, true),
-        appNotReadyShort: serverReadiness(s, true)?.short ?? null,
       })),
       clusters,
       components: components.map((c) => ({
@@ -155,7 +146,7 @@ export const deploymentsRouter = router({
         defaultPrefix: c.defaultPrefix,
         required: c.required,
         needsDatabase: c.needsDatabase,
-        deployable: deployable(c, vecId),
+        deployable: deployable(c),
       })),
     }
   }),
@@ -239,7 +230,7 @@ export const deploymentsRouter = router({
       : []
     return rows.map(({inventory, ...r}) => {
       const own = comps.filter((c) => c.deploymentId === r.id)
-      return {...r, vec: r.appKey === schema.VEC_APP_KEY, components: own, containers: containersFor(inventory, r.codename, own.map((c) => c.key))}
+      return {...r, components: own, containers: containersFor(inventory, r.codename, own.map((c) => c.key))}
     })
   }),
 
@@ -274,11 +265,10 @@ export const deploymentsRouter = router({
       .innerJoin(schema.apps, eq(schema.apps.id, schema.deployments.appId))
       .where(eq(schema.clients.codename, input.codename))
       .orderBy(schema.apps.sort, schema.apps.name)
-    // Without an app: VEC, or the client's only app when it has no VEC deployment.
-    const row = input.app ? rows.find((r) => r.appKey === input.app) : (rows.find((r) => r.appKey === schema.VEC_APP_KEY) ?? rows[0])
+    // Without an app: the deployment's only (or first) app.
+    const row = input.app ? rows.find((r) => r.appKey === input.app) : rows[0]
     if (!row) throw new TRPCError({code: 'NOT_FOUND'})
     const d = await deploymentOrThrow(row.id)
-    const vecId = await vecAppId()
     const [cluster] = d.deployment.dbClusterId
       ? await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, d.deployment.dbClusterId))
       : []
@@ -291,7 +281,7 @@ export const deploymentsRouter = router({
       createdAt: d.deployment.createdAt,
       databaseName: d.deployment.databaseName,
       clusterName: cluster?.name ?? null,
-      app: {key: row.appKey, name: row.appName, vec: row.appKey === schema.VEC_APP_KEY},
+      app: {key: row.appKey, name: row.appName},
       /** The client's deployments of each app, for switching between them. */
       apps: rows.map((r) => ({key: r.appKey, name: r.appName})),
       client: d.client,
@@ -301,7 +291,7 @@ export const deploymentsRouter = router({
         publicIp: d.server.publicIp,
         kind: d.server.kind,
         online: isConnected(d.server.id),
-        notReady: serverNotReady(d.server, d.deployment.appId !== vecId),
+        notReady: serverNotReady(d.server),
       },
       /** The database is the machine's own Postgres (a client in containers on a local server): local backups. */
       localDatabase: d.server.kind === 'local' && !d.deployment.dbClusterId && !!d.deployment.databaseName,
@@ -310,7 +300,8 @@ export const deploymentsRouter = router({
         name: c.component.name,
         kind: c.component.kind,
         required: c.component.required,
-        deployable: deployable(c.component, vecId),
+        needsDatabase: c.component.needsDatabase,
+        deployable: deployable(c.component),
         version: c.link.version,
         previousVersion: c.link.previousVersion,
         deployedAt: c.link.deployedAt,
@@ -322,55 +313,50 @@ export const deploymentsRouter = router({
       containers: containersFor(d.server.inventory, d.client.codename, d.components.map((c) => c.component.key)),
       /** Components of the same app the dashboard could add to this deployment. */
       addable: (await db.select().from(schema.components).where(eq(schema.components.appId, d.deployment.appId)).orderBy(schema.components.sort))
-        .filter((c) => deployable(c, vecId) && !d.components.some((x) => x.component.id === c.id))
+        .filter((c) => deployable(c) && !d.components.some((x) => x.component.id === c.id))
         .map((c) => ({key: c.key, name: c.name, kind: c.kind, defaultPrefix: c.defaultPrefix})),
     }
   }),
 
   /**
-   * Health of a deployment, fetched from its public addresses: the API's /healthz, and each frontend's
-   * /version.json (which says which build the browser actually gets).
+   * Health of a deployment, fetched from its public addresses: each live component's health path on its first
+   * hostname. A JSON answer's `version` (or a plain-text one) is shown as the version the address really serves.
    */
   health: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
     const d = await deploymentOrThrow(input.id)
-    const get = async (url: string) => {
-      try {
-        const res = await fetch(url, {signal: AbortSignal.timeout(8000), headers: {'cache-control': 'no-cache'}})
-        const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
-        return {ok: res.ok, status: res.status, body}
-      } catch (e) {
-        return {ok: false, status: 0, body: null, error: (e as Error).message}
-      }
-    }
-    const live = d.components.filter((c) => c.link.version && c.link.hostnames[0])
-    const api = live.find((c) => c.component.kind === 'api')
-    const [apiHealth, ...frontends] = await Promise.all([
-      api ? get(`https://${api.link.hostnames[0]}/healthz`) : null,
-      ...live
-        .filter((c) => c.component.kind === 'spa')
-        .map(async (c) => {
-          const r = await get(`https://${c.link.hostnames[0]}/version.json`)
-          return {key: c.component.key, ...r, version: typeof r.body?.version === 'string' ? r.body.version : null}
-        }),
-    ])
-    if (!apiHealth && !frontends.length) return null
-    return {
-      ...(apiHealth ?? {ok: false, status: 0, body: null}),
-      api: !!apiHealth,
-      frontends: frontends as {key: string; ok: boolean; status: number; version: string | null; error?: string}[],
-      checkedAt: new Date().toISOString(),
-    }
+    const live = d.components.filter((c) => c.link.version && c.link.hostnames[0] && c.component.healthPath)
+    if (!live.length) return null
+    const components = await Promise.all(
+      live.map(async (c) => {
+        const url = `https://${c.link.hostnames[0]}${c.component.healthPath}`
+        try {
+          const res = await fetch(url, {signal: AbortSignal.timeout(8000), headers: {'cache-control': 'no-cache'}})
+          const text = (await res.text()).slice(0, 2000)
+          let version: string | null = null
+          try {
+            const body = JSON.parse(text) as Record<string, unknown>
+            if (typeof body.version === 'string') version = body.version
+          } catch {
+            if (/^[\w.+-]{1,40}$/.test(text.trim())) version = text.trim()
+          }
+          return {key: c.component.key, name: c.component.name, url, ok: res.ok, status: res.status, version, error: null as string | null}
+        } catch (e) {
+          return {key: c.component.key, name: c.component.name, url, ok: false, status: 0, version: null, error: (e as Error).message}
+        }
+      }),
+    )
+    return {ok: components.every((c) => c.ok), components, checkedAt: new Date().toISOString()}
   }),
 
-  /** Adds a component (e.g. the admin) to a deployment that's already running, and deploys it. */
+  /** Adds a component of the deployment's app to a deployment that's already running, and deploys it. */
   addComponent: protectedProcedure
     .input(z.object({id: z.string().uuid(), component: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)}))
     .mutation(async ({ctx, input}) => {
       const d = await deploymentOrThrow(input.id)
       const [candidate] = await db.select().from(schema.components).where(eq(schema.components.key, input.component))
-      if (!candidate || candidate.appId !== d.deployment.appId || !deployable(candidate, await vecAppId()))
+      if (!candidate || candidate.appId !== d.deployment.appId || !deployable(candidate))
         throw new TRPCError({code: 'BAD_REQUEST', message: `${input.component} can't be deployed to this client from the dashboard`})
-      const notReady = serverNotReady(d.server, d.deployment.appId !== (await vecAppId()))
+      const notReady = serverNotReady(d.server)
       if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
       const existing = d.components.find((c) => c.component.key === input.component)
       if (existing?.link.version)
@@ -380,10 +366,8 @@ export const deploymentsRouter = router({
         if (!comp?.image) throw new TRPCError({code: 'BAD_REQUEST', message: `${input.component} has no image`})
         const [zone] = await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base'))
         if (!zone) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set a base DNS zone in Settings first'})
-        const vec = d.deployment.appId === (await vecAppId())
         let hostnames: string[] = []
-        if (comp.kind !== 'worker' && vec) hostnames = [`${comp.defaultPrefix}.${d.client.codename}.${zone.domain}`]
-        else if (comp.kind !== 'worker') {
+        if (comp.kind !== 'worker') {
           const main = d.deployment.mainName ?? d.client.codename
           const taken = d.components.some((c) => c.link.hostnames.length > 0)
           const label = appLabels(main, [comp], taken).get(comp.id)!
@@ -400,15 +384,15 @@ export const deploymentsRouter = router({
       return r
     }),
 
-  /** Takes an optional component (not the backend or the admin) off a client. The caller types its name to confirm. */
+  /** Takes an optional component off a deployment. The caller types its name to confirm. */
   removeComponent: protectedProcedure
     .input(z.object({id: z.string().uuid(), component: z.string(), confirm: z.string()}))
     .mutation(async ({ctx, input}) => {
       const d = await deploymentOrThrow(input.id)
       const c = d.components.find((x) => x.component.key === input.component)
       if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `${input.component} isn't part of this client`})
-      if (c.component.required || c.component.kind !== 'spa')
-        throw new TRPCError({code: 'BAD_REQUEST', message: `${c.component.name} is required; it can only go with the whole client`})
+      if (c.component.required)
+        throw new TRPCError({code: 'BAD_REQUEST', message: `${c.component.name} is required; it can only go with the whole deployment`})
       if (input.confirm !== c.component.key) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${c.component.key} to confirm`})
       if (compareVersions(d.server.agentVersion ?? '0', REMOVE_COMPONENT_SINCE) < 0)
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Removing a component needs agent ${REMOVE_COMPONENT_SINCE} or later on ${d.server.name}. Update it first.`})
@@ -492,21 +476,19 @@ export const deploymentsRouter = router({
     .mutation(async ({ctx, input}) => {
       const managed = input.settings.find((s) => MANAGED_KEYS.has(s.key) || /^DB2_/.test(s.key) || s.key === 'DATABASE_URL')
       if (managed) throw new TRPCError({code: 'BAD_REQUEST', message: `${managed.key} is set by the dashboard`})
-      const vecId = await vecAppId()
-      if (input.appId === vecId) throw new TRPCError({code: 'BAD_REQUEST', message: 'New VEC clients are created with the VEC form'})
       const [app] = await db.select().from(schema.apps).where(eq(schema.apps.id, input.appId))
       if (!app) throw new TRPCError({code: 'NOT_FOUND', message: 'App not found'})
       const appComponents = await db.select().from(schema.components).where(eq(schema.components.appId, app.id))
       const chosen = input.components.map((c) => {
         const comp = appComponents.find((x) => x.key === c.key)
-        if (!comp || !deployable(comp, vecId)) throw new TRPCError({code: 'BAD_REQUEST', message: `${c.key} isn't a deployable component of ${app.name}`})
+        if (!comp || !deployable(comp)) throw new TRPCError({code: 'BAD_REQUEST', message: `${c.key} isn't a deployable component of ${app.name}`})
         return {comp, version: c.version}
       })
       for (const req of appComponents.filter((c) => c.required))
         if (!chosen.some((c) => c.comp.id === req.id)) throw new TRPCError({code: 'BAD_REQUEST', message: `${req.name} is required`})
       const [server] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId))
       if (!server) throw new TRPCError({code: 'NOT_FOUND', message: 'Server not found'})
-      const notReady = serverNotReady(server, true)
+      const notReady = serverNotReady(server)
       if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
       if (!isConnected(server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${server.name}'s agent isn't connected`})
       if (compareVersions(server.agentVersion ?? '0', APP_AGENT_SINCE) < 0)
@@ -599,14 +581,11 @@ export const deploymentsRouter = router({
     .input(z.object({id: z.string().uuid(), versions: z.record(z.string(), z.string())}))
     .mutation(async ({ctx, input}) => {
       const d = await deploymentOrThrow(input.id)
-      const notReady = serverNotReady(d.server, d.deployment.appId !== (await vecAppId()))
+      const notReady = serverNotReady(d.server)
       if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
       const r = await startJob(
         {serverId: d.server.id, deploymentId: input.id, kind: 'provision', args: {}, requestedBy: ctx.user.label},
-        async (job) =>
-          d.deployment.appId === (await vecAppId())
-            ? provision(job, input.id, input.versions, ctx.user.label)
-            : provisionApp(job, input.id, input.versions, ctx.user.label),
+        (job) => provisionApp(job, input.id, input.versions, ctx.user.label),
       )
       await audit(ctx.user, 'deployment.reprovision', `deployment:${input.id}`, {versions: input.versions, task: r.taskId}, ctx.ip)
       return r
@@ -630,7 +609,7 @@ export const deploymentsRouter = router({
     .mutation(async ({ctx, input}) => {
       if (input.components.length === 1) return startDeploy(ctx, input.id, input.components[0]!.component, input.components[0]!.version)
       const d = await deploymentOrThrow(input.id)
-      const notReady = serverNotReady(d.server, d.deployment.appId !== (await vecAppId()))
+      const notReady = serverNotReady(d.server)
       if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
       const wanted = new Map(input.components.map((c) => [c.component, c.version]))
       if (wanted.size !== input.components.length) throw new TRPCError({code: 'BAD_REQUEST', message: 'A component is listed twice'})
@@ -854,14 +833,6 @@ export const deploymentsRouter = router({
       const d = await deploymentOrThrow(input.id)
       if (input.confirm !== d.client.codename)
         throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
-      if (d.deployment.appId === (await vecAppId())) {
-        const others = await db
-          .select({id: schema.deployments.id})
-          .from(schema.deployments)
-          .where(and(eq(schema.deployments.clientId, d.client.id), ne(schema.deployments.id, input.id)))
-        if (others.length)
-          throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${d.client.codename} also has other apps deployed; remove those first (switch to them at the top of the page)`})
-      }
       if (d.deployment.databaseName && !(await backupTarget()))
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
@@ -897,10 +868,7 @@ export const deploymentsRouter = router({
    */
   settings: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
     const own = await db.select().from(schema.deploymentSettings).where(eq(schema.deploymentSettings.deploymentId, input.id))
-    // Another app's deployment gets only its own values: VEC's shared settings and defaults aren't passed to it.
-    const [dep] = await db.select({appId: schema.deployments.appId}).from(schema.deployments).where(eq(schema.deployments.id, input.id))
-    const isVec = dep?.appId === (await vecAppId())
-    const shared = isVec ? await db.select().from(schema.sharedSettings).where(eq(schema.sharedSettings.scope, 'env')) : []
+    const shared: (typeof schema.sharedSettings.$inferSelect)[] = []
     const rows = [
       ...own.map((r) => ({key: r.key, source: 'deployment' as const, secret: r.secret, managed: MANAGED_KEYS.has(r.key), valueEnc: r.valueEnc, updatedAt: r.updatedAt, updatedBy: r.updatedBy})),
       ...shared

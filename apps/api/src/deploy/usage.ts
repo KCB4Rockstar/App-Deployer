@@ -175,49 +175,6 @@ export async function serverClients(server: Server): Promise<ServerClientRow[]> 
     })
   }
 
-  // pm2 apps: their database from their .env (as the agent found it), sized on the cluster with that host, or by the
-  // agent when it's the machine's own Postgres.
-  const migrations = await db
-    .select({pm2Name: schema.migrations.pm2Name, deploymentId: schema.migrations.deploymentId, stage: schema.migrations.stage})
-    .from(schema.migrations)
-    .where(eq(schema.migrations.sourceServerId, server.id))
-  const migratedIds = migrations.map((m) => m.deploymentId)
-  const migratedClients = migratedIds.length
-    ? await db
-        .select({id: schema.deployments.id, codename: schema.clients.codename})
-        .from(schema.deployments)
-        .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
-        .where(inArray(schema.deployments.id, migratedIds))
-    : []
-  const clusters = await db.select({id: schema.dbClusters.id, host: schema.dbClusters.host}).from(schema.dbClusters)
-  for (const p of inv?.pm2 ?? []) {
-    if (/^meil/i.test(p.name) || p.port === 7700 || /[\\/]pm2[\\/]lib[\\/]API[\\/]Serve\.js$/.test(p.script ?? '')) continue
-    const dbInfo = inv?.databases?.find((d) => d.pm2Names.includes(p.name))
-    let databaseBytes: number | null = null
-    let clusterId: string | null = null
-    if (dbInfo?.onMachine) databaseBytes = dbInfo.sizeBytes
-    else if (dbInfo) {
-      const cluster = clusters.find((c) => c.host === dbInfo.host)
-      clusterId = cluster?.id ?? null
-      if (cluster) databaseBytes = await databaseSize(server, cluster.id, dbInfo.database)
-    }
-    const m = migrations.find((x) => x.pm2Name === p.name)
-    const codename = m ? (migratedClients.find((c) => c.id === m.deploymentId)?.codename ?? null) : null
-    rows.push({
-      codename,
-      displayName: p.name,
-      kind: 'pm2',
-      pm2Name: p.name,
-      windows: !!p.windows,
-      clusterId,
-      localDatabase: !!dbInfo?.onMachine,
-      status: m?.stage === 'live' ? `${p.status} · moved to containers` : p.status,
-      memoryBytes: p.status === 'online' ? p.memoryBytes : 0,
-      diskBytes: inv?.usage ? (inv.usage.pm2[p.name] ?? null) : null,
-      databaseBytes,
-      note: p.windows && inv?.usage ? "Windows apps' folders aren't measured" : null,
-    })
-  }
   return rows
 }
 
@@ -345,25 +302,3 @@ export async function newClientChecks(server: Server, clusterId: string | null) 
   })
 }
 
-/**
- * What staging a migration needs on its new server: a backend like the pm2 one (both run until the switch), its files,
- * and a copy of the live database beside it.
- */
-export async function migrationChecks(migrationId: string) {
-  const [m] = await db.select().from(schema.migrations).where(eq(schema.migrations.id, migrationId))
-  if (!m) return []
-  const [d] = await db.select().from(schema.deployments).where(eq(schema.deployments.id, m.deploymentId))
-  const [target] = d?.serverId ? await db.select().from(schema.servers).where(eq(schema.servers.id, d.serverId)) : []
-  const [source] = m.sourceServerId ? await db.select().from(schema.servers).where(eq(schema.servers.id, m.sourceServerId)) : []
-  if (!d || !target) return []
-  const app = source?.inventory?.pm2.find((p) => p.name === m.pm2Name)
-  const files = source?.inventory?.usage?.pm2[m.pm2Name] ?? 0
-  const live = (await databaseSize(source ?? target, d.dbClusterId, m.liveDatabase)) ?? 0
-  return capacityChecks(target, d.dbClusterId, {
-    memoryBytes: Math.max(app?.memoryBytes ?? 0, await typicalBackendMemory()),
-    diskBytes: imageBytes(target) + files,
-    databaseBytes: live,
-    connections: await poolSize(),
-    what: `${m.pm2Name}'s staging`,
-  })
-}

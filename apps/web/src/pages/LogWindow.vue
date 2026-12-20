@@ -8,7 +8,7 @@ import {trpc, errorMessage} from '@/lib/trpc'
 
 const route = useRoute()
 const q = route.query as Record<string, string | undefined>
-const target = q.d && q.c ? {deploymentId: q.d, component: q.c} : q.s && q.p ? {serverId: q.s, pm2Name: q.p} : null
+const target = q.d && q.c ? {deploymentId: q.d, component: q.c} : null
 
 const MAX_LINES = 5000
 type Line = {id: number; s: 'out' | 'err' | 'note'; ts?: string; t: string}

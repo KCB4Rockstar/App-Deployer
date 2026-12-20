@@ -21,26 +21,24 @@ import (
 	"time"
 )
 
-// A staging copy of a local client's database, for moving the client from pm2 to containers on the same machine:
-// <db>_staging on the machine's own Postgres, a full copy (owners and grants as they are), which the new backend is
-// tested against while the pm2 app keeps using the real one. Only a database named <db>_staging is ever created or
-// dropped here, and only next to the database the pm2 app's .env names.
+// A staging copy of a local deployment's database: <db>_staging on the machine's own Postgres, a full copy (owners
+// and grants as they are), to test against while the app keeps using the real one. Only a database named
+// <db>_staging is ever created or dropped here, and only next to the database the deployment's settings name.
 //
 // It runs as the postgres user through Postgres's local socket (Ubuntu's default "peer" sign-in), so no password is
 // handled: creating and dropping databases needs more than the app's own login usually has.
 
 //
 // Restoring a local backup (from 0.14.0) works the same way as on the cloud servers: the dump goes into an empty
-// <db>_restoring while the pm2 app keeps using the real one; once that has fully worked the control plane stops the
+// <db>_restoring while the app keeps using the real one; once that has fully worked the control plane stops the
 // app, "swap" renames the real database to <db>_before_restore and the copy into its place, and "cleanup" drops
 // what's left once the app is back.
 
 type localDatabaseSpec struct {
 	Action string `json:"action"` // clone | drop (staging) | restore | swap | cleanup (restores)
-	// Where the database's settings are: a pm2 app's .env, or a deployment's env file (code + component).
+	// The deployment whose env file names the database. (The pm2Name the dashboard sends is ignored from 0.39.0.)
 	Code      string `json:"code,omitempty"`
 	Component string `json:"component,omitempty"`
-	Pm2Name   string `json:"pm2Name"`
 	Database  string `json:"database"`
 	// restore: one of the agent's own dumps of this database (a file name in its backup folder), or an off-site copy.
 	File string `json:"file,omitempty"`
@@ -67,7 +65,7 @@ func excludeArgs(tables []string) ([]string, error) {
 }
 
 // copyJobs is how many tables pg_dump and pg_restore work on at once: the machine's processors, up to 4, so the
-// pm2 app keeps some.
+// apps keep some.
 func copyJobs() int {
 	n := runtime.NumCPU()
 	if n > 4 {
@@ -102,10 +100,10 @@ func localDatabase(ctx context.Context, s localDatabaseSpec, out io.Writer) erro
 			return fmt.Errorf("the database name %s is too long to keep a copy of it alongside", s.Database)
 		}
 	}
-	// On Linux, copies and restores use Postgres's superuser through the local socket. Windows' Postgres (pm2 for
-	// Windows apps, and the clients moved from them into containers) has no such sign-in: there the app's own login
-	// does it, through Windows' own programs, and only staging copies are made (restores aren't done there yet).
-	c, from, err := connFor(ctx, s.Pm2Name, s.Code, s.Component, true)
+	// On Linux, copies and restores use Postgres's superuser through the local socket. Windows' own Postgres (under
+	// WSL) has no such sign-in: there the app's own login does it, through Windows' own programs, and only staging
+	// copies are made (restores aren't done there yet).
+	c, from, err := connFor(s.Code, s.Component)
 	if err != nil {
 		return err
 	}
@@ -570,7 +568,6 @@ func lastLines(s string, n int) string {
 // ---- table sizes, for choosing what a light staging copy leaves out (from 0.18.0)
 
 type tableSizesSpec struct {
-	Pm2Name   string `json:"pm2Name"`
 	Code      string `json:"code,omitempty"`
 	Component string `json:"component,omitempty"`
 	Database  string `json:"database"`
@@ -589,7 +586,7 @@ func readTableSizes(ctx context.Context, s tableSizesSpec) (map[string]string, e
 	if !reDBName.MatchString(s.Database) {
 		return nil, errors.New("bad database name")
 	}
-	c, from, err := connFor(ctx, s.Pm2Name, s.Code, s.Component, true)
+	c, from, err := connFor(s.Code, s.Component)
 	if err != nil {
 		return nil, err
 	}

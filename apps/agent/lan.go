@@ -27,9 +27,8 @@ import (
 // depend on the internet.
 //
 // The nginx sites that listened on those ports are taken out of sites-enabled (kept in /opt/deployer/lan, never deleted)
-// and put back when local access is turned off, as at a switch back to pm2. From 0.23.0 the same goes for a pm2 app
-// that serves one of the ports itself (pm2's own static file server for the admin, as on Windows machines without
-// nginx): it's stopped, and started again when local access is turned off or the takeover fails.
+// and put back when local access is turned off. (0.23.0 to 0.38.0 also stopped pm2 apps serving one of the ports;
+// that went with the rest of pm2 in 0.39.0.)
 
 const lanDir = "/opt/deployer/lan"
 
@@ -38,7 +37,7 @@ type lanAccessSpec struct {
 	Action string `json:"action"` // enable | disable
 	// From 0.31.0: the name its state is kept under, for another app's deployment of the client (<code>.<app>), so it
 	// doesn't replace the client's VEC ports. Empty: the code.
-	Key    string `json:"key"`
+	Key string `json:"key"`
 	// component key -> port on the machine's network, e.g. {"admin": 1000, "api": 3015}.
 	Ports map[string]int `json:"ports"`
 	// config.json the admin gets when it's opened on the local network: the backend's local addresses.
@@ -49,16 +48,6 @@ type lanState struct {
 	Ports      map[string]int    `json:"ports"`
 	SiteConfig map[string]string `json:"siteConfig"`
 	Nginx      []keptSite        `json:"nginx"`
-	// pm2 apps stopped so Caddy could have their ports (from 0.23.0).
-	Pm2 []keptPm2 `json:"pm2,omitempty"`
-}
-
-// keptPm2 is a pm2 app (Linux pm2, or pm2 for Windows under WSL) stopped because it listened on a port local access
-// took.
-type keptPm2 struct {
-	Name    string `json:"name"`
-	Port    int    `json:"port"`
-	Windows bool   `json:"windows,omitempty"`
 }
 
 // keptSite is an nginx site taken out of sites-enabled so Caddy could have its port.
@@ -71,7 +60,7 @@ type keptSite struct {
 // Ports local access may never take: SSH, and what the agent's own services use on a local machine.
 func lanPortAllowed(p int) bool {
 	switch {
-	case p < 1 || p > 65535, p == 22, p == localCaddyPort, p == localMeiliPort, p == 7700, p == frpcAdminPort:
+	case p < 1 || p > 65535, p == 22, p == localCaddyPort, p == frpcAdminPort:
 		return false
 	case p >= localPortFirst && p <= localPortLast, p >= internalPortFirst && p <= internalPortLast:
 		return false
@@ -179,7 +168,6 @@ func lanEnable(ctx context.Context, s lanAccessSpec, out io.Writer) error {
 	state := &lanState{Ports: s.Ports, SiteConfig: s.SiteConfig}
 	if prev != nil {
 		state.Nginx = prev.Nginx
-		state.Pm2 = prev.Pm2
 	}
 	// Ports another client's local access already has.
 	if others, _ := filepath.Glob(filepath.Join(lanDir, "*.json")); len(others) > 0 {
@@ -215,7 +203,6 @@ func lanEnable(ctx context.Context, s lanAccessSpec, out io.Writer) error {
 		return err
 	}
 	state.Nginx = append(state.Nginx, taken...)
-	var stopped []keptPm2
 	undo := func() {
 		for _, p := range s.Ports {
 			if prev == nil || !containsPort(prev.Ports, p) {
@@ -225,18 +212,9 @@ func lanEnable(ctx context.Context, s lanAccessSpec, out io.Writer) error {
 		if len(taken) > 0 {
 			restoreNginxSites(context.Background(), taken, out)
 		}
-		startKeptPm2(context.Background(), stopped, out)
 	}
 
-	// 1b. pm2 apps that serve one of these ports themselves (pm2's static file server for the admin) are stopped.
-	stopped, err = stopPm2OnPorts(ctx, s.Ports, out)
-	if err != nil {
-		undo()
-		return err
-	}
-	state.Pm2 = append(state.Pm2, stopped...)
-
-	// 2. Each port has to be free (pm2's backend is stopped before this), unless Caddy already serves it for us.
+	// 2. Each port has to be free, unless Caddy already serves it for us.
 	comps := make([]string, 0, len(s.Ports))
 	for comp := range s.Ports {
 		comps = append(comps, comp)
@@ -309,7 +287,6 @@ func lanDisable(ctx context.Context, key string, out io.Writer) error {
 			return err
 		}
 	}
-	startKeptPm2(ctx, state.Pm2, out)
 	if err := os.Remove(lanStatePath(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -418,45 +395,6 @@ func putLanServer(ctx context.Context, code, component string, port int, state *
 		return fmt.Errorf("caddy couldn't listen on port %d (%d): %s%s", port, status, strings.TrimSpace(string(b)), portHolders(port))
 	}
 	return nil
-}
-
-// stopPm2OnPorts stops the online pm2 apps (Linux pm2, and pm2 for Windows under WSL) that listen on any of the ports,
-// with pm2 save so they stay stopped after a restart, and returns them so they can be started again. Apps Caddy
-// already serves the port for are left alone (a second enable).
-func stopPm2OnPorts(ctx context.Context, ports map[string]int, out io.Writer) ([]keptPm2, error) {
-	want := map[int]bool{}
-	for _, p := range ports {
-		if !lanServerExists(ctx, p) {
-			want[p] = true
-		}
-	}
-	if len(want) == 0 {
-		return nil, nil
-	}
-	procs, _ := collectPm2(ctx)
-	var stopped []keptPm2
-	for _, p := range procs {
-		if p.Port == nil || !want[*p.Port] || p.Status != "online" {
-			continue
-		}
-		fmt.Fprintf(out, "pm2 app %s listens on port %d; stopping it so Caddy can take the port\n", p.Name, *p.Port)
-		if err := pm2Action(ctx, pm2ActionSpec{Pm2Name: p.Name, Action: "stop"}, out); err != nil {
-			startKeptPm2(context.Background(), stopped, out)
-			return nil, err
-		}
-		stopped = append(stopped, keptPm2{Name: p.Name, Port: *p.Port, Windows: p.Windows})
-	}
-	return stopped, nil
-}
-
-// startKeptPm2 starts the pm2 apps local access stopped, after Caddy has let go of their ports. A failure is reported
-// and the rest are still started.
-func startKeptPm2(ctx context.Context, apps []keptPm2, out io.Writer) {
-	for _, a := range apps {
-		if err := pm2Action(ctx, pm2ActionSpec{Pm2Name: a.Name, Action: "start"}, out); err != nil {
-			fmt.Fprintf(out, "! Couldn't start pm2 app %s again (port %d): %v\n", a.Name, a.Port, err)
-		}
-	}
 }
 
 // spaRootOf is a static frontend's release folder (as Caddy sees it), or "" for a backend's route.

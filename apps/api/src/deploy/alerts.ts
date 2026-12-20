@@ -284,8 +284,8 @@ Closed: the server was removed from the dashboard.`}).where(eq(schema.alerts.id,
   }
 }
 
-/** What's asked for to see that a component answers: its health path, VEC's backend's /healthz, or the page. */
-const checkPath = (t: {kind: string; healthPath: string | null}) => t.healthPath ?? (t.kind === 'api' ? '/healthz' : '/')
+/** What's asked for to see that a component answers: its health path, or the page. */
+const checkPath = (t: {kind: string; healthPath: string | null}) => t.healthPath ?? '/'
 
 async function checkClients(c: AlertConfig) {
   const rows = await db

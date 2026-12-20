@@ -4,17 +4,15 @@ import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
-import {vecAppId} from '../apps.ts'
 import {createRelease, githubToken, imageBuilds, nextVersion, releaseBase, repoRelease, type RepoRelease} from '../deploy/releases.ts'
 
 const Version = z.string().regex(/^\d+\.\d+\.\d+$/, 'A version like 1.2.3')
 let cache: {at: number; value: RepoRelease[]} | null = null
 const CACHE_MS = 60_000
 
-/** The components whose repos have releases here: the deployable apps' (not VEC's), one per repo. */
+/** The components whose repos have releases here: the deployable apps', one per repo. */
 async function releasable() {
-  const vecId = await vecAppId()
-  const comps = await db.select().from(schema.components).where(ne(schema.components.appId, vecId)).orderBy(asc(schema.components.sort))
+  const comps = await db.select().from(schema.components).orderBy(asc(schema.components.sort))
   return comps.filter((c, i) => comps.findIndex((o) => o.repo.toLowerCase() === c.repo.toLowerCase()) === i)
 }
 
@@ -41,7 +39,6 @@ const ReleaseInput = z.object({
   head: z.string().regex(/^[0-9a-f]{7,40}$/),
   title: z.string().trim().min(3).max(120),
   notes: z.string().max(20_000),
-  requiresBackend: Version.nullable(),
 })
 type ReleaseInput = z.infer<typeof ReleaseInput>
 type Ctx = {user: Parameters<typeof audit>[0] & {label: string}; ip: string | undefined}
@@ -61,7 +58,6 @@ async function makeRelease(ctx: Ctx, input: ReleaseInput) {
         throw new TRPCError({code: 'CONFLICT', message: `This would be ${version}, not ${input.version}: the repo changed meanwhile. Reload and check again.`})
 
       const lines = [input.notes.trim()]
-      if (c.kind === 'spa' && input.requiresBackend) lines.push(`**Requires:** vec-core-backend ${input.requiresBackend} or later.`)
       if (r.commits.length) lines.push(`### Commits since v${r.latest}\n` + r.commits.map((x) => `- ${x.message} (${x.sha})`).join('\n'))
       const notes = lines.filter(Boolean).join('\n\n')
       try {

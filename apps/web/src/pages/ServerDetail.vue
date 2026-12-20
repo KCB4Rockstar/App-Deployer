@@ -98,18 +98,18 @@ const remove = useMutation({
   },
 })
 
-/** Local servers don't get Caddy or the shared Meilisearch yet: they're reached through the tunnel, not ports 80/443. */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
+/** Local servers get their own Caddy behind the tunnel, not the cloud one on ports 80/443. */
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'wsl-mirrored', 'postgres-local'])
 const setupChecks = computed((): SetupCheck[] | undefined => {
   const all = inv.value?.setup
   if (!all) return all
-  // VEC's print service (libraries for pm2 backends) isn't needed here; older agents still report it.
-  const withPrint = all.filter((c) => c.step !== 'print')
-  // The local-machine steps are reported everywhere, but a cloud server has its own Caddy and Meilisearch.
-  if (s.value?.kind !== 'local') return withPrint.filter((c) => !['caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'].includes(c.step))
-  const checks = withPrint.filter((c) => LOCAL_STEPS.has(c.step))
+  // VEC's steps (print libraries, Meilisearch) that agents before 0.39.0 still report aren't shown.
+  const current = all.filter((c) => !['print', 'meilisearch', 'meilisearch-local'].includes(c.step as string))
+  // The local-machine steps are reported everywhere, but a cloud server has its own Caddy.
+  if (s.value?.kind !== 'local') return current.filter((c) => !['caddy-local', 'wsl-mirrored', 'postgres-local'].includes(c.step))
+  const checks = current.filter((c) => LOCAL_STEPS.has(c.step))
   // Agents before 0.13.0 don't know the steps containers on a local machine need; show them waiting for the update.
-  for (const step of ['caddy-local', 'meilisearch-local'] as const) {
+  for (const step of ['caddy-local'] as const) {
     if (!checks.some((c) => c.step === step)) checks.push({step, state: 'blocked', detail: 'Needs agent 0.13.0 or later. Update the agent first.'})
   }
   if (!checks.some((c) => c.step === 'postgres-local'))
@@ -119,12 +119,6 @@ const setupChecks = computed((): SetupCheck[] | undefined => {
   return checks
 })
 
-/** pm2 apps or nginx sites (besides the default) left on the server: what the cleanup card is for. */
-const hasLegacy = computed(() => !!inv.value?.pm2.length || !!inv.value?.nginx.some((x) => !x.file.endsWith('/default')))
-const sortedPm2 = computed(() => [...(inv.value?.pm2 ?? [])].sort((a, b) => a.name.localeCompare(b.name)))
-const sortedSites = computed(() =>
-  [...(inv.value?.nginx ?? [])].sort((a, b) => (a.serverNames[0] ?? '').localeCompare(b.serverNames[0] ?? '')),
-)
 </script>
 
 <template>
@@ -206,9 +200,6 @@ const sortedSites = computed(() =>
       <LocalDatabases :server-id="s.id" :online="s.connected" />
     </div>
 
-    <div v-if="hasLegacy" class="mb-6">
-    </div>
-
     <Card v-if="s.agentStatus !== 'never_connected'" class="mb-6" title="Usage" description="Recorded every 5 minutes while the dashboard runs.">
       <template #actions><RangeSwitch v-model="usageHours" /></template>
       <ServerUsage :server-id="s.id" :name="s.name" :hours="usageHours" />
@@ -245,78 +236,8 @@ const sortedSites = computed(() =>
     <div v-else class="space-y-6">
       <div class="flex flex-wrap gap-2 text-xs">
         <Badge :tone="inv.docker.available ? 'ok' : 'neutral'">Docker {{ inv.docker.available ? inv.docker.version : 'not installed' }}</Badge>
-        <Badge :tone="inv.meilisearch.running ? 'ok' : 'warn'">Meilisearch {{ inv.meilisearch.running ? inv.meilisearch.version ?? 'running' : 'not running' }}</Badge>
         <Badge>inventory {{ ago(s.inventoryAt) }}</Badge>
       </div>
-
-      <Card title="pm2 processes" :description="`${sortedPm2.length} processes`" flush scroll>
-        <p v-if="inv.pm2Error" class="p-4 text-sm text-warn">Couldn't read pm2: {{ inv.pm2Error }}</p>
-        <table v-else class="w-full text-sm">
-          <thead class="border-b border-border text-left text-xs text-fg-muted">
-            <tr>
-              <th class="px-4 py-2 font-medium">Name</th>
-              <th class="px-4 py-2 font-medium">Status</th>
-              <th class="px-4 py-2 font-medium">Port</th>
-              <th class="px-4 py-2 font-medium">Node</th>
-              <th class="px-4 py-2 text-right font-medium">Memory</th>
-              <th class="px-4 py-2 text-right font-medium">CPU</th>
-              <th class="px-4 py-2 text-right font-medium">Restarts</th>
-              <th class="px-4 py-2 text-right font-medium">Uptime</th>
-              <th class="px-4 py-2 font-medium">Folder</th>
-              <th class="px-4 py-2"></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in sortedPm2" :key="p.pmId" class="border-b border-border last:border-0">
-              <td class="px-4 py-2 font-medium">
-                {{ p.name }}
-              </td>
-              <td class="px-4 py-2 whitespace-nowrap">
-                <Badge :tone="p.status === 'online' ? 'ok' : 'bad'">{{ p.status }}</Badge>
-                <Badge v-if="p.windows" class="ml-1" :title="`Run by pm2 for Windows (${p.user}); the dashboard only reads it`">Windows</Badge>
-              </td>
-              <td class="tabular px-4 py-2 font-mono text-xs">{{ p.port ?? '—' }}</td>
-              <td class="px-4 py-2 font-mono text-xs text-fg-muted">{{ p.nodeVersion ?? '—' }}</td>
-              <td class="tabular px-4 py-2 text-right">{{ bytes(p.memoryBytes) }}</td>
-              <td class="tabular px-4 py-2 text-right">{{ p.cpuPercent }}%</td>
-              <td :class="['tabular px-4 py-2 text-right', p.restarts > 20 && 'text-warn']">{{ p.restarts }}</td>
-              <td class="tabular px-4 py-2 text-right text-fg-muted">{{ duration(p.uptimeSeconds) }}</td>
-              <td class="max-w-64 truncate px-4 py-2 font-mono text-xs text-fg-muted" :title="p.cwd ?? ''">{{ p.cwd ?? '—' }}</td>
-              <td class="px-4 py-1.5 text-right">
-                <Button size="sm" variant="ghost" title="Open the live log in its own window" @click="openLog({serverId: s.id, pm2Name: p.name})"><ScrollText class="size-3.5" />Log</Button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </Card>
-
-      <Card title="nginx sites" :description="`${sortedSites.length} server blocks in sites-enabled`" flush scroll>
-        <p v-if="inv.nginxError" class="p-4 text-sm text-warn">Couldn't read nginx: {{ inv.nginxError }}</p>
-        <table v-else class="w-full text-sm">
-          <thead class="border-b border-border text-left text-xs text-fg-muted">
-            <tr>
-              <th class="px-4 py-2 font-medium">Hostnames</th>
-              <th class="px-4 py-2 font-medium">Serves</th>
-              <th class="px-4 py-2 font-medium">TLS</th>
-              <th class="px-4 py-2 font-medium">File</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(site, i) in sortedSites" :key="i" class="border-b border-border last:border-0">
-              <td class="px-4 py-2">
-                <div v-for="n in site.serverNames" :key="n" class="font-mono text-xs">{{ n }}</div>
-              </td>
-              <td class="px-4 py-2 font-mono text-xs">
-                <span v-if="site.proxyPass">→ {{ site.proxyPass }}</span>
-                <span v-else-if="site.root" class="text-fg-muted">{{ site.root }}</span>
-                <span v-else class="text-fg-muted">redirect / other</span>
-              </td>
-              <td class="px-4 py-2"><Badge :tone="site.ssl ? 'ok' : 'neutral'">{{ site.ssl ? 'yes' : 'no' }}</Badge></td>
-              <td class="px-4 py-2 font-mono text-xs text-fg-muted">{{ site.file }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </Card>
     </div>
 
     <Modal v-model:open="tokenOpen" title="New agent token" description="The previous token no longer works. Reinstall with this command (it updates the agent in place)." wide>
@@ -326,7 +247,7 @@ const sortedSites = computed(() =>
           <button type="button" :class="[osTab, tokenOs === 'windows' ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']" @click="tokenOs = 'windows'">Windows</button>
         </div>
         <template v-if="tokenOs === 'windows'">
-          <p class="mb-2 text-sm">In PowerShell as Administrator on the machine. It keeps the existing <code class="font-mono">vec</code> WSL distro (restarting it for a few seconds) and updates the agent and its token.</p>
+          <p class="mb-2 text-sm">In PowerShell as Administrator on the machine. It keeps the existing WSL distro (restarting it for a few seconds) and updates the agent and its token.</p>
           <CopyBlock :text="newToken.windowsInstallCommand" />
         </template>
         <template v-else>

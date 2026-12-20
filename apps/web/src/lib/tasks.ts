@@ -1,6 +1,6 @@
 import type {CommandArgs} from '@deployer/shared'
 
-const SETUP_LABELS: Record<string, string> = {updates: "Updates don't restart apps", swap: 'Swap file', print: 'Print service libraries', docker: 'Docker', caddy: 'Caddy', meilisearch: 'Meilisearch'}
+const SETUP_LABELS: Record<string, string> = {updates: "Updates don't restart apps", swap: 'Swap file', docker: 'Docker', caddy: 'Caddy', 'caddy-local': 'Caddy (behind the tunnel)', 'postgres-local': 'Postgres for apps', 'wsl-mirrored': "WSL's mirrored networking"}
 
 /** Each kind of task by name, for filters and headings. */
 const KIND_LABELS: Record<string, string> = {
@@ -99,7 +99,7 @@ const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory', 'tunne
 export function taskClient(t: {kind: string; args: CommandArgs | null; client?: string | null}) {
   if (SERVER_KINDS.has(t.kind)) return null
   const a = t.args ?? {}
-  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code ?? a.reportSeeds?.code ?? (a as {domain?: {code: string}}).domain?.code ?? (a as {nightly?: {code: string}}).nightly?.code ?? (a as {move?: {code: string}}).move?.code ?? (a as {localBackup?: {database: string}}).localBackup?.database ?? (a as {localDatabase?: {database: string}}).localDatabase?.database ?? '(removed deployment)'
+  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code  ?? (a as {domain?: {code: string}}).domain?.code ?? (a as {nightly?: {code: string}}).nightly?.code ?? (a as {move?: {code: string}}).move?.code ?? (a as {localBackup?: {database: string}}).localBackup?.database ?? (a as {localDatabase?: {database: string}}).localDatabase?.database ?? '(removed deployment)'
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

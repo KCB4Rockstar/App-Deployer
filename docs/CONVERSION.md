@@ -263,16 +263,27 @@ listed VEC's shared values).
 - [x] The VEC new-client form (`NewClient.vue`, `deployments.create`). The VEC app is hidden on the Apps page while
       nothing of it is deployed.
 - [x] Taking over hand-installed tunnels: removed (step 1 follow-ups). None of my machines have one.
-- [ ] Agent side (with a version bump): `agent/legacy.go` (pm2/nginx inventory and migration commands),
-      `agent/reportseeds.go`, the `print` setup step, `localbackup.go` reading `vec-*` pm2 `.env` files, and the
-      protocol messages for them (`reportSeeds`, migration commands). `backendEvents.ts` / `logparse.ts` still read
-      pm2 logs as well as containers'.
-- [ ] VEC's branches in the deploy engine: `deploy/deployments.ts` (`provision`, the `api` / `spa` kinds, VEC's
-      environment and frontend config, `refreshBackend` / `refreshFrontends`), `vecAppId` checks in the routers,
-      `lan.ts` / `domains.ts` (VEC's admin + backend pair), `ClientDetail.vue`'s VEC-only panels. Nothing of VEC is
-      deployed, so they're dormant; remove them together with the `vec` app row and the `api` / `spa` component kinds.
-- [ ] Schema: drop the tables only the removed features used (`migrations` and its columns, report seed columns) with
-      a Drizzle migration.
+- [x] Agent side (2026-12-19, agent 0.39.0): `legacy.go`, `reportseeds.go`, `servercleanup.go` and the `print`,
+      `meilisearch` and `meilisearch-local` setup steps are gone, with their commands (`readLegacyEnv`, `pm2Action`,
+      `packLegacyFiles`, `copyLegacyFiles`, `serverCleanup`, `reportSeeds`), `DeploySpec.searchIndex` and pm2 log
+      sources. The agent no longer collects pm2, nginx or Meilisearch inventory; local backups find databases only
+      from deployments' settings. Older agents still report the retired setup steps, which the protocol accepts
+      (`RetiredSetupStep`) and the dashboard hides, so they can still be updated. Left for compatibility, always
+      empty from 0.39.0: `Inventory.pm2`, `nginx`, `meilisearch`, `usage.pm2`, `LocalDatabase.pm2Names`, and the
+      `pm2Name` field of local-backup commands (ignored). Left in the agent: taking LAN ports over from nginx sites
+      and counting nginx's access log (my server still runs nginx), Windows-Postgres support, and its handling of
+      the `api` / `spa` kinds in `deploy.go` (no component has them any more).
+- [x] VEC's branches in the deploy engine (2026-12-19): `deployments.ts` keeps only the app path (`provision`,
+      VEC's initial settings, CORS origins, config.json and the backend/frontend refreshes are gone); `vecAppId`,
+      `VEC_APP_KEY` and the `api` / `spa` kinds are gone (migration 0045 deletes VEC's app and components). Moves,
+      database moves, backups before an update and restores now act on the components that use the database
+      (`needsDatabase`) instead of VEC's backend; moves are hidden on the deployment page until tried with an app.
+      Custom domains (cloud servers only) and LAN access no longer pair a frontend with a backend. The deployment
+      page's Health card checks each component's health path (and shows the version it reports); releases suggest
+      a bump from added migrations or source files, without VEC's "requires backend". The server page lost its
+      pm2, nginx and Meilisearch cards, the Servers list its pm2 column.
+- [x] Schema: VEC's `migrations` table and `migration_stage` type dropped (0045). Report seed columns were already
+      gone.
 
 ### 8. Make apps generic
 - [x] Apps come from GitHub (2026-12-19). Each app repo carries a `deployer.json` (components: image, port, health

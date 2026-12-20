@@ -92,7 +92,6 @@ async function tick() {
       .select({deploymentId: schema.backups.deploymentId})
       .from(schema.backups)
       .where(and(eq(schema.backups.reason, 'nightly'), gte(schema.backups.createdAt, due)))
-    const migrating = await db.select({deploymentId: schema.migrations.deploymentId, stage: schema.migrations.stage}).from(schema.migrations)
 
     const startedOn = new Set<string>()
     for (const {deployment: d, server, codename} of rows) {
@@ -100,7 +99,6 @@ async function tick() {
       // A client in containers on a local machine: its database is the machine's own, backed up with the rest of them below.
       if (server.kind === 'local' && !d.dbClusterId) continue
       if (done.some((b) => b.deploymentId === d.id) || tried.get(d.id) === due.getTime()) continue
-      if (migrating.some((m) => m.deploymentId === d.id && m.stage !== 'live')) continue
       if (startedOn.has(server.id) || !isConnected(server.id) || (await serverBusy(server.id))) continue
       if (compareVersions(server.agentVersion ?? '0', BACKUP_AGENT_SINCE) < 0) continue
       tried.set(d.id, due.getTime())

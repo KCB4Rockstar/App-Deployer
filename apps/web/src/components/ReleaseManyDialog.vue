@@ -17,7 +17,7 @@ type Repo = Awaited<ReturnType<typeof trpc.releases.list.query>>['repos'][number
 type Releasable = Extract<Repo, {commits: unknown}>
 
 const open = defineModel<boolean>('open', {required: true})
-const props = defineProps<{repos: Repo[]; backendLatest: string | null}>()
+const props = defineProps<{repos: Repo[]}>()
 const emit = defineEmits<{started: []}>()
 
 const TITLE_MAX = 120
@@ -41,7 +41,7 @@ const releasable = computed(() =>
 
 const step = ref<'pick' | 'forms'>('pick')
 const picked = reactive<Record<string, boolean>>({})
-type Form = {bump: Bump; title: string; notes: string; requires: string; requiresTouched: boolean}
+type Form = {bump: Bump; title: string; notes: string}
 const forms = reactive<Record<string, Form>>({})
 const confirm = ref('')
 
@@ -56,12 +56,6 @@ watch(open, (v) => {
 
 const chosen = computed(() => releasable.value.filter((r) => picked[r.key]))
 const versionOf = (r: Releasable) => next(r.base!, forms[r.key]?.bump ?? 'patch')
-/** The backend's new version when it's released alongside: the front ends need it by default. */
-const newBackend = computed(() => {
-  const b = chosen.value.find((r) => r.key === 'backend')
-  return b && forms[b.key] ? versionOf(b) : null
-})
-
 function toForms() {
   for (const r of chosen.value) {
     if (forms[r.key]) continue
@@ -72,24 +66,10 @@ function toForms() {
       bump: r.suggest?.bump ?? 'patch',
       title: long ? subject.slice(0, TITLE_MAX - 1).replace(/\s+\S*$/, '') + '…' : subject,
       notes: long ? subject : '',
-      requires: '',
-      requiresTouched: false,
     }
   }
   step.value = 'forms'
 }
-// A front end's "needs backend" follows the backend being released with it, until it's typed over.
-watch(
-  [newBackend, () => step.value],
-  () => {
-    for (const r of chosen.value) {
-      const f = forms[r.key]
-      if (f && r.kind === 'spa' && !f.requiresTouched) f.requires = newBackend.value ?? props.backendLatest ?? ''
-    }
-  },
-  {immediate: true},
-)
-
 const titleOk = (f: Form) => f.title.trim().length >= 3 && f.title.trim().length <= TITLE_MAX
 const ready = computed(() => chosen.value.length > 0 && chosen.value.every((r) => forms[r.key] && titleOk(forms[r.key]!)) && confirm.value.trim() === CONFIRM)
 
@@ -98,7 +78,6 @@ const start = useMutation({
     trpc.releases.releaseMany.mutate({
       items: chosen.value.map((r) => {
         const f = forms[r.key]!
-        const req = f.requires.trim()
         return {
           component: r.key,
           bump: f.bump,
@@ -106,7 +85,6 @@ const start = useMutation({
           head: r.commits[0]!.sha,
           title: f.title.trim(),
           notes: f.notes,
-          requiresBackend: r.kind === 'spa' && /^\d+\.\d+\.\d+$/.test(req) ? req : null,
         }
       }),
     }),
@@ -166,13 +144,6 @@ const start = useMutation({
         </Field>
         <Field label="Notes" hint="Optional. Markdown. The commits since the last release are listed under it.">
           <textarea v-model="forms[r.key]!.notes" rows="2" class="w-full rounded-md border border-border bg-panel px-3 py-2 text-sm outline-none focus:border-fg-muted" />
-        </Field>
-        <Field
-          v-if="r.kind === 'spa'"
-          label="Needs vec-core-backend"
-          :hint="newBackend ? `Set to the backend released with it (${newBackend}). Leave empty if any will do.` : 'The oldest backend this front end works with. Leave empty if any will do.'"
-        >
-          <Input :model-value="forms[r.key]!.requires" mono placeholder="0.9.2" @update:model-value="(v) => ((forms[r.key]!.requires = String(v ?? '')), (forms[r.key]!.requiresTouched = true))" />
         </Field>
       </section>
       <p class="text-xs text-fg-muted">

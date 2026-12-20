@@ -4,7 +4,6 @@ import {and, eq, inArray, ne, sql} from 'drizzle-orm'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
-import {vecAppId} from '../apps.ts'
 import {GhcrImage} from '@deployer/shared'
 import {githubToken} from '../deploy/changes.ts'
 import {currentName, forgetRepos, ownRepos, readManifest} from '../deploy/githubRepos.ts'
@@ -43,12 +42,6 @@ const runSettings = {
 const appKey = z
   .string()
   .regex(/^[a-z][a-z0-9-]{1,20}$/, 'lowercase letters, digits and dashes, starting with a letter')
-
-async function checkKind(appId: string, kind: string) {
-  const vec = appId === (await vecAppId())
-  if (vec !== (kind === 'api' || kind === 'spa'))
-    throw new TRPCError({code: 'BAD_REQUEST', message: vec ? "VEC's components are api or spa" : "Another app's components are services or workers"})
-}
 
 /** JSON with object keys sorted (Postgres keeps jsonb keys in its own order). */
 const stableJson = (v: unknown): string =>
@@ -118,10 +111,9 @@ export const componentsRouter = router({
     } catch (e) {
       return {token: true as const, error: (e as Error).message, repos: [], orphans: []}
     }
-    const vecId = await vecAppId()
     const [apps, comps, counts] = await Promise.all([
-      db.select().from(schema.apps).where(ne(schema.apps.id, vecId)),
-      db.select().from(schema.components).where(ne(schema.components.appId, vecId)),
+      db.select().from(schema.apps),
+      db.select().from(schema.components),
       db.select({appId: schema.deployments.appId, n: sql<number>`count(*)::int`}).from(schema.deployments).groupBy(schema.deployments.appId),
     ])
     const byName = new Map(repos.map((r) => [r.repo.toLowerCase(), r.repo]))
@@ -192,7 +184,7 @@ export const componentsRouter = router({
   sync: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const token = await needToken()
     const [a] = await db.select().from(schema.apps).where(eq(schema.apps.id, input.id))
-    if (!a || a.id === (await vecAppId())) throw new TRPCError({code: 'NOT_FOUND'})
+    if (!a) throw new TRPCError({code: 'NOT_FOUND'})
     if (!a.repo) throw new TRPCError({code: 'BAD_REQUEST', message: `${a.name} isn't linked to a GitHub repo yet`})
     const read = await readManifest(token, a.repo)
     if (!read.manifest) throw new TRPCError({code: 'BAD_REQUEST', message: read.error})
@@ -209,7 +201,7 @@ export const componentsRouter = router({
   /** No longer deployable: the app and its components go. Only once no deployment of it is left. */
   disable: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const [a] = await db.select().from(schema.apps).where(eq(schema.apps.id, input.id))
-    if (!a || a.id === (await vecAppId())) throw new TRPCError({code: 'NOT_FOUND'})
+    if (!a) throw new TRPCError({code: 'NOT_FOUND'})
     const [{n}] = (await db.select({n: sql<number>`count(*)::int`}).from(schema.deployments).where(eq(schema.deployments.appId, a.id))) as [{n: number}]
     if (n) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${a.name} still has ${n} deployment${n === 1 ? '' : 's'}. Remove ${n === 1 ? 'it' : 'them'} first.`})
     try {
@@ -237,7 +229,6 @@ export const componentsRouter = router({
     ])
     return apps.map((a) => ({
       ...a,
-      vec: a.key === schema.VEC_APP_KEY,
       deployments: counts.filter((c) => c.appId === a.id).length,
       components: comps.filter((c) => c.appId === a.id),
     }))
@@ -267,11 +258,11 @@ export const componentsRouter = router({
   create: protectedProcedure
     .input(
       z.object({
-        appId: z.string().uuid().optional(), // VEC when left out
+        appId: z.string().uuid(),
         key: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),
         name: z.string().min(1),
         repo: z.string().min(1),
-        kind: z.enum(schema.COMPONENT_KINDS),
+        kind: z.enum(['service', 'worker']),
         defaultPrefix: prefix,
         required: z.boolean().optional(),
         image: runSettings.image.optional(),
@@ -284,8 +275,7 @@ export const componentsRouter = router({
       }),
     )
     .mutation(async ({ctx, input}) => {
-      const appId = input.appId ?? (await vecAppId())
-      await checkKind(appId, input.kind)
+      const appId = input.appId
       if (input.kind === 'service' && !input.port) throw new TRPCError({code: 'BAD_REQUEST', message: 'A service needs the port it listens on'})
       const [row] = await db
         .insert(schema.components)
@@ -322,8 +312,6 @@ export const componentsRouter = router({
       const {id, ...rest} = input
       const [c] = await db.select().from(schema.components).where(eq(schema.components.id, id))
       if (!c) throw new TRPCError({code: 'NOT_FOUND'})
-      if (c.appId === (await vecAppId()) && Object.keys(rest).some((k) => ['port', 'healthPath', 'volumes', 'migrateCommand', 'needsDatabase'].includes(k)))
-        throw new TRPCError({code: 'BAD_REQUEST', message: "VEC's components are run as the agent knows them; those settings are for other apps"})
       if (c.kind === 'service' && rest.port === null) throw new TRPCError({code: 'BAD_REQUEST', message: 'A service needs the port it listens on'})
       await db.update(schema.components).set(rest).where(eq(schema.components.id, id))
       await audit(ctx.user, 'component.update', `component:${id}`, rest, ctx.ip)

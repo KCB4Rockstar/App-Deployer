@@ -21,11 +21,11 @@ import (
 )
 
 // The live log window: everything a client's backend writes (output and errors), read a little at a time from where
-// the last read stopped. For a pm2 app that's its two log files; for a container the agent started, `docker logs`.
+// the last read stopped: `docker logs` of a container the agent started (pm2 apps' log files were read until 0.39.0).
 // Only reads.
 
 type liveLogSpec struct {
-	Kind   string `json:"kind"` // pm2 | container
+	Kind   string `json:"kind"` // container
 	Name   string `json:"name"`
 	Cursor string `json:"cursor"` // what the last call returned; empty the first time
 }
@@ -47,38 +47,11 @@ const liveFirstLines = "300"
 var reContainerName = regexp.MustCompile(`^deployer-[a-z0-9-]{1,100}$`)
 
 func readLiveLog(ctx context.Context, s liveLogSpec) (map[string]string, error) {
-	if !rePm2Name.MatchString(s.Name) && !reContainerName.MatchString(s.Name) {
+	if !reContainerName.MatchString(s.Name) {
 		return nil, errors.New("bad log source")
 	}
 	var l liveLog
 	switch s.Kind {
-	case "pm2":
-		p, err := findPm2Any(ctx, s.Name)
-		if err != nil {
-			return nil, err
-		}
-		outCur, errCur, _ := strings.Cut(s.Cursor, "|")
-		var cursors [2]string
-		for i, f := range []struct{ stream, path, cursor string }{{"out", p.outLog, outCur}, {"err", p.errLog, errCur}} {
-			if f.path == "" || f.path == "/dev/null" {
-				continue
-			}
-			c := logChunk{Cursor: f.cursor}
-			if err := readLogFile(f.path, &c); err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					continue
-				}
-				return nil, err
-			}
-			cursors[i] = c.Cursor
-			l.Skipped = l.Skipped || c.Skipped
-			for _, line := range strings.Split(strings.TrimSuffix(c.Text, "\n"), "\n") {
-				if line != "" {
-					l.Lines = append(l.Lines, liveLine{Stream: f.stream, Text: line})
-				}
-			}
-		}
-		l.Cursor = cursors[0] + "|" + cursors[1]
 	case "container":
 		cs, err := managedContainers(ctx, "", "")
 		if err != nil {

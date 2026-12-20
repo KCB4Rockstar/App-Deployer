@@ -29,20 +29,14 @@ const props = defineProps<{
   localName?: {hostname: string; mdns: boolean} | null
   /** Windows, running the agent in WSL: the name is Windows' computer name. */
   wsl?: boolean
-  /** A backend runs on pm2 here. Without one the print libraries aren't needed: containers have them in their image. */
-  printNeeded?: boolean
 }>()
 
 const STEPS: Record<SetupStep, {label: string; about: string}> = {
   updates: {
     label: "Updates don't restart apps",
-    about: "Ubuntu's automatic updates still install every day, but never restart pm2 or Docker (and every app with them). Restarting after an update is left to you.",
+    about: "Ubuntu's automatic updates still install every day, but never restart Docker (and every app with it). Restarting after an update is left to you.",
   },
   swap: {label: 'Swap file', about: "2 GB, so deploys aren't killed when memory runs short."},
-  print: {
-    label: 'Print service libraries',
-    about: "The libraries and fonts the print service's headless browser needs (libgbm1, libnss3, libcups2, fonts-liberation and others), for backends pm2 runs here. Only installs packages; restarts nothing.",
-  },
   docker: {
     label: 'Docker',
     about: "Docker Engine and compose from Docker's apt repository, with log rotation, the deployer network and /opt/deployer.",
@@ -51,17 +45,9 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
     label: 'Caddy',
     about: 'Web server on ports 80 and 443 that gets and renews HTTPS certificates for every deployment. Replaces nginx and certbot.',
   },
-  meilisearch: {
-    label: 'Meilisearch',
-    about: "Search engine shared by this server's deployments. Each one gets its own key that only reaches its own index.",
-  },
   'caddy-local': {
     label: 'Caddy (behind the tunnel)',
     about: 'Serves the containers on 127.0.0.1:8090, where the tunnel brings their traffic. nginx keeps ports 80 and 443 for what it serves today.',
-  },
-  'meilisearch-local': {
-    label: 'Meilisearch for containers',
-    about: "Search engine for this machine's containers, on 127.0.0.1:7701. A Meilisearch already run by pm2 is left alone.",
   },
   'postgres-local': {
     label: 'Postgres for apps',
@@ -69,11 +55,11 @@ const STEPS: Record<SetupStep, {label: string; about: string}> = {
   },
   'wsl-mirrored': {
     label: "WSL's mirrored networking",
-    about: "Lets containers here reach what Windows itself serves on localhost, such as its Postgres: needed to move an app pm2 for Windows runs into containers. Also lets a browser on this machine open local network access at the machine's own address. Sets networkingMode=mirrored and hostAddressLoopback=true in .wslconfig (backed up first) and restarts WSL.",
+    about: "Lets containers here reach what Windows itself serves on localhost, such as its Postgres: for apps whose database is Windows' own Postgres. Also lets a browser on this machine open local network access at the machine's own address. Sets networkingMode=mirrored and hostAddressLoopback=true in .wslconfig (backed up first) and restarts WSL.",
   },
 }
-/** On a local server these wait until a client moves to containers there, so "Set up everything" leaves them out. */
-const LOCAL_ON_REQUEST = new Set<SetupStep>(['docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
+/** On a local server these wait until they're needed, so "Set up everything" leaves them out. */
+const LOCAL_ON_REQUEST = new Set<SetupStep>(['docker', 'caddy-local', 'wsl-mirrored', 'postgres-local'])
 
 const qc = useQueryClient()
 const tasks = useQuery({
@@ -82,16 +68,18 @@ const tasks = useQuery({
   refetchInterval: (q) => (q.state.data?.some((t) => t.status === 'running') ? 2000 : 15_000),
 })
 const running = computed(() => tasks.data.value?.find((t) => t.status === 'running') ?? null)
-/** A missing step that isn't needed here: the print libraries with no backend on pm2. */
 /**
  * Steps that don't apply to a local server: the public Caddy on ports 80/443 (a local server's Caddy is caddy-local,
- * whose container has the same name, so this row would read "done" anyway) and the cloud Meilisearch.
+ * whose container has the same name, so this row would read "done" anyway).
  */
-const CLOUD_ONLY = new Set<string>(['caddy', 'meilisearch'])
-const shown = computed(() => (props.setup ?? []).filter((c) => !(props.local && CLOUD_ONLY.has(c.step))))
-const notNeeded = (c: SetupCheck) => c.step === 'print' && c.state === 'missing' && !props.printNeeded
+const CLOUD_ONLY = new Set<string>(['caddy'])
+/** VEC's steps that agents before 0.39.0 still report. */
+const RETIRED = new Set<string>(['print', 'meilisearch', 'meilisearch-local'])
+const shown = computed(() =>
+  (props.setup ?? []).filter((c): c is SetupCheck & {step: SetupStep} => !RETIRED.has(c.step) && !(props.local && CLOUD_ONLY.has(c.step))),
+)
 const pending = computed(
-  () => props.setup?.filter((c) => c.state === 'missing' && !notNeeded(c) && !(props.local && LOCAL_ON_REQUEST.has(c.step))) ?? [],
+  () => shown.value.filter((c) => c.state === 'missing' && !(props.local && LOCAL_ON_REQUEST.has(c.step))),
 )
 // On a machine at a client's site, Docker adds its own networks (172.17.0.0/16 and up). If the site's network or VPN
 // uses those addresses, the machine can stop reaching them, which can include how it's reached remotely.
@@ -238,17 +226,10 @@ const tone = taskTone
           <CircleDashed v-else class="mt-0.5 size-4 shrink-0 text-warn" />
           <div class="min-w-0 flex-1">
             <p class="text-sm font-medium">{{ STEPS[c.step].label }}</p>
-            <p v-if="notNeeded(c)" class="text-xs text-fg-muted">
-              Not needed here: no backend runs on pm2 on this server, and backends in containers have these in their image.
-              Install it only if a backend will run on pm2 here.
-            </p>
-            <p v-else class="text-xs text-fg-muted">{{ c.state === 'done' ? STEPS[c.step].about : c.detail || STEPS[c.step].about }}</p>
+            <p class="text-xs text-fg-muted">{{ c.state === 'done' ? STEPS[c.step].about : c.detail || STEPS[c.step].about }}</p>
           </div>
           <Badge v-if="c.state === 'done'" tone="ok" title="This machine already has it, whether set up here or before. Nothing to do.">in place</Badge>
           <Badge v-else-if="c.state === 'blocked'">not possible yet</Badge>
-          <Button v-else-if="notNeeded(c)" size="sm" variant="ghost" :disabled="!online || !!running" @click="installStep(c.step)">
-            Install anyway
-          </Button>
           <Button
             v-else
             size="sm"

@@ -49,19 +49,12 @@ function ghError(what: string, status: number, body: unknown) {
   return new Error(`${what}: GitHub answered ${status}${msg ? ` (${msg})` : ''}.${hint}`)
 }
 
-/** The files that make a change "adds to the API" or "changes the API", per kind of component. */
-function suggestBump(kind: string, files: {filename: string; status: string}[]): {bump: Bump; why: string} {
-  if (kind === 'api') {
-    const api = files.filter((f) => /^server\/(routes|controllers)\//.test(f.filename))
-    const gone = api.filter((f) => f.status === 'removed' || f.status === 'renamed')
-    if (gone.length) return {bump: 'major', why: `Removes or renames ${gone.map((f) => f.filename).slice(0, 3).join(', ')}: callers may break.`}
-    const migrations = files.filter((f) => f.filename.startsWith('server/migrations/') && f.status === 'added')
-    if (migrations.length) return {bump: 'minor', why: `Adds ${migrations.length} database migration${migrations.length > 1 ? 's' : ''}.`}
-    if (api.length) return {bump: 'minor', why: `Changes routes or controllers (${api.length} file${api.length > 1 ? 's' : ''}).`}
-    return {bump: 'patch', why: "Doesn't touch routes, controllers or migrations."}
-  }
-  const added = files.filter((f) => f.status === 'added' && /^src\//.test(f.filename))
-  if (added.length) return {bump: 'minor', why: `Adds ${added.length} file${added.length > 1 ? 's' : ''} under src/.`}
+/** A suggested bump from the files changed: new migrations or new source files suggest minor, anything else patch. */
+function suggestBump(_kind: string, files: {filename: string; status: string}[]): {bump: Bump; why: string} {
+  const migrations = files.filter((f) => f.status === 'added' && /(^|\/)(migrations?|db\/migrate)\//i.test(f.filename))
+  if (migrations.length) return {bump: 'minor', why: `Adds ${migrations.length} database migration${migrations.length > 1 ? 's' : ''}.`}
+  const added = files.filter((f) => f.status === 'added' && /^(src|server|client|app|lib)\//.test(f.filename))
+  if (added.length) return {bump: 'minor', why: `Adds ${added.length} source file${added.length > 1 ? 's' : ''}.`}
   return {bump: 'patch', why: 'Only changes existing files.'}
 }
 

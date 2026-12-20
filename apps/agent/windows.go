@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,17 +17,14 @@ import (
 	"time"
 )
 
-// pm2 for Windows, seen from an agent in WSL (from 0.14.0). Some local machines run the apps on Windows itself, under
-// pm2 for Windows, with WSL only there for the agent. The agent reads that pm2's list through WSL's interop (it runs
-// Windows' cmd.exe the way a WSL terminal does) and reads the apps' log files through /mnt/c. It only reads: these
-// apps are never started, stopped or copied from here, so findPm2 (used by everything that acts on an app) leaves
-// them out.
+// Windows, seen from an agent in WSL (from 0.14.0). The agent runs Windows programs through WSL's interop (as a WSL
+// terminal does): Windows' own Postgres programs for a database Windows serves, netstat and taskkill to free a port
+// local network access needs, and the firewall (winfirewall.go). Reading pm2 for Windows's apps went in 0.39.0.
 
 const (
 	winCmd      = "/mnt/c/Windows/System32/cmd.exe"
 	winNetstat  = "/mnt/c/Windows/System32/NETSTAT.EXE"
 	winTasks    = "/mnt/c/Windows/System32/tasklist.exe"
-	winWmic     = "/mnt/c/Windows/System32/wbem/WMIC.exe"
 	winTaskkill = "/mnt/c/Windows/System32/taskkill.exe"
 	winNetsh    = "/mnt/c/Windows/System32/netsh.exe"
 	winTimeout  = 20 * time.Second
@@ -109,23 +105,13 @@ func winEcho(ctx context.Context, names ...string) (map[string]string, error) {
 
 var reWinPath = regexp.MustCompile(`^([A-Za-z]):[\\/](.*)$`)
 
-// linuxPath is where a Windows path (C:\Users\x\.pm2\logs\vec-out.log) is under WSL's drive mounts, or "".
+// linuxPath is where a Windows path (C:\Users\x\app\out.log) is under WSL's drive mounts, or "".
 func linuxPath(win string) string {
 	m := reWinPath.FindStringSubmatch(strings.TrimSpace(win))
 	if m == nil {
 		return ""
 	}
 	return "/mnt/" + strings.ToLower(m[1]) + "/" + strings.ReplaceAll(m[2], `\`, "/")
-}
-
-// winPm2Alive reports whether a pm2 daemon runs in pm2Home (a Windows path): `pm2 jlist` would otherwise start one.
-func winPm2Alive(ctx context.Context, pm2Home string) bool {
-	pid, err := strconv.Atoi(readFirstLine(filepath.Join(linuxPath(pm2Home), "pm2.pid")))
-	if err != nil || pid <= 0 {
-		return false
-	}
-	out, err := winRun(ctx, winTasks, "/NH", "/FO", "CSV", "/FI", fmt.Sprintf("PID eq %d", pid))
-	return err == nil && strings.Contains(string(out), fmt.Sprintf(`"%d"`, pid))
 }
 
 // winListening maps Windows process ids to the TCP ports they listen on (IPv4 and IPv6), from netstat.
@@ -148,28 +134,6 @@ func winListening(ctx context.Context) map[int][]int {
 		}
 	}
 	return ports
-}
-
-// winChildren maps Windows process ids to their children (an app started with `npm start` listens from a child).
-func winChildren(ctx context.Context) map[int][]int {
-	kids := map[int][]int{}
-	out, err := winRun(ctx, winWmic, "process", "get", "ProcessId,ParentProcessId", "/format:csv")
-	if err != nil {
-		return kids
-	}
-	// Node,ParentProcessId,ProcessId
-	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n") {
-		f := strings.Split(strings.TrimSpace(line), ",")
-		if len(f) != 3 {
-			continue
-		}
-		parent, err1 := strconv.Atoi(f[1])
-		pid, err2 := strconv.Atoi(f[2])
-		if err1 == nil && err2 == nil {
-			kids[parent] = append(kids[parent], pid)
-		}
-	}
-	return kids
 }
 
 // winPgTool finds the newest Postgres client program installed on Windows (psql.exe, pg_dump.exe), for databases
@@ -242,7 +206,7 @@ func (c dbConn) pgCommand(ctx context.Context, tool string, args ...string) (*ex
 	return cmd, nil
 }
 
-// winPgDumpVersion reports Windows' pg_dump, for a machine whose apps run on Windows.
+// winPgDumpVersion reports Windows' pg_dump, for databases Windows' own Postgres serves.
 func winPgDumpVersion(ctx context.Context) *string {
 	p, err := winPgTool("pg_dump")
 	if err != nil {
@@ -255,129 +219,23 @@ func winPgDumpVersion(ctx context.Context) *string {
 	return strPtr(strings.TrimSpace(string(out)) + " (Windows)")
 }
 
-// collectWindowsPm2 lists the apps pm2 for Windows runs, or nil when this isn't WSL. An error is only returned when
-// Windows is there but its pm2 couldn't be read.
-func collectWindowsPm2(ctx context.Context) ([]Pm2Process, *string) {
-	if !onWSL() {
-		return nil, nil
+// anyPgDumpVersion is the pg_dump backups here use: Linux's, or else Windows' when this is WSL.
+func anyPgDumpVersion(ctx context.Context) *string {
+	if v := pgDumpVersion(ctx); v != nil || !onWSL() {
+		return v
 	}
-	fail := func(format string, a ...any) ([]Pm2Process, *string) {
-		msg := "pm2 on Windows: " + fmt.Sprintf(format, a...)
-		return nil, &msg
-	}
-	env, err := winEcho(ctx, "USERNAME", "USERPROFILE", "PM2_HOME")
-	if err != nil {
-		return fail("can't run Windows programs from WSL (%v)", err)
-	}
-	home := env["PM2_HOME"]
-	if home == "" && env["USERPROFILE"] != "" {
-		home = env["USERPROFILE"] + `\.pm2`
-	}
-	if linuxPath(home) == "" {
-		return nil, nil
-	}
-	if _, err := os.Stat(linuxPath(home)); err != nil {
-		return nil, nil // pm2 was never used on Windows by this user
-	}
-	if !winPm2Alive(ctx, home) {
-		return fail("no pm2 daemon running in %s", home)
-	}
-	out, err := winRun(ctx, winCmd, "/d", "/c", "pm2 jlist")
-	if err != nil {
-		return fail("pm2 jlist: %v", err)
-	}
-	raw := string(out)
-	if i := strings.Index(raw, "["); i > 0 {
-		raw = raw[i:]
-	}
-	var entries []pm2Entry
-	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
-		return fail("unreadable pm2 jlist output")
-	}
-	ports := winListening(ctx)
-	var kids map[int][]int
-	user := "windows"
-	if env["USERNAME"] != "" {
-		user = env["USERNAME"] + " (Windows)"
-	}
-	procs := []Pm2Process{}
-	for _, e := range entries {
-		u := user
-		p := Pm2Process{
-			Name:        e.Name,
-			PmID:        e.PmID,
-			Status:      e.Env.Status,
-			Cwd:         strPtr(e.Env.Cwd),
-			Script:      strPtr(e.Env.ExecPath),
-			NodeVersion: strPtr(e.Env.NodeVersion),
-			Restarts:    e.Env.Restarts,
-			MemoryBytes: e.Monit.Memory,
-			CPUPercent:  e.Monit.CPU,
-			User:        &u,
-			Windows:     true,
-			errLog:      linuxPath(e.Env.ErrLog),
-			outLog:      linuxPath(e.Env.OutLog),
-		}
-		if e.Env.Status == "online" && e.Env.Uptime > 0 {
-			up := time.Since(time.UnixMilli(e.Env.Uptime)).Seconds()
-			p.UptimeSeconds = &up
-		}
-		if e.PID > 0 {
-			if ps := ports[e.PID]; len(ps) > 0 {
-				p.Port = &ps[0]
-				p.winListeners = []int{e.PID}
-			} else {
-				if kids == nil {
-					kids = winChildren(ctx)
-				}
-				for _, pid := range descendants(e.PID, kids) {
-					if ps := ports[pid]; len(ps) > 0 {
-						if p.Port == nil {
-							p.Port = &ps[0]
-						}
-						p.winListeners = append(p.winListeners, pid)
-					}
-				}
-			}
-		}
-		procs = append(procs, p)
-	}
-	return procs, nil
-}
-
-// anyPgDumpVersion is the pg_dump backups here use: Linux's, or Windows' when the apps run under pm2 for Windows.
-func anyPgDumpVersion(ctx context.Context, pm2 []Pm2Process) *string {
-	for _, p := range pm2 {
-		if p.Windows {
-			if v := winPgDumpVersion(ctx); v != nil {
-				return v
-			}
-			break
-		}
-	}
-	return pgDumpVersion(ctx)
+	return winPgDumpVersion(ctx)
 }
 
 // windowsPostgres: inside WSL, a database on this machine that no Linux Postgres serves (no socket for its port in
-// /var/run/postgresql) is Windows' own Postgres. That's how a client moved from pm2 for Windows into containers
-// keeps its database: its deployment's settings say localhost, which mirrored networking makes Windows' localhost.
+// /var/run/postgresql) is Windows' own Postgres: a deployment's settings say localhost, which mirrored networking
+// makes Windows' localhost.
 func windowsPostgres(c dbConn) bool {
 	if !onWSL() || !isThisMachine(c.host) {
 		return false
 	}
 	_, err := os.Stat(fmt.Sprintf("/var/run/postgresql/.s.PGSQL.%d", c.port))
 	return err != nil
-}
-
-// appDir is a pm2 app's folder as this Linux sees it: a pm2 for Windows app's C:\VEC\x is /mnt/c/VEC/x.
-func appDir(p Pm2Process) string {
-	if p.Cwd == nil {
-		return ""
-	}
-	if p.Windows {
-		return linuxPath(*p.Cwd)
-	}
-	return *p.Cwd
 }
 
 // Windows' Postgres programs read and write files in this folder (C:\ProgramData\deployer\tmp): SQL too long or too
@@ -426,40 +284,6 @@ func runCaptured(cmd *exec.Cmd, out io.Writer) (string, error) {
 		return "", err
 	}
 	return stdout.String(), nil
-}
-
-// endWinListeners ends the Windows processes that listened for a pm2 app and still listen after pm2 stopped it.
-// pm2 for Windows stops the process it started, but a server that process started (an admin served with `serve`
-// through npx, say) can keep running and keep the port. Only processes that were the app's own, or its children,
-// when the agent last listed them are ended, and only while they still listen.
-func endWinListeners(ctx context.Context, pids []int, out io.Writer) error {
-	if len(pids) == 0 {
-		return nil
-	}
-	var left []int
-	for i := 0; i < 10; i++ {
-		ports := winListening(ctx)
-		left = left[:0]
-		for _, pid := range pids {
-			if len(ports[pid]) > 0 {
-				left = append(left, pid)
-			}
-		}
-		if len(left) == 0 {
-			return nil
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	ports := winListening(ctx)
-	for _, pid := range left {
-		fmt.Fprintf(out, "Windows process %d%s still listens on port %v after pm2 stopped the app; ending it\n", pid, winProcessName(ctx, pid), ports[pid])
-		res, err := winRun(ctx, winTaskkill, "/PID", strconv.Itoa(pid), "/T", "/F")
-		fmt.Fprint(out, strings.ReplaceAll(string(res), "\r", ""))
-		if err != nil {
-			return fmt.Errorf("couldn't end Windows process %d: %w", pid, err)
-		}
-	}
-	return nil
 }
 
 // winProcessName is " (name.exe)" for a Windows process id, or "".
@@ -596,12 +420,4 @@ func winExcludedRanges(ctx context.Context, port int) string {
 		}
 	}
 	return strings.Join(hits, ", ")
-}
-
-// winPm2 stops or starts a pm2 for Windows app and saves pm2's list, so it stays that way after Windows restarts.
-func winPm2(ctx context.Context, action, name string) ([]byte, error) {
-	if !rePm2Name.MatchString(name) {
-		return nil, errors.New("bad pm2 app name")
-	}
-	return winRunFor(ctx, 90*time.Second, winCmd, "/d", "/c", "pm2 "+action+" "+name+" && pm2 save")
 }

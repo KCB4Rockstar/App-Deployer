@@ -39,38 +39,6 @@ type Heartbeat struct {
 	Disks         []DiskUsage `json:"disks"`
 }
 
-type Pm2Process struct {
-	Name          string   `json:"name"`
-	PmID          int      `json:"pmId"`
-	Status        string   `json:"status"`
-	Cwd           *string  `json:"cwd"`
-	Script        *string  `json:"script"`
-	NodeVersion   *string  `json:"nodeVersion"`
-	Restarts      int      `json:"restarts"`
-	UptimeSeconds *float64 `json:"uptimeSeconds"`
-	MemoryBytes   uint64   `json:"memoryBytes"`
-	CPUPercent    float64  `json:"cpuPercent"`
-	Port          *int     `json:"port"`
-	User          *string  `json:"user"`
-	// Windows: run by pm2 for Windows on the machine WSL runs on; only read (see windows.go).
-	Windows bool `json:"windows,omitempty"`
-	// Where pm2 writes the app's error output; for readErrorLogs, not sent in the inventory.
-	errLog string
-	outLog string
-	// winListeners: for a pm2 for Windows app, the Windows processes (its own or a child's) listening on a port, so
-	// a stop can end a child pm2 left running (from 0.24.0).
-	winListeners []int
-}
-
-type NginxSite struct {
-	File        string   `json:"file"`
-	ServerNames []string `json:"serverNames"`
-	Listen      []string `json:"listen"`
-	SSL         bool     `json:"ssl"`
-	Root        *string  `json:"root"`
-	ProxyPass   *string  `json:"proxyPass"`
-}
-
 type DockerInfo struct {
 	Available bool    `json:"available"`
 	Version   *string `json:"version"`
@@ -82,11 +50,12 @@ type MeiliInfo struct {
 }
 
 type Inventory struct {
-	Type        string              `json:"type"` // "inventory"
-	CollectedAt string              `json:"collectedAt"`
-	Pm2         []Pm2Process        `json:"pm2"`
+	Type        string `json:"type"` // "inventory"
+	CollectedAt string `json:"collectedAt"`
+	// pm2, nginx and Meilisearch aren't looked at from 0.39.0: always empty, kept for dashboards that still read them.
+	Pm2         []struct{}          `json:"pm2"`
 	Pm2Error    *string             `json:"pm2Error"`
-	Nginx       []NginxSite         `json:"nginx"`
+	Nginx       []struct{}          `json:"nginx"`
 	NginxError  *string             `json:"nginxError"`
 	Docker      DockerInfo          `json:"docker"`
 	Meilisearch MeiliInfo           `json:"meilisearch"`
@@ -94,7 +63,7 @@ type Inventory struct {
 	Deployments []DeployedContainer `json:"deployments"`
 	Tunnel      *TunnelStatus       `json:"tunnel,omitempty"`      // local servers only (tunnel.go)
 	Cloudflared *CloudflaredStatus  `json:"cloudflared,omitempty"` // local servers with Cloudflare Tunnel (cftunnel.go)
-	Databases   []LocalDatabase     `json:"databases"`             // from the pm2 apps' .env files (localbackup.go)
+	Databases   []LocalDatabase     `json:"databases"`             // from the deployments' env files (localbackup.go)
 	PgDump      *string             `json:"pgDump"`                // the pg_dump local backups would use
 	Usage       *UsageReport        `json:"usage,omitempty"`       // each client's folder sizes (usage.go)
 	// The machine's private IPv4 addresses, for local network access (lan.go, from 0.18.0).
@@ -118,7 +87,7 @@ type DeployedContainer struct {
 }
 
 type SetupCheck struct {
-	Step   string  `json:"step"`  // updates | swap | docker | caddy | meilisearch
+	Step   string  `json:"step"`  // updates | swap | docker | caddy | caddy-local | postgres-local | wsl-mirrored
 	State  string  `json:"state"` // done | missing | blocked
 	Detail *string `json:"detail"`
 }
@@ -155,13 +124,9 @@ type commandArgs struct {
 
 	Deploy           *deploySpec            `json:"deploy"`
 	ComponentAction  *componentActionSpec   `json:"componentAction"`
-	ReportSeeds      *reportSeedsSpec       `json:"reportSeeds"`
 	RemoveDeployment *removeSpec            `json:"removeDeployment"`
 	BackupDatabase   *backupSpec            `json:"backupDatabase"`
 	RestoreDatabase  *restoreSpec           `json:"restoreDatabase"`
-	ReadLegacyEnv    *legacyEnvSpec         `json:"readLegacyEnv"`
-	Pm2Action        *pm2ActionSpec         `json:"pm2Action"`
-	PackLegacyFiles  *packFilesSpec         `json:"packLegacyFiles"`
 	ReadRequestStats *requestStatsSpec      `json:"readRequestStats"`
 	PackFiles        *packDeployedFilesSpec `json:"packFiles"`
 	UnpackFiles      *unpackFilesSpec       `json:"unpackFiles"`
@@ -173,12 +138,10 @@ type commandArgs struct {
 	UploadLocal      *uploadLocalSpec       `json:"uploadLocalBackup"`
 	ReadLiveLog      *liveLogSpec           `json:"readLiveLog"`
 	RemoveComponent  *removeComponentSpec   `json:"removeComponent"`
-	CopyLegacyFiles  *copyLegacyFilesSpec   `json:"copyLegacyFiles"`
 	LocalDatabase    *localDatabaseSpec     `json:"localDatabase"`
 	LanAccess        *lanAccessSpec         `json:"lanAccess"`
 	ReadTableSizes   *tableSizesSpec        `json:"readTableSizes"`
 	SetLocalName     *localNameSpec         `json:"setLocalName"`
-	ServerCleanup    *serverCleanupSpec     `json:"serverCleanup"`
 	MoveDatabase     *moveDatabaseSpec      `json:"moveDatabase"`
 	DeleteLocalDump  *deleteDumpSpec        `json:"deleteLocalDump"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls

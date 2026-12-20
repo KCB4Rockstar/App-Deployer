@@ -323,18 +323,27 @@
               "type": "object",
               "properties": {
                 "step": {
-                  "type": "string",
-                  "enum": [
-                    "updates",
-                    "swap",
-                    "print",
-                    "docker",
-                    "caddy",
-                    "caddy-local",
-                    "meilisearch",
-                    "meilisearch-local",
-                    "wsl-mirrored",
-                    "postgres-local"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "updates",
+                        "swap",
+                        "docker",
+                        "caddy",
+                        "caddy-local",
+                        "wsl-mirrored",
+                        "postgres-local"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "print",
+                        "meilisearch",
+                        "meilisearch-local"
+                      ]
+                    }
                   ]
                 },
                 "state": {
@@ -793,9 +802,6 @@
               "removeDeployment",
               "backupDatabase",
               "restoreDatabase",
-              "readLegacyEnv",
-              "pm2Action",
-              "packLegacyFiles",
               "packFiles",
               "unpackFiles",
               "readErrorLogs",
@@ -809,14 +815,11 @@
               "uploadLocalBackup",
               "readLiveLog",
               "removeComponent",
-              "copyLegacyFiles",
               "localDatabase",
               "lanAccess",
               "readTableSizes",
               "setLocalName",
-              "serverCleanup",
               "moveDatabase",
-              "reportSeeds",
               "deleteLocalDump"
             ]
           },
@@ -830,12 +833,9 @@
                   "enum": [
                     "updates",
                     "swap",
-                    "print",
                     "docker",
                     "caddy",
                     "caddy-local",
-                    "meilisearch",
-                    "meilisearch-local",
                     "wsl-mirrored",
                     "postgres-local"
                   ]
@@ -968,17 +968,6 @@
                       }
                     ]
                   },
-                  "searchIndex": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "pattern": "^[a-z0-9_-]+$"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
                   "migrate": {
                     "type": "boolean"
                   },
@@ -1013,7 +1002,6 @@
                   "hostnames",
                   "env",
                   "registry",
-                  "searchIndex",
                   "migrate",
                   "drainSeconds",
                   "siteConfig"
@@ -1044,36 +1032,6 @@
                   "code",
                   "component",
                   "action"
-                ],
-                "additionalProperties": false
-              },
-              "reportSeeds": {
-                "type": "object",
-                "properties": {
-                  "code": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
-                  },
-                  "component": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
-                  },
-                  "apply": {
-                    "type": "boolean"
-                  },
-                  "force": {
-                    "maxItems": 500,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$"
-                    }
-                  }
-                },
-                "required": [
-                  "code",
-                  "component",
-                  "apply"
                 ],
                 "additionalProperties": false
               },
@@ -1215,69 +1173,6 @@
                 ],
                 "additionalProperties": false
               },
-              "readLegacyEnv": {
-                "type": "object",
-                "properties": {
-                  "pm2Name": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
-                  }
-                },
-                "required": [
-                  "pm2Name"
-                ],
-                "additionalProperties": false
-              },
-              "pm2Action": {
-                "type": "object",
-                "properties": {
-                  "pm2Name": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
-                  },
-                  "action": {
-                    "type": "string",
-                    "enum": [
-                      "stop",
-                      "start"
-                    ]
-                  }
-                },
-                "required": [
-                  "pm2Name",
-                  "action"
-                ],
-                "additionalProperties": false
-              },
-              "packLegacyFiles": {
-                "type": "object",
-                "properties": {
-                  "pm2Name": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
-                  },
-                  "partSize": {
-                    "type": "integer",
-                    "minimum": 5242880,
-                    "maximum": 536870912
-                  },
-                  "partUrls": {
-                    "minItems": 1,
-                    "maxItems": 2000,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^https:\\/\\/[a-z0-9.-]+\\.digitaloceanspaces\\.com\\/"
-                    }
-                  }
-                },
-                "required": [
-                  "pm2Name",
-                  "partSize",
-                  "partUrls"
-                ],
-                "additionalProperties": false
-              },
               "packFiles": {
                 "type": "object",
                 "properties": {
@@ -1366,7 +1261,6 @@
                         "kind": {
                           "type": "string",
                           "enum": [
-                            "pm2",
                             "container"
                           ]
                         },
@@ -1548,51 +1442,6 @@
                 ],
                 "additionalProperties": false
               },
-              "serverCleanup": {
-                "type": "object",
-                "properties": {
-                  "dryRun": {
-                    "type": "boolean"
-                  },
-                  "apps": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "name": {
-                          "type": "string",
-                          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
-                        },
-                        "windows": {
-                          "type": "boolean"
-                        },
-                        "keepFiles": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "name",
-                        "windows",
-                        "keepFiles"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "sites": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^\\/etc\\/nginx\\/(sites-enabled|conf\\.d)\\/[^/]+$"
-                    }
-                  }
-                },
-                "required": [
-                  "dryRun",
-                  "apps",
-                  "sites"
-                ],
-                "additionalProperties": false
-              },
               "moveDatabase": {
                 "type": "object",
                 "properties": {
@@ -1715,7 +1564,6 @@
                   "kind": {
                     "type": "string",
                     "enum": [
-                      "pm2",
                       "container"
                     ]
                   },
@@ -1748,29 +1596,6 @@
                   }
                 },
                 "required": [
-                  "code",
-                  "component"
-                ],
-                "additionalProperties": false
-              },
-              "copyLegacyFiles": {
-                "type": "object",
-                "properties": {
-                  "pm2Name": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
-                  },
-                  "code": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
-                  },
-                  "component": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
-                  }
-                },
-                "required": [
-                  "pm2Name",
                   "code",
                   "component"
                 ],

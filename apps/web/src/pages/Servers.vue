@@ -37,7 +37,7 @@ const update = useMutation({
   onSuccess: (r) => (taskId.value = r.taskId),
 })
 function confirmUpdate(s: {id: string; name: string; agentVersion: string | null}) {
-  if (confirm(`Update the agent on ${s.name} from ${s.agentVersion ?? '?'} to ${agents.data.value?.latest}? Only deployer-agent restarts; pm2 apps and containers keep running.`))
+  if (confirm(`Update the agent on ${s.name} from ${s.agentVersion ?? '?'} to ${agents.data.value?.latest}? Only deployer-agent restarts; containers keep running.`))
     update.mutate(s.id)
 }
 
@@ -80,7 +80,7 @@ function updateSelected() {
   const list = chosen.value
   if (!list.length || !agents.data.value) return
   const names = list.map((s) => s.name).join(', ')
-  if (!confirm(`Update the agent to ${agents.data.value.latest} on ${list.length} server${list.length === 1 ? '' : 's'} (${names})? Only deployer-agent restarts on each; pm2 apps and containers keep running.`)) return
+  if (!confirm(`Update the agent to ${agents.data.value.latest} on ${list.length} server${list.length === 1 ? '' : 's'} (${names})? Only deployer-agent restarts on each; containers keep running.`)) return
   startBulk.mutate(list.map((s) => s.id))
 }
 // Each server that finishes changes its version, so the lists refresh as the run moves on.
@@ -250,7 +250,6 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
               <th class="px-4 py-2 font-medium">OS</th>
               <th class="px-4 py-2 text-right font-medium">Memory</th>
               <th class="px-4 py-2 text-right font-medium">Disk /</th>
-              <th class="px-4 py-2 font-medium">pm2</th>
               <th class="px-4 py-2 font-medium">Last seen</th>
             </tr>
           </thead>
@@ -289,13 +288,6 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
                     {{ pct(rootDisk(s.heartbeat)!.usedBytes, rootDisk(s.heartbeat)!.totalBytes) }}%
                   </span>
                   <span class="text-fg-muted"> of {{ bytes(rootDisk(s.heartbeat)!.totalBytes) }}</span>
-                </template>
-                <span v-else class="text-fg-muted">—</span>
-              </td>
-              <td class="px-4 py-2.5">
-                <template v-if="s.pm2Count !== null">
-                  <span class="tabular">{{ s.pm2Count }}</span>
-                  <Badge v-if="s.pm2Unhealthy" tone="bad" class="ml-1.5">{{ s.pm2Unhealthy }} down</Badge>
                 </template>
                 <span v-else class="text-fg-muted">—</span>
               </td>

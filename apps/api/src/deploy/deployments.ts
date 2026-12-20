@@ -1,9 +1,7 @@
-// Creating, deploying and removing a client's deployment. Each runs as a job (see jobs.ts) on the deployment's
-// server, so its whole log is in one task.
-import {lanOn, lanOrigins} from './lan.ts'
-import {randomBytes} from 'node:crypto'
-import {and, eq, ne} from 'drizzle-orm'
-import type {CommandArgs, DeploySpec} from '@deployer/shared'
+// Deploying, changing and removing a deployment's components. Each runs as a job (see jobs.ts) on the deployment's
+// server, so its whole log is in one task. What an app's containers get is in appDeploy.ts.
+import {and, eq} from 'drizzle-orm'
+import type {CommandArgs} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret, encryptSecret} from '../crypto.ts'
 import {digitalocean, digitaloceanWrite} from '../providers/digitalocean.ts'
@@ -11,18 +9,11 @@ import {DnsPermissionError, zoneDns} from '../providers/dns.ts'
 import {providerToken} from '../routers/providers.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
-import {ensureTenantDatabase, dropDatabase, dropTenantDatabase} from './postgres.ts'
-import {backupDeployment} from './backups.ts'
-import {backupTarget} from './bucket.ts'
 import {MANAGED_KEYS, registryCredentials, sharedEnv} from './settings.ts'
-import {sameSiteApiHost} from './helpers.ts'
-import {addAppComponent, appSpec, backupBeforeAppUpdate, isAppKind, removeAppDeployment} from './appDeploy.ts'
-import {vecAppId} from '../apps.ts'
+import {addAppComponent, appSpec, backupBeforeAppUpdate, removeAppDeployment} from './appDeploy.ts'
 
 /** Agents that know the deploy commands. */
 export const DEPLOY_AGENT_SINCE = '0.3.0'
-/** Agents that can deploy static frontends. */
-export const SPA_AGENT_SINCE = '0.4.0'
 
 export const databaseNameFor = (codename: string) => `app_${codename.replace(/-/g, '_')}`
 
@@ -52,29 +43,6 @@ export async function setDeploymentSetting(deploymentId: string, key: string, va
     .onConflictDoUpdate({target: [schema.deploymentSettings.deploymentId, schema.deploymentSettings.key], set: values})
 }
 
-/** The values the dashboard generates for a new backend: its database login, token secret and names. */
-export async function initialSettings(
-  deploymentId: string,
-  codename: string,
-  cluster: {host: string; port: number},
-  adminHostname: string | null,
-  by: string,
-) {
-  const dbName = databaseNameFor(codename)
-  const values: [string, string, boolean][] = [
-    ['DB2_HOST', cluster.host, false],
-    ['DB2_PORT', String(cluster.port), false],
-    ['DB2_DATABASE', dbName, false],
-    ['DB2_USERNAME', dbName, false],
-    ['DB2_PASSWORD', randomBytes(24).toString('base64url'), true],
-    ['DB2_SSL', 'true', false],
-    ['ACCESS_TOKEN_SECRET', randomBytes(48).toString('base64url'), true],
-    ['SEARCH_INDEX_NAME', codename.replace(/-/g, '_'), false],
-  ]
-  if (adminHostname) values.push(['ADMIN_URI', adminHostname, false])
-  for (const [k, v, secret] of values) await setDeploymentSetting(deploymentId, k, v, secret, by)
-}
-
 // ---- loading
 
 export async function loadDeployment(deploymentId: string) {
@@ -91,7 +59,7 @@ export async function loadDeployment(deploymentId: string) {
     .from(schema.deploymentComponents)
     .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
     .where(eq(schema.deploymentComponents.deploymentId, deploymentId))
-    .orderBy(schema.components.sort) // the backend first: frontends point at it
+    .orderBy(schema.components.sort)
   return {...row, server: row.server, components}
 }
 
@@ -102,8 +70,7 @@ export const LOCAL_CONTAINERS_SINCE = '0.13.0'
 type ReadinessServer = {agentVersion: string | null; kind?: 'droplet' | 'local'; inventory: typeof schema.servers.$inferSelect.inventory}
 
 /** Why a server can't take deploys yet, with a short form for lists ("needs setup"), or null when it can. */
-/** `forApp`: for another app than VEC, which needs Docker and Caddy but not Meilisearch. */
-export function serverReadiness(server: ReadinessServer, forApp = false): {short: string; message: string} | null {
+export function serverReadiness(server: ReadinessServer): {short: string; message: string} | null {
   const since = server.kind === 'local' ? LOCAL_CONTAINERS_SINCE : DEPLOY_AGENT_SINCE
   if (!server.agentVersion || compareVersions(server.agentVersion, since) < 0)
     return {
@@ -111,22 +78,20 @@ export function serverReadiness(server: ReadinessServer, forApp = false): {short
       message: `The server's agent is ${server.agentVersion ?? 'unknown'}; deploying needs ${since} or later. Update it on the server's page.`,
     }
   const setup = server.inventory?.setup ?? []
-  const needs = (server.kind === 'local' ? ['docker', 'caddy-local', 'meilisearch-local'] : ['docker', 'caddy', 'meilisearch']).filter(
-    (s) => !forApp || !s.startsWith('meilisearch'),
-  )
+  const needs = server.kind === 'local' ? ['docker', 'caddy-local'] : ['docker', 'caddy']
   const missing = needs.filter((s) => setup.find((c) => c.step === s)?.state !== 'done')
   if (missing.length) return {short: 'needs setup', message: `The server still needs setup: ${missing.join(', ')}. Run it on the server's page.`}
   return null
 }
 
-export function serverNotReady(server: ReadinessServer, forApp = false) {
-  return serverReadiness(server, forApp)?.message ?? null
+export function serverNotReady(server: ReadinessServer) {
+  return serverReadiness(server)?.message ?? null
 }
 
 export const setStatus = (id: string, status: typeof schema.deployments.$inferSelect.status) =>
   db.update(schema.deployments).set({status}).where(eq(schema.deployments.id, id))
 
-// ---- provisioning: database, trusted sources, DNS
+// ---- database trusted sources, DNS
 
 /** A DNS token that isn't allowed to do something: the job fails with what to do about it. */
 export const dnsJobError = (e: unknown): never => {
@@ -242,42 +207,12 @@ export async function ensureDns(job: Job, hostnames: string[], ip: string) {
   }
 }
 
-/** Everything a new deployment needs outside its server, then the first deploy of each component. */
-export async function provision(job: Job, deploymentId: string, versions: Record<string, string>, by: string) {
-  const d = await loadDeployment(deploymentId)
-  const {deployment, server} = d
-  await setStatus(deploymentId, 'provisioning')
-  await job.log(`## Provisioning ${d.client.codename} on ${server.name}`)
-
-  try {
-    if (!deployment.dbClusterId || !deployment.databaseName) throw new JobError('No database cluster chosen')
-    const env = await deploymentEnv(deploymentId)
-    if (!env.DB2_PASSWORD) throw new JobError('The database password is missing from the deployment settings')
-    await job.log('\n### Database')
-    await ensureTenantDatabase(deployment.dbClusterId, deployment.databaseName, env.DB2_PASSWORD, job.log)
-    await allowServerOnCluster(job, deployment.dbClusterId, server)
-
-    await job.log('\n### DNS')
-    if (!server.publicIp) throw new JobError(`${server.name} has no public IP`)
-    await ensureDns(job, d.components.flatMap((c) => c.link.hostnames), server.publicIp)
-  } catch (e) {
-    await setStatus(deploymentId, d.components.some((c) => c.link.version) ? 'degraded' : 'failed')
-    throw e
-  }
-
-  for (const c of d.components) {
-    const version = versions[c.component.key]
-    if (!version) continue
-    await deployComponent(job, deploymentId, c.component.key, version, by)
-  }
-}
-
 // ---- deploy
 
 /**
- * Deploys one component at a version. Updating a backend to another version first backs up its database, since the
- * new version's migrations run on it. A rollback (`rollback: true`) redeploys an earlier version without running
- * migrations: the database stays as it is, which the backend's expand/contract migrations allow.
+ * Deploys one component at a version. Updating one with a migrate command to another version first backs up its
+ * database, since the new version's migrations run on it. A rollback (`rollback: true`) redeploys an earlier version
+ * without running migrations: the database stays as it is.
  */
 export async function deployComponent(
   job: Job,
@@ -295,39 +230,10 @@ export async function deployComponent(
   if (!registry) throw new JobError('No GHCR pull token. Add one in Settings → Deploy.')
 
   const previous = c.link.version
-  const isApi = c.component.kind === 'api'
-  const isApp = isAppKind(c.component.kind)
   await job.log(`\n## ${opts.rollback ? 'Rolling back' : 'Deploying'} ${c.component.name} ${version}${previous ? ` (was ${previous})` : ''}`)
-  if (isApi && previous && previous !== version && !opts.rollback) await backupBeforeUpdate(job, d, c.component.name, previous, version, by)
-  if (isApp && previous && previous !== version && !opts.rollback) await backupBeforeAppUpdate(job, d, c, previous, version, by)
+  if (previous && previous !== version && !opts.rollback) await backupBeforeAppUpdate(job, d, c, previous, version, by)
   await setStatus(deploymentId, 'deploying')
-  const env = isApp ? {} : await deploymentEnv(deploymentId)
-  if (!isApi && !isApp && compareVersions(d.server.agentVersion ?? '0', SPA_AGENT_SINCE) < 0)
-    throw new JobError(`Deploying frontends needs agent ${SPA_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
-  const spec: DeploySpec = isApp ? await appSpec(d, c, version, registry, !!opts.rollback) : {
-    code: d.client.codename,
-    component: c.component.key,
-    kind: c.component.kind,
-    image: c.component.image,
-    version,
-    hostnames: c.link.hostnames,
-    // A frontend gets no server environment: everything it needs is public and goes in config.json.
-    env: isApi ? {...env, ...frontendOrigins(d, env)} : {},
-    registry: {server: 'ghcr.io', ...registry},
-    searchIndex: isApi ? (env.SEARCH_INDEX_NAME ?? null) : null,
-    migrate: isApi && !opts.rollback,
-    drainSeconds: previous ? 30 : 0,
-    siteConfig: isApi ? null : siteConfigFor(d, env, c.link.hostnames),
-  }
-  if (spec.siteConfig) {
-    await job.log(`API for this frontend: ${spec.siteConfig.apiUrl}`)
-    const urls: Record<string, string> = spec.siteConfig.apiUrls ? JSON.parse(spec.siteConfig.apiUrls) : {}
-    for (const h of c.link.hostnames) {
-      const own = urls[h]
-      if (own) await job.log(`  opened on ${h}: ${own}`)
-      else if (h !== c.link.hostnames[0]) await job.log(`! ${h} has no backend address on the same domain, so sign-in there won't work. Add api.${h.split('.').slice(1).join('.')} to the Backend under Custom domains.`)
-    }
-  }
+  const spec = await appSpec(d, c, version, registry, !!opts.rollback)
   try {
     await job.agent('deploy', {deploy: spec}, 25 * 60_000)
   } catch (e) {
@@ -349,115 +255,12 @@ export async function deployComponent(
   await job.log(`✓ ${c.component.name} ${version} is ${c.link.hostnames[0] ? `live on https://${c.link.hostnames[0]}` : 'running'}`)
 }
 
-/**
- * The backup before an update. Skipped while the client is mid-migration (the migration takes its own, and the
- * settings may point at the staging copy) and, with a warning, when no backup bucket is set up. A backup that fails
- * stops the update.
- */
-async function backupBeforeUpdate(
-  job: Job,
-  d: Awaited<ReturnType<typeof loadDeployment>>,
-  name: string,
-  from: string,
-  to: string,
-  by: string,
-) {
-  // One whose database moved onto the machine (it never ran on pm2 there).
-  if (d.server.kind === 'local' && !d.deployment.dbClusterId && d.deployment.databaseName) {
-    await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${name} from ${from} to ${to}`)
-    return
-  }
-  if (!d.deployment.dbClusterId || !d.deployment.databaseName) return
-  if (!(await backupTarget())) {
-    await job.log('! No backup bucket is set up (Settings → Deploy → Backups), so the database is NOT backed up before this update')
-    return
-  }
-  await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${name} from ${from} to ${to}`)
-}
-
-/** Adds a component to a running deployment: its DNS record, then its first deploy. Safe to run again. */
+/** Adds a component to a running deployment: its name and route, then its first deploy. Safe to run again. */
 export async function addComponent(job: Job, deploymentId: string, componentKey: string, version: string, by: string) {
   const d = await loadDeployment(deploymentId)
   const c = d.components.find((x) => x.component.key === componentKey)
   if (!c) throw new JobError(`${componentKey} isn't part of this deployment`)
-  if (isAppKind(c.component.kind)) return addAppComponent(job, d, c, version, by)
-  if (!d.server.publicIp) throw new JobError(`${d.server.name} has no public IP`)
-  await job.log(`## Adding ${c.component.name} to ${d.client.codename}`)
-  await job.log('\n### DNS')
-  await ensureDns(job, c.link.hostnames, d.server.publicIp)
-  await deployComponent(job, deploymentId, componentKey, version, by)
-  // The backend only accepts browser calls from the frontend addresses it was started with, so a new frontend
-  // needs the backend redeployed (same version, so no backup) before it can sign in.
-  if (c.component.kind !== 'api') await refreshBackend(job, deploymentId, `Letting the backend accept calls from ${c.link.hostnames[0]}`, by)
-}
-
-/** Redeploys a deployment's backend at the version it runs, so it picks up new frontend addresses. */
-export async function refreshBackend(job: Job, deploymentId: string, why: string, by: string) {
-  const d = await loadDeployment(deploymentId)
-  const api = d.components.find((x) => x.component.kind === 'api')
-  if (!api?.link.version) return
-  await job.log(`\n### ${why}`)
-  await deployComponent(job, deploymentId, api.component.key, api.link.version, by)
-}
-
-/** The backend setting that names each frontend's address; the backend allows browser calls (CORS) from these. */
-const ORIGIN_KEYS: Record<string, string> = {admin: 'ADMIN_URI', 'inventory-assistant': 'VIA_URI'}
-
-/**
- * The frontend addresses a backend is deployed with, taken from where each frontend is actually served. A stored
- * value is kept when it's one of the frontend's hostnames (a custom domain, say); otherwise the first hostname is
- * used, which covers a frontend added later and a migration's staging names. CORS_ORIGINS lists every frontend
- * hostname, custom domains included; backends from 0.9.2 read it, older ones only know the single values (ADMIN_URI, VIA_URI).
- */
-function frontendOrigins(d: Awaited<ReturnType<typeof loadDeployment>>, env: Record<string, string>) {
-  const out: Record<string, string> = {}
-  // Its frontends' addresses, and on a machine at the client's site the local network ones (http://<address>:<port>).
-  const all = [...d.components.filter((c) => c.component.kind !== 'api').flatMap((c) => c.link.hostnames.map((h) => `https://${h}`)), ...lanOrigins(d)]
-  if (all.length) out.CORS_ORIGINS = all.join(',')
-  // Served on the site's network: the backend also accepts a page on its own host at any port (any IP or .local name).
-  if (lanOn(d)) out.CORS_SAME_HOST = 'true'
-  for (const c of d.components) {
-    const key = ORIGIN_KEYS[c.component.key]
-    const first = c.link.hostnames[0]
-    if (!key || !first) continue
-    out[key] = env[key] && c.link.hostnames.includes(env[key]) ? env[key] : first
-  }
-  return out
-}
-
-/**
- * config.json for a frontend: the deployment's API address and the titles shown before sign-in. Browsers read
- * this file, so it only ever holds public values.
- */
-function siteConfigFor(d: Awaited<ReturnType<typeof loadDeployment>>, env: Record<string, string>, frontHosts: string[]) {
-  const api = d.components.find((x) => x.component.kind === 'api')
-  const host = api?.link.hostnames[0]
-  if (!host) throw new JobError('This deployment has no backend, so the frontend would have no API to talk to')
-  const cfg: Record<string, string> = {
-    apiUrl: `https://${host}`,
-    adminTitle: env.ADMIN_TITLE || d.client.displayName,
-    loginTitle: env.ADMIN_LOGIN_PAGE_TITLE || d.client.displayName,
-  }
-  // The session cookie is SameSite=Lax, so a page must call an API on its own site. apiUrls maps each address the
-  // frontend is served on to the API address on the same site; the frontend prefers it over apiUrl. It's a JSON
-  // string because agents only accept identifier keys and string values here.
-  const urls: Record<string, string> = {}
-  for (const f of frontHosts) {
-    const same = sameSiteApiHost(f, api!.link.hostnames)
-    if (same) urls[f] = `https://${same}`
-  }
-  if (Object.keys(urls).length) cfg.apiUrls = JSON.stringify(urls)
-  return cfg
-}
-
-/** Redeploys a deployment's frontends at their versions, so config.json lists the backend's current addresses. */
-export async function refreshFrontends(job: Job, deploymentId: string, why: string, by: string) {
-  const d = await loadDeployment(deploymentId)
-  const fronts = d.components.filter((x) => x.component.kind !== 'api' && x.link.version && x.component.image)
-  if (!fronts.length) return
-  await job.log(`
-### ${why}`)
-  for (const f of fronts) await deployComponent(job, deploymentId, f.component.key, f.link.version!, by)
+  return addAppComponent(job, d, c, version, by)
 }
 
 /** What's kept in a deploy's task row: which component and version, never the env or registry password. */
@@ -477,11 +280,7 @@ export async function componentAction(job: Job, deploymentId: string, componentK
 
 export const REMOVE_COMPONENT_SINCE = '0.12.0'
 
-/**
- * Takes one optional component (a frontend such as the inventory assistant) off a deployment: its container or
- * files and Caddy route on the server, its DNS records, then its row. The backend is redeployed at the version it
- * runs, so it stops accepting browser calls from the removed frontend's address.
- */
+/** Takes one optional component off a deployment: its container and Caddy route on the server, its DNS records, then its row. */
 export async function removeComponent(job: Job, deploymentId: string, componentKey: string, by: string) {
   const d = await loadDeployment(deploymentId)
   const c = d.components.find((x) => x.component.key === componentKey)
@@ -516,67 +315,10 @@ export async function removeComponent(job: Job, deploymentId: string, componentK
       await applyCloudflareTunnel(job, d.server.id).catch((e: Error) => job.log(`! Couldn't take ${c.link.hostnames.join(', ')} off the tunnel: ${e.message}`))
     }
   }
-  if (c.component.kind !== 'api') await refreshBackend(job, deploymentId, `Letting the backend stop accepting calls from ${c.link.hostnames[0] ?? componentKey}`, by)
   await job.log(`✓ ${c.component.name} removed`)
 }
 
-/**
- * Removes a deployment for good: containers, Caddy routes, search key and index, its folder on the server, DNS
- * records pointing at the server, then the database and role. The client row goes last.
- */
+/** Removes a deployment for good; see removeAppDeployment. */
 export async function removeDeployment(job: Job, deploymentId: string, by: string) {
-  const d = await loadDeployment(deploymentId)
-  const {deployment, server, client} = d
-  if (deployment.appId !== (await vecAppId())) return removeAppDeployment(job, deploymentId, by)
-  // Removing VEC removes the client, and with it every container of the client on its server: other apps go first.
-  const others = await db
-    .select({id: schema.deployments.id})
-    .from(schema.deployments)
-    .where(and(eq(schema.deployments.clientId, client.id), ne(schema.deployments.id, deploymentId)))
-  if (others.length) throw new JobError(`${client.codename} also has ${others.length} other app deployment(s); remove those first`)
-  await job.log(`## Removing ${client.codename} from ${server.name}`)
-  // A client still being migrated shares its live database with the old pm2 backend: only staging goes.
-  const [migrating] = await db.select().from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
-  const keepDatabase = !!migrating && migrating.stage !== 'live'
-  // Nothing is touched unless the backup made it to the bucket: backupDeployment throws otherwise.
-  if (deployment.dbClusterId && deployment.databaseName && !keepDatabase) {
-    await backupDeployment(job, deploymentId, 'pre-delete', by, 'Automatic, before deleting the deployment')
-    await job.log('The backup is kept after the deployment is deleted (Settings → Deploy → Backups).\n')
-  }
-  await job.agent('removeDeployment', {removeDeployment: {code: client.codename, deleteFiles: true}}, 5 * 60_000)
-
-  await job.log('\n### DNS')
-  const zone = await baseZone()
-  const dns = await zoneDns(zone)
-  const records = await dns.records(zone.domain).catch(dnsJobError)
-  for (const host of d.components.flatMap((c) => c.link.hostnames)) {
-    if (!host.endsWith('.' + zone.domain)) continue
-    const name = host.slice(0, -(zone.domain.length + 1))
-    for (const r of records.filter((r) => r.name === name && r.type === 'A' && r.data === server.publicIp)) {
-      await dns.remove(zone.domain, r.id).catch(dnsJobError)
-      await job.log(`Deleted DNS ${host} → ${r.data}`)
-    }
-  }
-
-  if (deployment.dbClusterId && keepDatabase) {
-    await job.log('\n### Database')
-    if (migrating!.stagingMode === 'skip') {
-      await job.log(`Staging was skipped, so there's no ${migrating!.stagingDatabase} to drop`)
-    } else {
-      // Only a staging copy goes, so a cluster the dashboard can't reach (not yet a trusted source, say) doesn't hold
-      // up the cancel: the copy is left for removing by hand.
-      try {
-        await dropDatabase(deployment.dbClusterId, migrating!.stagingDatabase, job.log)
-      } catch (e) {
-        await job.log(`! Couldn't reach the cluster to drop ${migrating!.stagingDatabase} (${(e as Error).message}); drop it by hand if it was made`)
-      }
-    }
-    await job.log(`${deployment.databaseName} is the live database the old backend uses, so it was kept`)
-  } else if (deployment.dbClusterId && deployment.databaseName) {
-    await job.log('\n### Database')
-    await dropTenantDatabase(deployment.dbClusterId, deployment.databaseName, job.log)
-  }
-  await job.log(`\nThe server stays in the cluster's trusted sources; other deployments on it may need it.`)
-  await db.delete(schema.clients).where(eq(schema.clients.id, client.id))
-  await job.log(`✓ ${client.codename} removed`)
+  return removeAppDeployment(job, deploymentId, by)
 }

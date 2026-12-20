@@ -174,8 +174,7 @@ export async function collectServerLogs(serverId: string) {
     const [s] = await db.select({agentVersion: schema.servers.agentVersion, inventory: schema.servers.inventory}).from(schema.servers).where(eq(schema.servers.id, serverId))
     if (!s?.inventory || compareVersions(s.agentVersion ?? '0', LOGS_AGENT_SINCE) < 0) return
     const codeOf = new Map<string, string>()
-    const sources: {kind: 'pm2' | 'container'; name: string; cursor: string}[] = []
-    for (const p of s.inventory.pm2) if (PM2_NAME.test(p.name) && !p.name.startsWith('pm2-')) sources.push({kind: 'pm2', name: p.name, cursor: ''})
+    const sources: {kind: 'container'; name: string; cursor: string}[] = []
     for (const c of s.inventory.deployments ?? [])
       if (c.state !== 'files' && (c.live || c.state === 'running')) {
         sources.push({kind: 'container', name: c.container, cursor: ''})

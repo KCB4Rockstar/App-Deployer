@@ -108,7 +108,7 @@ export async function dbMoveBlocker(deploymentId: string, target: DbMoveTarget) 
   if (!from) return "The dashboard doesn't know where this deployment's database is"
   if (['legacy', 'provisioning'].includes(d.deployment.status)) return 'Its backend has to run in containers from the dashboard first'
   if (d.deployment.status === 'stopped') return 'The deployment is stopped; start it first'
-  if (!d.components.some((c) => c.component.kind === 'api' && c.link.version)) return "Its backend isn't deployed yet"
+  if (!d.components.some((c) => c.component.needsDatabase && c.link.version)) return "Nothing that uses its database is deployed yet"
   if (!(await backupTarget())) return 'The backup bucket has to be set up first (Settings → Deploy → Backups): the data travels through it'
   const agent = d.server.agentVersion ?? '0'
 
@@ -141,7 +141,7 @@ export async function moveDatabase(job: Job, deploymentId: string, target: DbMov
   if (moveNeedsHelper(d.server) && !helperId) throw new JobError('Pick the cloud server that dumps and fills the cluster for it')
   const code = d.client.codename
   const from = (await placeOf(d))!
-  const apis = d.components.filter((c) => c.component.kind === 'api' && c.link.version)
+  const apis = d.components.filter((c) => c.component.needsDatabase && c.link.version)
   const name = databaseNameFor(code) // the new database and its login
   const password = randomBytes(24).toString('base64url')
 

@@ -8,7 +8,6 @@ import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {baseZone, loadDeployment, serverNotReady} from '../deploy/deployments.ts'
 import {canonicalHost, checkDns, connectAlias, disconnectAlias, HOSTNAME} from '../deploy/domains.ts'
-import {sameSiteApiHost, suggestedApiHost} from '../deploy/helpers.ts'
 
 const fail = (code: 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT' | 'PRECONDITION_FAILED', message: string): never => {
   throw new TRPCError({code, message})
@@ -31,12 +30,6 @@ async function deployment(id: string) {
   }
 }
 
-/** A client mid-migration has its hostnames swapped by the migration, so domains wait until it's live. */
-async function migrating(deploymentId: string) {
-  const [m] = await db.select({stage: schema.migrations.stage}).from(schema.migrations).where(eq(schema.migrations.deploymentId, deploymentId))
-  return !!m && m.stage !== 'live'
-}
-
 export const domainsRouter = router({
   /** A deployment's custom domains, each with the DNS record it needs. */
   list: protectedProcedure.input(z.object({deploymentId: z.string().uuid()})).query(async ({input}) => {
@@ -48,15 +41,8 @@ export const domainsRouter = router({
       .innerJoin(schema.components, eq(schema.components.id, schema.domainAliases.componentId))
       .where(eq(schema.domainAliases.deploymentId, input.deploymentId))
       .orderBy(schema.domainAliases.createdAt)
-    // A page calls the backend on its own domain (the session cookie only goes there), so a frontend's custom domain
-    // needs a backend name beside it. Names added but not yet connected count, so the hint goes once it's added.
-    const apiHosts = [
-      ...(d.components.find((c) => c.component.kind === 'api')?.link.hostnames ?? []),
-      ...rows.filter((r) => r.component.kind === 'api').map((r) => r.alias.hostname),
-    ]
     return {
       serverIp: d.server.publicIp,
-      migrating: await migrating(input.deploymentId),
       aliases: rows.map(({alias, component}) => {
         const link = d.components.find((c) => c.component.id === component.id)?.link
         return {
@@ -68,9 +54,6 @@ export const domainsRouter = router({
           lastCheck: alias.lastCheck,
           target: canonicalHost(link?.hostnames ?? [], zone.domain),
           createdAt: alias.createdAt,
-          /** For a frontend's domain: the backend name it would call, or the one to add (missingApi) if there's none. */
-          apiHost: component.kind === 'api' ? null : sameSiteApiHost(alias.hostname, apiHosts),
-          missingApi: component.kind !== 'api' && !sameSiteApiHost(alias.hostname, apiHosts) ? suggestedApiHost(alias.hostname) : null,
         }
       }),
     }
@@ -86,7 +69,6 @@ export const domainsRouter = router({
         fail('BAD_REQUEST', `${host} is under ${zone.domain}, which the dashboard manages itself; custom domains are the client's own names`)
       const d = await deployment(input.deploymentId)
       const c = d.components.find((x) => x.component.key === input.component) ?? fail('NOT_FOUND', `${input.component} isn't part of this client`)
-      if (await migrating(d.deployment.id)) fail('PRECONDITION_FAILED', 'Finish or cancel the migration first; it replaces the hostnames when it switches')
       const [taken] = await db.select().from(schema.domainAliases).where(eq(schema.domainAliases.hostname, host))
       if (taken) fail('CONFLICT', `${host} is already added`)
       const used = await db.select({hostnames: schema.deploymentComponents.hostnames}).from(schema.deploymentComponents)
@@ -118,7 +100,6 @@ export const domainsRouter = router({
     const d = await deployment(alias.deploymentId)
     const notReady = serverNotReady(d.server)
     if (notReady) fail('PRECONDITION_FAILED', notReady)
-    if (await migrating(d.deployment.id)) fail('PRECONDITION_FAILED', 'Finish or cancel the migration first')
     const r = await startJob(
       {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.client.codename, hostname: alias.hostname, action: 'connect'}} as unknown as CommandArgs, requestedBy: ctx.user.label},
       (job) => connectAlias(job, alias.id, ctx.user.label),
@@ -137,7 +118,6 @@ export const domainsRouter = router({
       await audit(ctx.user, 'domain.remove', `deployment:${d.deployment.id}`, {hostname: alias.hostname}, ctx.ip)
       return {taskId: null}
     }
-    if (await migrating(d.deployment.id)) fail('PRECONDITION_FAILED', 'Finish or cancel the migration first')
     const r = await startJob(
       {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.client.codename, hostname: alias.hostname, action: 'remove'}} as unknown as CommandArgs, requestedBy: ctx.user.label},
       (job) => disconnectAlias(job, alias.id, ctx.user.label),

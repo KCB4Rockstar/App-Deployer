@@ -22,18 +22,12 @@ import (
 )
 
 // A client's own files (logos and images in public, print templates in views, sketches, expense attachments) move
-// with it when it's migrated off pm2. The old server packs them from the pm2 app's folder into a tar.gz that it
-// uploads to the backup bucket; the new server downloads it and puts the files in the backend's mounted folders.
-// Both sides only ever see pre-signed URLs. Nothing on the old server is changed or removed.
+// with it when it moves to another server. The old server packs them from the backend's mounted folders into a tar.gz
+// that it uploads to the backup bucket; the new server downloads it and puts the files in the backend's mounted
+// folders. Both sides only ever see pre-signed URLs. Nothing on the old server is changed or removed.
 
 // The folders copied. logs stay behind: they belong to the old server.
 var clientFileDirs = []string{"public", "views", "sketches", "expenses"}
-
-type packFilesSpec struct {
-	Pm2Name  string   `json:"pm2Name"`
-	PartSize int      `json:"partSize"`
-	PartURLs []string `json:"partUrls"`
-}
 
 type packDeployedFilesSpec struct {
 	Code      string   `json:"code"`
@@ -46,20 +40,7 @@ func (s packDeployedFilesSpec) validate() error {
 	if !reCode.MatchString(s.Code) || !reCode.MatchString(s.Component) {
 		return errors.New("bad code or component")
 	}
-	// Same part rules as packing a pm2 app's files.
-	return packFilesSpec{Pm2Name: "x", PartSize: s.PartSize, PartURLs: s.PartURLs}.validate()
-}
-
-type unpackFilesSpec struct {
-	Code      string `json:"code"`
-	Component string `json:"component"`
-	URL       string `json:"url"`
-}
-
-func (s packFilesSpec) validate() error {
 	switch {
-	case !rePm2Name.MatchString(s.Pm2Name):
-		return errors.New("bad pm2 app name")
 	case s.PartSize < 5<<20, s.PartSize > 512<<20:
 		return errors.New("bad part size")
 	case len(s.PartURLs) == 0, len(s.PartURLs) > 2000:
@@ -73,6 +54,12 @@ func (s packFilesSpec) validate() error {
 	return nil
 }
 
+type unpackFilesSpec struct {
+	Code      string `json:"code"`
+	Component string `json:"component"`
+	URL       string `json:"url"`
+}
+
 func (s unpackFilesSpec) validate() error {
 	switch {
 	case !reCode.MatchString(s.Code), !reCode.MatchString(s.Component):
@@ -81,21 +68,6 @@ func (s unpackFilesSpec) validate() error {
 		return errors.New("files only come from DigitalOcean Spaces")
 	}
 	return nil
-}
-
-// packLegacyFiles uploads the pm2 app's client folders as one tar.gz.
-func packLegacyFiles(ctx context.Context, s packFilesSpec, out io.Writer) error {
-	if err := s.validate(); err != nil {
-		return err
-	}
-	p, err := findPm2(ctx, s.Pm2Name)
-	if err != nil {
-		return err
-	}
-	if p.Cwd == nil || *p.Cwd == "" {
-		return fmt.Errorf("pm2 doesn't report a folder for %s", s.Pm2Name)
-	}
-	return packDir(ctx, *p.Cwd, s.PartSize, s.PartURLs, out)
 }
 
 // packFiles uploads a deployed backend's client folders as one tar.gz, to move it to another server. Only reads.
@@ -370,45 +342,4 @@ func unpackInto(ctx context.Context, code, component string, tr *tar.Reader, out
 	}
 	fmt.Fprintln(out, "\nDone")
 	return nil
-}
-
-// copyLegacyFilesSpec: copying a pm2 app's client folders into a deployment's backend on the same machine (a local
-// machine moving to containers in place). The pm2 app's folder is only read.
-type copyLegacyFilesSpec struct {
-	Pm2Name   string `json:"pm2Name"`
-	Code      string `json:"code"`
-	Component string `json:"component"`
-}
-
-func copyLegacyFiles(ctx context.Context, s copyLegacyFilesSpec, out io.Writer) error {
-	if !reCode.MatchString(s.Code) || !reCode.MatchString(s.Component) {
-		return errors.New("bad deployment or component")
-	}
-	// Only reads the app's folder, so a pm2 for Windows app counts too (through /mnt/c).
-	p, err := findPm2Any(ctx, s.Pm2Name)
-	if err != nil {
-		return err
-	}
-	dir := appDir(p)
-	if dir == "" {
-		return fmt.Errorf("pm2 doesn't report a folder for %s", s.Pm2Name)
-	}
-	fmt.Fprintf(out, "Copying from %s\n", dir)
-	pr, pw := io.Pipe()
-	go func() {
-		tw := tar.NewWriter(pw)
-		var err error
-		for _, d := range clientFileDirs {
-			if _, _, err = tarFolder(tw, dir, d, out); err != nil {
-				break
-			}
-		}
-		if err == nil {
-			err = tw.Close()
-		}
-		pw.CloseWithError(err)
-	}()
-	err = unpackInto(ctx, s.Code, s.Component, tar.NewReader(pr), out)
-	pr.CloseWithError(err)
-	return err
 }

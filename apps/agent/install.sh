@@ -74,9 +74,9 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/deployer-agent run
 Restart=always
 RestartSec=5
-# Stop only the agent on a restart: a pm2 daemon it happened to start must keep running with its apps.
+# Stop only the agent on a restart: anything it happened to start must keep running.
 KillMode=process
-# Root, unsandboxed: the agent reads every user's pm2 list and the nginx config, runs the setup steps built into it
+# Root, unsandboxed: the agent reads the nginx config and the deployments' settings, runs the setup steps built into it
 # (apt, Docker, Caddy) and replaces its own binary when updated from the dashboard. It only runs its typed commands.
 User=root
 

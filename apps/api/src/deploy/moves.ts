@@ -46,7 +46,7 @@ export async function moveDeployment(job: Job, deploymentId: string, targetServe
   const source = d.server
   const to = target!
   const code = d.client.codename
-  const apis = d.components.filter((c) => c.component.kind === 'api' && c.link.version)
+  const apis = d.components.filter((c) => c.component.needsDatabase && c.link.version)
   const deployed = d.components.filter((c) => c.link.version)
   const zone = await baseZone()
   const hosts = deployed.flatMap((c) => c.link.hostnames)

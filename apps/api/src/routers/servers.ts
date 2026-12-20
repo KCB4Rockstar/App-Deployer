@@ -15,24 +15,22 @@ import {agentRelease, compareVersions} from '../agent/release.ts'
 import {AGENT_CHANGES} from '../agent/changelog.ts'
 
 /** Missing setup steps that can run now. Null when the agent is too old to report setup. */
-/**
- * Local servers are reached through the tunnel, so they get the local Caddy (127.0.0.1:8090, behind the tunnel) and
- * Meilisearch on the machine's own network instead of the cloud servers' Caddy on ports 80/443.
- */
-const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
+/** Local servers are reached through the tunnel, so they get the local Caddy (127.0.0.1:8090, behind the tunnel) instead of the cloud servers' Caddy on ports 80/443. */
+const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'wsl-mirrored', 'postgres-local'])
 /** On local servers Docker waits until clients run there in containers, so it doesn't count as missing setup. */
 const LOCAL_AUTO_STEPS = new Set(['updates', 'swap'])
-/** Only for local servers (the agent reports them everywhere): a cloud server has its own Caddy and Meilisearch. */
-const LOCAL_ONLY_STEPS = new Set(['caddy-local', 'meilisearch-local', 'wsl-mirrored', 'postgres-local'])
+/** Only for local servers (the agent reports them everywhere): a cloud server has its own Caddy. */
+const LOCAL_ONLY_STEPS = new Set(['caddy-local', 'wsl-mirrored', 'postgres-local'])
 
-/** VEC's print service (libraries for backends run by pm2): older agents still report the step. Never needed here. */
-const RETIRED_STEPS = new Set(['print'])
+/** Steps of VEC's that agents before 0.39.0 still report (print libraries, Meilisearch). Never needed here. */
+const RETIRED_STEPS = new Set(['print', 'meilisearch', 'meilisearch-local'])
 
 export function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet' | 'local' = 'droplet') {
   if (!inventory?.setup) return null
   return inventory.setup
-    .filter((c) => c.state === 'missing' && !RETIRED_STEPS.has(c.step) && (kind === 'droplet' ? !LOCAL_ONLY_STEPS.has(c.step) : LOCAL_AUTO_STEPS.has(c.step)))
+    .filter((c) => c.state === 'missing' && (kind === 'droplet' ? !LOCAL_ONLY_STEPS.has(c.step) : LOCAL_AUTO_STEPS.has(c.step)))
     .map((c) => c.step)
+    .filter((st): st is SetupStep => !RETIRED_STEPS.has(st))
 }
 
 /** Agents from 0.2.0 can replace themselves when asked; older ones need the install command run once. */
@@ -211,9 +209,9 @@ export const serversRouter = router({
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'This agent is too old to run setup. Update the agent first.'})
       const steps = input.steps ?? pendingSetup(row.inventory, row.kind)!
       if (row.kind === 'local' && steps.some((st) => !LOCAL_STEPS.has(st)))
-        throw new TRPCError({code: 'BAD_REQUEST', message: "That's the cloud-server version; local servers get the local Caddy and Meilisearch"})
+        throw new TRPCError({code: 'BAD_REQUEST', message: "That's the cloud-server version; local servers get the local Caddy"})
       if (row.kind !== 'local' && steps.some((st) => LOCAL_ONLY_STEPS.has(st)))
-        throw new TRPCError({code: 'BAD_REQUEST', message: "That's the local-server version; cloud servers get Caddy and Meilisearch on their own"})
+        throw new TRPCError({code: 'BAD_REQUEST', message: "That's the local-server version; cloud servers get their own Caddy"})
       if (!steps.length) throw new TRPCError({code: 'BAD_REQUEST', message: 'Nothing to set up'})
       for (const step of steps) {
         const c = checks.find((x) => x.step === step)
