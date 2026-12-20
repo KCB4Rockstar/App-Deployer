@@ -2,7 +2,7 @@
 // as each component's settings say (port, health path, folders, migrate command), with the deployment's own settings
 // as their environment. None of VEC's shared settings, search, report seeds or frontend config apply to them.
 import {randomBytes} from 'node:crypto'
-import {and, eq, ne} from 'drizzle-orm'
+import {eq} from 'drizzle-orm'
 import type {DeploySpec} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
@@ -85,7 +85,7 @@ export async function appSpec(d: Deployment, c: Component, version: string, regi
   if (k.serverFolders.length && compareVersions(d.server.agentVersion ?? '0', SERVER_FOLDERS_AGENT_SINCE) < 0)
     throw new JobError(`${k.name} reads folders on the server, which needs agent ${SERVER_FOLDERS_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`)
   const spec: DeploySpec = {
-    code: d.client.codename,
+    code: d.deployment.codename,
     component: k.key,
     kind: k.kind,
     image: k.image!,
@@ -145,7 +145,7 @@ export async function provisionApp(job: Job, deploymentId: string, versions: Rec
   const d = await loadDeployment(deploymentId)
   const {deployment, server} = d
   await setStatus(deploymentId, 'provisioning')
-  await job.log(`## Provisioning ${d.client.codename} on ${server.name}`)
+  await job.log(`## Provisioning ${d.deployment.codename} on ${server.name}`)
   try {
     if (d.components.some((c) => c.component.needsDatabase)) {
       const own = await ownSettings(deploymentId)
@@ -202,14 +202,13 @@ export async function backupBeforeAppUpdate(job: Job, d: Deployment, c: Componen
 }
 
 /**
- * Removes one app's deployment of a client: a backup of its database first, then its containers, routes and
- * folders (the client's other apps stay), its DNS records, its database, and the row. The client goes too when this
- * was its last deployment.
+ * Removes a deployment: a backup of its database first, then its containers, routes and folders (other deployments
+ * on the server stay), its DNS records, its database, and the row.
  */
 export async function removeAppDeployment(job: Job, deploymentId: string, by: string) {
   const d = await loadDeployment(deploymentId)
-  const {deployment, server, client} = d
-  await job.log(`## Removing ${client.codename}'s ${d.components.map((c) => c.component.name).join(', ') || 'deployment'} from ${server.name}`)
+  const {deployment, server} = d
+  await job.log(`## Removing ${deployment.codename}'s ${d.components.map((c) => c.component.name).join(', ') || 'deployment'} from ${server.name}`)
   if (deployment.databaseName && (await ownSettings(deploymentId)).DB2_PASSWORD) {
     await backupDeployment(job, deploymentId, 'pre-delete', by, 'Automatic, before deleting the deployment')
     await job.log('The backup is kept after the deployment is deleted (Backups page).\n')
@@ -219,7 +218,7 @@ export async function removeAppDeployment(job: Job, deploymentId: string, by: st
     await disableLan(job, deploymentId)
   }
   if (d.components.length)
-    await job.agent('removeDeployment', {removeDeployment: {code: client.codename, deleteFiles: true, components: d.components.map((c) => c.component.key)}}, 5 * 60_000)
+    await job.agent('removeDeployment', {removeDeployment: {code: deployment.codename, deleteFiles: true, components: d.components.map((c) => c.component.key)}}, 5 * 60_000)
 
   const hosts = d.components.flatMap((c) => c.link.hostnames)
   if (hosts.length && server.publicIp && server.kind !== 'local') {
@@ -242,8 +241,6 @@ export async function removeAppDeployment(job: Job, deploymentId: string, by: st
     await job.log(`${deployment.databaseName} on ${server.name}'s own Postgres is kept (backed up above); drop it there by hand when it's no longer wanted`)
   }
   await db.delete(schema.deployments).where(eq(schema.deployments.id, deploymentId))
-  const [other] = await db.select({id: schema.deployments.id}).from(schema.deployments).where(and(eq(schema.deployments.clientId, client.id), ne(schema.deployments.id, deploymentId)))
-  if (!other) await db.delete(schema.clients).where(eq(schema.clients.id, client.id))
   if (server.kind === 'local' && hosts.length && (await cloudflareBaseZone())) {
     await job.log('\n### Tunnel')
     await applyCloudflareTunnel(job, server.id).catch((e: Error) => job.log(`! Couldn't take ${hosts.join(', ')} off the tunnel: ${e.message}`))
@@ -256,7 +253,7 @@ export async function removeAppDeployment(job: Job, deploymentId: string, by: st
 
 /** Adds a component to an app's deployment that's already running: its hostname published (DNS or tunnel), then deployed. */
 export async function addAppComponent(job: Job, d: Deployment, c: Component, version: string, by: string) {
-  await job.log(`## Adding ${c.component.name} to ${d.client.codename}`)
+  await job.log(`## Adding ${c.component.name} to ${d.deployment.codename}`)
   if (c.link.hostnames.length) {
     if (d.server.kind === 'local') {
       await job.log('\n### Tunnel')

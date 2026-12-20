@@ -135,31 +135,17 @@ async function hostOwners() {
   const owners = new Map<string, {codename: string; component: string | null}>()
   const zone = (await db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base')))[0]
   const deployed = await db
-    .select({hostnames: schema.deploymentComponents.hostnames, codename: schema.clients.codename, component: schema.components.key})
+    .select({hostnames: schema.deploymentComponents.hostnames, codename: schema.deployments.codename, component: schema.components.key})
     .from(schema.deploymentComponents)
     .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
   for (const d of deployed) for (const h of d.hostnames) owners.set(h.toLowerCase(), {codename: d.codename, component: d.component})
   const aliases = await db
-    .select({hostname: schema.domainAliases.hostname, codename: schema.clients.codename, component: schema.components.key})
+    .select({hostname: schema.domainAliases.hostname, codename: schema.deployments.codename, component: schema.components.key})
     .from(schema.domainAliases)
     .innerJoin(schema.deployments, eq(schema.deployments.id, schema.domainAliases.deploymentId))
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .innerJoin(schema.components, eq(schema.components.id, schema.domainAliases.componentId))
   for (const a of aliases) owners.set(a.hostname.toLowerCase(), {codename: a.codename, component: a.component})
-  // Local servers: <name>.<tunnel domain> and <name>api.<tunnel domain> belong to the tunnel's client.
-  const {tunnelSettings, tunnelHosts} = await import('./tunnels.ts')
-  const tunnelDomain = (await tunnelSettings()).domain
-  const tunnelRows = await db
-    .select({name: schema.tunnels.name, codename: schema.clients.codename})
-    .from(schema.tunnels)
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.tunnels.clientId))
-  for (const t of tunnelDomain ? tunnelRows : []) {
-    const h = tunnelHosts(t.name, tunnelDomain)
-    owners.set(h.front, {codename: t.codename, component: null})
-    owners.set(h.api, {codename: t.codename, component: null})
-  }
   return (host: string) => {
     const h = host.toLowerCase()
     const known = owners.get(h)

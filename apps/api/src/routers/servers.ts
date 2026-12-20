@@ -209,9 +209,8 @@ export const serversRouter = router({
     const blocked = postgresBlocker(s)
     if (blocked) return {blocked, since: POSTGRES_AGENT_SINCE, error: null, pg: null}
     const owners = await db
-      .select({database: schema.deployments.databaseName, codename: schema.clients.codename, appName: schema.apps.name})
+      .select({database: schema.deployments.databaseName, codename: schema.deployments.codename, appName: schema.apps.name})
       .from(schema.deployments)
-      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
       .innerJoin(schema.apps, eq(schema.apps.id, schema.deployments.appId))
       .where(eq(schema.deployments.serverId, s.id))
     const lb = schema.localBackups
@@ -411,11 +410,10 @@ export const serversRouter = router({
         requestedBy: t.requestedBy,
         createdAt: t.createdAt,
         finishedAt: t.finishedAt,
-        client: schema.clients.codename,
+        client: schema.deployments.codename,
       })
       .from(t)
       .leftJoin(schema.deployments, eq(schema.deployments.id, t.deploymentId))
-      .leftJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
       .where(eq(t.serverId, input.id))
       .orderBy(desc(t.createdAt))
       .limit(15)

@@ -80,7 +80,7 @@ export const handoverRouter = router({
         return {
           deploymentId: id,
           name: t.d.deployment.name,
-          codename: t.d.client.codename,
+          codename: t.d.deployment.codename,
           server: t.d.server.name,
           origin: t.origin,
           agentUrl: t.agentUrl,

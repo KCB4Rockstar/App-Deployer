@@ -41,18 +41,17 @@ export const tasksRouter = router({
           finishedAt: t.finishedAt,
           serverId: t.serverId,
           serverName: schema.servers.name,
-          client: schema.clients.codename,
+          client: schema.deployments.codename,
         })
         .from(t)
         .innerJoin(schema.servers, eq(schema.servers.id, t.serverId))
         .leftJoin(schema.deployments, eq(schema.deployments.id, t.deploymentId))
-        .leftJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
         .where(
           and(
             input.status ? eq(t.status, input.status) : undefined,
             input.kind ? eq(t.kind, input.kind) : undefined,
             input.serverId ? eq(t.serverId, input.serverId) : undefined,
-            input.client ? or(eq(schema.clients.codename, input.client), eq(codeInArgs, input.client)) : undefined,
+            input.client ? or(eq(schema.deployments.codename, input.client), eq(codeInArgs, input.client)) : undefined,
             input.before ? lt(t.createdAt, new Date(input.before)) : undefined,
           ),
         )

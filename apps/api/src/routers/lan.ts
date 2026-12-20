@@ -84,7 +84,7 @@ export const lanRouter = router({
       const r = await startJob(
         {serverId: d.server.id, deploymentId: input.deploymentId, kind: 'deploy', args: {}, requestedBy: ctx.user.label},
         async (job) => {
-          await job.log(`## Local network access for ${d.client.codename}`)
+          await job.log(`## Local network access for ${d.deployment.codename}`)
           await applyLan(job, input.deploymentId)
         },
       )

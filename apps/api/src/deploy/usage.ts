@@ -49,13 +49,12 @@ function containerUsage(server: Server, code: string) {
 /** What one of the dashboard's clients takes on its server. */
 export async function deploymentUsage(deploymentId: string): Promise<ClientUsage & {server: string}> {
   const [row] = await db
-    .select({d: schema.deployments, client: schema.clients, server: schema.servers})
+    .select({d: schema.deployments, server: schema.servers})
     .from(schema.deployments)
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .innerJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
     .where(eq(schema.deployments.id, deploymentId))
   if (!row) return {memoryBytes: null, diskBytes: null, databaseBytes: null, note: 'No server', server: ''}
-  const c = containerUsage(row.server, row.client.codename)
+  const c = containerUsage(row.server, row.d.codename)
   return {
     server: row.server.name,
     memoryBytes: c.reported ? c.memoryBytes : null,
@@ -82,17 +81,16 @@ export type ServerClientRow = ClientUsage & {
 export async function serverClients(server: Server): Promise<ServerClientRow[]> {
   const inv = server.inventory
   const deps = await db
-    .select({d: schema.deployments, client: schema.clients})
+    .select()
     .from(schema.deployments)
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .where(eq(schema.deployments.serverId, server.id))
   const rows: ServerClientRow[] = []
   // Deployments still on review/staging are reached through their pm2 app below; staging's containers count here.
-  for (const {d, client} of deps) {
-    const c = containerUsage(server, client.codename)
+  for (const d of deps) {
+    const c = containerUsage(server, d.codename)
     rows.push({
-      codename: client.codename,
-      displayName: client.displayName,
+      codename: d.codename,
+      displayName: d.displayName,
       kind: 'containers',
       pm2Name: null,
       windows: false,

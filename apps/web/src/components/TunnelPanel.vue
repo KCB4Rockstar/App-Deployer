@@ -21,8 +21,6 @@ const q = useQuery({
   refetchInterval: 10_000,
 })
 const d = computed(() => q.data.value)
-const deployments = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), staleTime: 60_000})
-const codenames = computed(() => [...new Set((deployments.data.value ?? []).map((x) => x.codename))].sort())
 
 const taskId = ref<string | null>(null)
 const note = ref<string | null>(null)
@@ -38,9 +36,9 @@ function refresh() {
 
 // ---- add
 const adding = ref(false)
-const form = ref({name: '', client: '', frontendPort: '', backendPort: ''})
+const form = ref({name: '', frontendPort: '', backendPort: ''})
 function openAdd() {
-  form.value = {name: '', client: '', frontendPort: String(d.value?.next.frontendPort ?? 1000), backendPort: String(d.value?.next.backendPort ?? 3015)}
+  form.value = {name: '', frontendPort: String(d.value?.next.frontendPort ?? 1000), backendPort: String(d.value?.next.backendPort ?? 3015)}
   add.reset()
   adding.value = true
 }
@@ -55,7 +53,6 @@ const add = useMutation({
     trpc.tunnels.add.mutate({
       serverId: props.serverId,
       name: form.value.name.trim(),
-      client: form.value.client.trim() || undefined,
       frontendPort: Number(form.value.frontendPort) || undefined,
       backendPort: Number(form.value.backendPort) || undefined,
     }),
@@ -109,7 +106,6 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
             <th class="py-2 pr-3 font-medium">Name</th>
             <th class="py-2 pr-3 font-medium">Front end</th>
             <th class="py-2 pr-3 font-medium">API</th>
-            <th class="py-2 pr-3 font-medium">Deployment</th>
             <th class="py-2" />
           </tr>
         </thead>
@@ -125,10 +121,6 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
               <span class="font-mono text-xs">{{ t.hosts.api }}</span>
               <span class="tabular ml-1 text-xs text-fg-muted">→ :{{ t.backendPort }}</span>
               <Badge :tone="tone(t.api)" class="ml-2" :title="t.api?.error || undefined">{{ label(t.api) }}</Badge>
-            </td>
-            <td class="py-2 pr-3">
-              <RouterLink v-if="t.client" :to="`/deployments/${t.client}`" class="hover:underline">{{ t.client }}</RouterLink>
-              <span v-else class="text-fg-muted">—</span>
             </td>
             <td class="py-2 text-right">
               <Button size="icon" variant="ghost" aria-label="Remove" title="Stop publishing this name" :disabled="busy" @click="confirmRemove(t)"><Trash2 class="size-4" /></Button>
@@ -153,10 +145,6 @@ const label = (p: Proxy) => (!p ? 'not published' : p.status === 'running' ? 'li
     <form class="space-y-4" @submit.prevent="add.mutate()">
       <Field label="Name" :hint="nameHint">
         <Input v-model="form.name" mono placeholder="acme" />
-      </Field>
-      <Field label="Deployment" hint="Optional. Links the name to a deployment in the dashboard, so its requests count under that deployment.">
-        <Input v-model="form.client" mono list="tunnel-clients" placeholder="codename" />
-        <datalist id="tunnel-clients"><option v-for="c in codenames" :key="c" :value="c" /></datalist>
       </Field>
       <div class="grid grid-cols-2 gap-3">
         <Field label="Front end port" hint="Where the admin is served on this machine."><Input v-model="form.frontendPort" mono /></Field>

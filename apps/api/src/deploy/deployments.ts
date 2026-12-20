@@ -46,9 +46,8 @@ export async function setDeploymentSetting(deploymentId: string, key: string, va
 
 export async function loadDeployment(deploymentId: string) {
   const [row] = await db
-    .select({deployment: schema.deployments, client: schema.clients, server: schema.servers})
+    .select({deployment: schema.deployments, server: schema.servers})
     .from(schema.deployments)
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .leftJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
     .where(eq(schema.deployments.id, deploymentId))
   if (!row) throw new JobError('Deployment not found')
@@ -202,7 +201,7 @@ export function deploySummary(code: string, component: string, version: string):
 export async function componentAction(job: Job, deploymentId: string, componentKey: string, action: 'restart' | 'stop' | 'start') {
   const d = await loadDeployment(deploymentId)
   await job.log(`## ${action} ${componentKey}`)
-  await job.agent('componentAction', {componentAction: {code: d.client.codename, component: componentKey, action}}, 3 * 60_000)
+  await job.agent('componentAction', {componentAction: {code: d.deployment.codename, component: componentKey, action}}, 3 * 60_000)
   await setStatus(deploymentId, action === 'stop' ? 'stopped' : 'healthy')
   await job.log('✓ done')
 }
@@ -216,8 +215,8 @@ export async function removeComponent(job: Job, deploymentId: string, componentK
   const d = await loadDeployment(deploymentId)
   const c = d.components.find((x) => x.component.key === componentKey)
   if (!c) throw new JobError(`${componentKey} isn't part of this deployment`)
-  await job.log(`## Removing ${c.component.name} from ${d.client.codename}`)
-  await job.agent('removeComponent', {removeComponent: {code: d.client.codename, component: componentKey}}, 3 * 60_000)
+  await job.log(`## Removing ${c.component.name} from ${d.deployment.codename}`)
+  await job.agent('removeComponent', {removeComponent: {code: d.deployment.codename, component: componentKey}}, 3 * 60_000)
 
   if (d.server.publicIp) {
     await job.log(`\n### DNS`)

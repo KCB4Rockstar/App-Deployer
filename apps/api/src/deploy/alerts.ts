@@ -291,7 +291,7 @@ async function checkClients(c: AlertConfig) {
     .select({
       deploymentId: schema.deployments.id,
       status: schema.deployments.status,
-      codename: schema.clients.codename,
+      codename: schema.deployments.codename,
       componentKey: schema.components.key,
       componentName: schema.components.name,
       kind: schema.components.kind,
@@ -300,7 +300,6 @@ async function checkClients(c: AlertConfig) {
     })
     .from(schema.deploymentComponents)
     .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .innerJoin(schema.components, eq(schema.components.id, schema.deploymentComponents.componentId))
     .where(and(isNotNull(schema.deploymentComponents.version), inArray(schema.deployments.status, ['healthy', 'degraded', 'failed'])))
   // A client stopped or removed in the dashboard isn't checked; a problem open for it ends quietly, as it's on purpose.
@@ -338,11 +337,10 @@ async function checkTasks(c: AlertConfig) {
   const since = lastTaskCheck
   lastTaskCheck = new Date()
   const failed = await db
-    .select({task: schema.serverTasks, server: schema.servers.name, codename: schema.clients.codename})
+    .select({task: schema.serverTasks, server: schema.servers.name, codename: schema.deployments.codename})
     .from(schema.serverTasks)
     .innerJoin(schema.servers, eq(schema.servers.id, schema.serverTasks.serverId))
     .leftJoin(schema.deployments, eq(schema.deployments.id, schema.serverTasks.deploymentId))
-    .leftJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .where(and(eq(schema.serverTasks.status, 'failed'), gt(schema.serverTasks.finishedAt, since)))
     .orderBy(schema.serverTasks.finishedAt)
   for (const f of failed.slice(0, 10)) {

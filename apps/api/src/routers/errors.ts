@@ -89,11 +89,10 @@ export const errorsRouter = router({
       const clients = [...new Set(rows.filter((r) => r.client && r.source === 'container').map((r) => r.client!))]
       const deploys = clients.length
         ? await db
-            .select({codename: schema.clients.codename, at: schema.serverTasks.finishedAt, args: schema.serverTasks.args})
+            .select({codename: schema.deployments.codename, at: schema.serverTasks.finishedAt, args: schema.serverTasks.args})
             .from(schema.serverTasks)
             .innerJoin(schema.deployments, eq(schema.deployments.id, schema.serverTasks.deploymentId))
-            .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
-            .where(and(eq(schema.serverTasks.kind, 'deploy'), eq(schema.serverTasks.status, 'succeeded'), inArray(schema.clients.codename, clients)))
+            .where(and(eq(schema.serverTasks.kind, 'deploy'), eq(schema.serverTasks.status, 'succeeded'), inArray(schema.deployments.codename, clients)))
             .orderBy(desc(schema.serverTasks.finishedAt))
         : []
       const newSince = (r: (typeof rows)[number]) => {

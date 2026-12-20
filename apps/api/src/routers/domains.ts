@@ -101,7 +101,7 @@ export const domainsRouter = router({
     const notReady = serverNotReady(d.server)
     if (notReady) fail('PRECONDITION_FAILED', notReady)
     const r = await startJob(
-      {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.client.codename, hostname: alias.hostname, action: 'connect'}} as unknown as CommandArgs, requestedBy: ctx.user.label},
+      {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.deployment.codename, hostname: alias.hostname, action: 'connect'}} as unknown as CommandArgs, requestedBy: ctx.user.label},
       (job) => connectAlias(job, alias.id, ctx.user.label),
     )
     await audit(ctx.user, 'domain.connect', `deployment:${d.deployment.id}`, {hostname: alias.hostname, task: r.taskId}, ctx.ip)
@@ -119,7 +119,7 @@ export const domainsRouter = router({
       return {taskId: null}
     }
     const r = await startJob(
-      {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.client.codename, hostname: alias.hostname, action: 'remove'}} as unknown as CommandArgs, requestedBy: ctx.user.label},
+      {serverId: d.server.id, deploymentId: d.deployment.id, kind: 'domain', args: {domain: {code: d.deployment.codename, hostname: alias.hostname, action: 'remove'}} as unknown as CommandArgs, requestedBy: ctx.user.label},
       (job) => disconnectAlias(job, alias.id, ctx.user.label),
     )
     await audit(ctx.user, 'domain.remove', `deployment:${d.deployment.id}`, {hostname: alias.hostname, task: r.taskId}, ctx.ip)

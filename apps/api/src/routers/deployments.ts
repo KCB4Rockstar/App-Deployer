@@ -83,7 +83,7 @@ export async function startDeploy(ctx: Ctx, deploymentId: string, component: str
       serverId: d.server.id,
       deploymentId,
       kind: 'deploy',
-      args: deploySummary(d.client.codename, component, version),
+      args: deploySummary(d.deployment.codename, component, version),
       requestedBy: ctx.user.label,
     },
     (job) => deployComponent(job, deploymentId, component, version, ctx.user.label, {rollback}),
@@ -106,10 +106,9 @@ export const deploymentsRouter = router({
       .where(inArray(schema.deployments.status, ['provisioning', 'healthy', 'degraded', 'deploying', 'failed', 'stopped']))
     const apps = await db.select().from(schema.apps).orderBy(schema.apps.sort, schema.apps.name)
     const clients = await db
-      .select({codename: schema.clients.codename, displayName: schema.clients.displayName, appId: schema.deployments.appId})
-      .from(schema.clients)
-      .leftJoin(schema.deployments, eq(schema.deployments.clientId, schema.clients.id))
-      .orderBy(schema.clients.displayName)
+      .select({codename: schema.deployments.codename, displayName: schema.deployments.displayName, appId: schema.deployments.appId})
+      .from(schema.deployments)
+      .orderBy(schema.deployments.displayName)
     return {
       apps: apps.map((a) => ({id: a.id, key: a.key, name: a.name, settings: a.manifest?.settings ?? []})),
       /** Existing clients, with the apps each already has (another app can be added to one). */
@@ -189,8 +188,8 @@ export const deploymentsRouter = router({
       .select({
         id: schema.deployments.id,
         status: schema.deployments.status,
-        codename: schema.clients.codename,
-        displayName: schema.clients.displayName,
+        codename: schema.deployments.codename,
+        displayName: schema.deployments.displayName,
         serverId: schema.servers.id,
         serverName: schema.servers.name,
         serverKind: schema.servers.kind,
@@ -202,10 +201,9 @@ export const deploymentsRouter = router({
         appName: schema.apps.name,
       })
       .from(schema.deployments)
-      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
       .innerJoin(schema.apps, eq(schema.apps.id, schema.deployments.appId))
       .leftJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
-      .orderBy(schema.clients.displayName)
+      .orderBy(schema.deployments.displayName)
     const comps = rows.length
       ? await db
           .select({
@@ -232,10 +230,10 @@ export const deploymentsRouter = router({
     .input(z.object({codename: z.string(), displayName: z.string().trim().min(1).max(100)}))
     .mutation(async ({ctx, input}) => {
       const [row] = await db
-        .update(schema.clients)
+        .update(schema.deployments)
         .set({displayName: input.displayName})
-        .where(eq(schema.clients.codename, input.codename))
-        .returning({id: schema.clients.id})
+        .where(eq(schema.deployments.codename, input.codename))
+        .returning({id: schema.deployments.id})
       if (!row) throw new TRPCError({code: 'NOT_FOUND'})
       await audit(ctx.user, 'client.rename', `client:${input.codename}`, {displayName: input.displayName}, ctx.ip)
       return {ok: true}
@@ -246,9 +244,8 @@ export const deploymentsRouter = router({
     const rows = await db
       .select({id: schema.deployments.id, appKey: schema.apps.key, appName: schema.apps.name, sort: schema.apps.sort})
       .from(schema.deployments)
-      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
       .innerJoin(schema.apps, eq(schema.apps.id, schema.deployments.appId))
-      .where(eq(schema.clients.codename, input.codename))
+      .where(eq(schema.deployments.codename, input.codename))
       .orderBy(schema.apps.sort, schema.apps.name)
     // Without an app: the deployment's only (or first) app.
     const row = input.app ? rows.find((r) => r.appKey === input.app) : rows[0]
@@ -262,7 +259,7 @@ export const deploymentsRouter = router({
       app: {key: row.appKey, name: row.appName},
       /** The client's deployments of each app, for switching between them. */
       apps: rows.map((r) => ({key: r.appKey, name: r.appName})),
-      client: d.client,
+      client: {codename: d.deployment.codename, displayName: d.deployment.displayName},
       server: {
         id: d.server.id,
         name: d.server.name,
@@ -288,7 +285,7 @@ export const deploymentsRouter = router({
       })),
       /** Virtual directories need this agent version or later on the server. */
       virtualDirsAgentReady: compareVersions(d.server.agentVersion ?? '0', VIRTUAL_DIRS_AGENT_SINCE) >= 0,
-      containers: containersFor(d.server.inventory, d.client.codename, d.components.map((c) => c.component.key)),
+      containers: containersFor(d.server.inventory, d.deployment.codename, d.components.map((c) => c.component.key)),
       /** Components of the same app the dashboard could add to this deployment. */
       addable: (await db.select().from(schema.components).where(eq(schema.components.appId, d.deployment.appId)).orderBy(schema.components.sort))
         .filter((c) => deployable(c) && !d.components.some((x) => x.component.id === c.id))
@@ -346,7 +343,7 @@ export const deploymentsRouter = router({
         if (!zone) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set a base DNS zone in Settings first'})
         let hostnames: string[] = []
         if (comp.kind !== 'worker') {
-          const main = d.deployment.mainName ?? d.client.codename
+          const main = d.deployment.mainName ?? d.deployment.codename
           const taken = d.components.some((c) => c.link.hostnames.length > 0)
           const label = appLabels(main, [comp], taken).get(comp.id)!
           hostnames = labelHosts(label, await appDomain(d.server, zone.domain))
@@ -355,7 +352,7 @@ export const deploymentsRouter = router({
         await db.insert(schema.deploymentComponents).values({deploymentId: input.id, componentId: comp.id, hostnames})
       }
       const r = await startJob(
-        {serverId: d.server.id, deploymentId: input.id, kind: 'deploy', args: deploySummary(d.client.codename, input.component, input.version), requestedBy: ctx.user.label},
+        {serverId: d.server.id, deploymentId: input.id, kind: 'deploy', args: deploySummary(d.deployment.codename, input.component, input.version), requestedBy: ctx.user.label},
         (job) => addComponent(job, input.id, input.component, input.version, ctx.user.label),
       )
       await audit(ctx.user, 'deployment.add_component', `deployment:${input.id}`, {component: input.component, version: input.version, task: r.taskId}, ctx.ip)
@@ -375,7 +372,7 @@ export const deploymentsRouter = router({
       if (compareVersions(d.server.agentVersion ?? '0', REMOVE_COMPONENT_SINCE) < 0)
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Removing a component needs agent ${REMOVE_COMPONENT_SINCE} or later on ${d.server.name}. Update it first.`})
       const r = await startJob(
-        {serverId: d.server.id, deploymentId: input.id, kind: 'deploy', args: {removeComponent: {code: d.client.codename, component: input.component}}, requestedBy: ctx.user.label},
+        {serverId: d.server.id, deploymentId: input.id, kind: 'deploy', args: {removeComponent: {code: d.deployment.codename, component: input.component}}, requestedBy: ctx.user.label},
         (job) => removeComponent(job, input.id, input.component, ctx.user.label),
       )
       await audit(ctx.user, 'deployment.remove_component', `deployment:${input.id}`, {component: input.component, hostnames: c.link.hostnames, task: r.taskId}, ctx.ip)
@@ -496,7 +493,7 @@ export const deploymentsRouter = router({
       if (missing.length) throw new TRPCError({code: 'BAD_REQUEST', message: `${app.name} needs ${missing.join(', ')} (its deployer.json asks for ${missing.length === 1 ? 'it' : 'them'})`})
 
       // A deployment's codename is its own (its folder, containers and database are named after it).
-      const [taken] = await db.select({id: schema.clients.id}).from(schema.clients).where(eq(schema.clients.codename, input.codename))
+      const [taken] = await db.select({id: schema.deployments.id}).from(schema.deployments).where(eq(schema.deployments.codename, input.codename))
       if (taken) throw new TRPCError({code: 'CONFLICT', message: `A deployment called ${input.codename} already exists`})
 
       const databaseName = needsDb ? appDatabaseName(app.key, input.codename) : null
@@ -507,10 +504,9 @@ export const deploymentsRouter = router({
       const hosts = new Map(chosen.map((c) => [c.comp.id, labels.get(c.comp.id) ? labelHosts(labels.get(c.comp.id)!, domain) : []]))
       const takeOver = await assertHostnamesFit([...hosts.values()].flat(), {zone, server}, input.takeOver)
       const deploymentId = await db.transaction(async (tx) => {
-        const clientId = (await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName}).returning({id: schema.clients.id}))[0]!.id
         const [dep] = await tx
           .insert(schema.deployments)
-          .values({clientId, appId: app.id, serverId: server.id, databaseName, mainName, takeOver, status: 'provisioning'})
+          .values({codename: input.codename, displayName: input.displayName, appId: app.id, serverId: server.id, databaseName, mainName, takeOver, status: 'provisioning'})
           .returning({id: schema.deployments.id})
         for (const c of chosen)
           await tx.insert(schema.deploymentComponents).values({
@@ -589,7 +585,7 @@ export const deploymentsRouter = router({
           deploymentId: input.id,
           kind: 'deploy',
           // `many` lets a failed task be retried as a whole; component carries the label the task lists show.
-          args: {deploy: {code: d.client.codename, component: label, version: '', many: steps}} as unknown as CommandArgs,
+          args: {deploy: {code: d.deployment.codename, component: label, version: '', many: steps}} as unknown as CommandArgs,
           requestedBy: ctx.user.label,
         },
         async (job) => {
@@ -620,7 +616,7 @@ export const deploymentsRouter = router({
           serverId: d.server.id,
           deploymentId: input.id,
           kind: 'componentAction',
-          args: {componentAction: {code: d.client.codename, component: input.component, action: input.action}},
+          args: {componentAction: {code: d.deployment.codename, component: input.component, action: input.action}},
           requestedBy: ctx.user.label,
         },
         (job) => componentAction(job, input.id, input.component, input.action),
@@ -644,7 +640,7 @@ export const deploymentsRouter = router({
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Virtual directories need agent ${VIRTUAL_DIRS_AGENT_SINCE} or later on ${d.server.name}. Update it on the server's page.`})
       const problem = virtualDirsProblem(input.dirs)
       if (problem) throw new TRPCError({code: 'BAD_REQUEST', message: problem})
-      const spec = {code: d.client.codename, component: c.component.key, hostnames: c.link.hostnames, dirs: input.dirs}
+      const spec = {code: d.deployment.codename, component: c.component.key, hostnames: c.link.hostnames, dirs: input.dirs}
       const r = await startJob(
         {serverId: d.server.id, deploymentId: input.id, kind: 'componentAction', args: {applyVirtualDirs: spec}, requestedBy: ctx.user.label},
         (job) => applyVirtualDirs(job, {serverId: d.server.id, deploymentId: input.id, componentId: c.component.id, ...spec}),
@@ -675,17 +671,17 @@ export const deploymentsRouter = router({
     .input(z.object({id: z.string().uuid(), serverId: z.string().uuid(), confirm: z.string()}))
     .mutation(async ({ctx, input}) => {
       const d = await deploymentOrThrow(input.id)
-      if (input.confirm !== d.client.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
+      if (input.confirm !== d.deployment.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.deployment.codename} to confirm`})
       const [target] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId))
       const blocked = await moveBlocker(input.id, target)
       if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
       if (!d.server || !isConnected(d.server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "The current server's agent isn't connected, so the files can't be copied"})
       if (await serverBusy(d.server.id)) throw new TRPCError({code: 'CONFLICT', message: `Another task is still running on ${d.server.name}`})
       const r = await startJob(
-        {serverId: input.serverId, deploymentId: input.id, kind: 'move', args: {move: {code: d.client.codename, from: d.server.name, to: target!.name}} as never, requestedBy: ctx.user.label},
+        {serverId: input.serverId, deploymentId: input.id, kind: 'move', args: {move: {code: d.deployment.codename, from: d.server.name, to: target!.name}} as never, requestedBy: ctx.user.label},
         (job) => moveDeployment(job, input.id, input.serverId, ctx.user.label),
       )
-      await audit(ctx.user, 'deployment.move', `deployment:${input.id}`, {codename: d.client.codename, from: d.server.name, to: target!.name, task: r.taskId}, ctx.ip)
+      await audit(ctx.user, 'deployment.move', `deployment:${input.id}`, {codename: d.deployment.codename, from: d.server.name, to: target!.name, task: r.taskId}, ctx.ip)
       return r
     }),
 
@@ -694,8 +690,8 @@ export const deploymentsRouter = router({
     .input(z.object({id: z.string().uuid(), confirm: z.string()}))
     .mutation(async ({ctx, input}) => {
       const d = await deploymentOrThrow(input.id)
-      if (input.confirm !== d.client.codename)
-        throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
+      if (input.confirm !== d.deployment.codename)
+        throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.deployment.codename} to confirm`})
       if (d.deployment.databaseName && !(await backupTarget()))
         throw new TRPCError({
           code: 'PRECONDITION_FAILED',
@@ -706,12 +702,12 @@ export const deploymentsRouter = router({
           serverId: d.server.id,
           deploymentId: input.id,
           kind: 'removeDeployment',
-          args: {removeDeployment: {code: d.client.codename, deleteFiles: true}},
+          args: {removeDeployment: {code: d.deployment.codename, deleteFiles: true}},
           requestedBy: ctx.user.label,
         },
         (job) => removeDeployment(job, input.id, ctx.user.label),
       )
-      await audit(ctx.user, 'client.remove', `deployment:${input.id}`, {codename: d.client.codename, database: d.deployment.databaseName, task: r.taskId}, ctx.ip)
+      await audit(ctx.user, 'client.remove', `deployment:${input.id}`, {codename: d.deployment.codename, database: d.deployment.databaseName, task: r.taskId}, ctx.ip)
       return r
     }),
 

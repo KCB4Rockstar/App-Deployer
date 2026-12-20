@@ -110,8 +110,7 @@ export const localBackupsRouter = router({
         ? await db
             .select({id: schema.deployments.id})
             .from(schema.deployments)
-            .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
-            .where(and(eq(schema.clients.codename, code), eq(schema.deployments.serverId, s.id)))
+            .where(and(eq(schema.deployments.codename, code), eq(schema.deployments.serverId, s.id)))
         : []
       const app = f.pm2Names.find((n) => !/meili/i.test(n)) ?? f.pm2Names[0] ?? code
       if (!app) throw new TRPCError({code: 'NOT_FOUND', message: 'No app on the server uses that database'})

@@ -84,10 +84,9 @@ export const backupsRouter = router({
     const target = await backupTarget()
     const [cloud, local, clients, servers] = await Promise.all([
       db
-        .select({...columns, clientCode: schema.clients.codename, clientName: schema.clients.displayName})
+        .select({...columns, clientCode: schema.deployments.codename, clientName: schema.deployments.displayName})
         .from(b)
         .leftJoin(schema.deployments, eq(schema.deployments.id, b.deploymentId))
-        .leftJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
         .where(ne(b.status, 'failed'))
         .orderBy(desc(b.createdAt)),
       db
@@ -107,16 +106,15 @@ export const backupsRouter = router({
           createdAt: lb.createdAt,
           label: ld.label,
           pm2Name: ld.pm2Name,
-          clientCode: schema.clients.codename,
-          clientName: schema.clients.displayName,
+          clientCode: schema.deployments.codename,
+          clientName: schema.deployments.displayName,
         })
         .from(lb)
         .leftJoin(ld, eq(ld.id, lb.localDatabaseId))
         .leftJoin(schema.deployments, eq(schema.deployments.id, ld.deploymentId))
-        .leftJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
         .where(ne(lb.status, 'failed'))
         .orderBy(desc(lb.createdAt)),
-      db.select({codename: schema.clients.codename, displayName: schema.clients.displayName}).from(schema.clients),
+      db.select({codename: schema.deployments.codename, displayName: schema.deployments.displayName}).from(schema.deployments),
       db.select({id: schema.servers.id, inventory: schema.servers.inventory}).from(schema.servers),
     ])
     let objects: Awaited<ReturnType<typeof listObjects>> | null = null

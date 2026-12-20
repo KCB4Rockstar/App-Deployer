@@ -3,7 +3,7 @@
 import {z} from 'zod'
 import {eq} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
-import {Codename, TunnelName} from '@deployer/shared'
+import {TunnelName} from '@deployer/shared'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
@@ -18,7 +18,6 @@ import {
   FRP_VERSION,
   TUNNEL_AGENT_SINCE,
   applyTunnels,
-  clientIdFor,
   nameClash,
   nextPorts,
   portTaken,
@@ -97,7 +96,6 @@ export const tunnelsRouter = router({
       z.object({
         serverId: z.string().uuid(),
         name: TunnelName,
-        client: Codename.optional(),
         frontendPort: Port.optional(),
         backendPort: Port.optional(),
       }),
@@ -117,14 +115,14 @@ export const tunnelsRouter = router({
       if (taken) throw new TRPCError({code: 'CONFLICT', message: `Port ${taken.port} is already used by ${taken.name} on this server`})
       const [row] = await db
         .insert(schema.tunnels)
-        .values({serverId: input.serverId, name: input.name, clientId: await clientIdFor(input.client), frontendPort, backendPort, createdBy: ctx.user.label})
+        .values({serverId: input.serverId, name: input.name, frontendPort, backendPort, createdBy: ctx.user.label})
         .returning({id: schema.tunnels.id})
-      await audit(ctx.user, 'tunnel.add', `server:${input.serverId}`, {name: input.name, client: input.client, frontendPort, backendPort}, ctx.ip)
+      await audit(ctx.user, 'tunnel.add', `server:${input.serverId}`, {name: input.name, frontendPort, backendPort}, ctx.ip)
       return {id: row!.id, ...(await tryApply(input.serverId, ctx.user.label))}
     }),
 
   update: protectedProcedure
-    .input(z.object({id: z.string().uuid(), client: Codename.nullable().optional(), frontendPort: Port.optional(), backendPort: Port.optional()}))
+    .input(z.object({id: z.string().uuid(), frontendPort: Port.optional(), backendPort: Port.optional()}))
     .mutation(async ({ctx, input}) => {
       const [t] = await db.select().from(schema.tunnels).where(eq(schema.tunnels.id, input.id))
       if (!t) throw new TRPCError({code: 'NOT_FOUND'})
@@ -133,9 +131,8 @@ export const tunnelsRouter = router({
       if (frontendPort === backendPort) throw new TRPCError({code: 'BAD_REQUEST', message: 'The front end and backend need different ports'})
       const taken = await portTaken(t.serverId, [frontendPort, backendPort], t.id)
       if (taken) throw new TRPCError({code: 'CONFLICT', message: `Port ${taken.port} is already used by ${taken.name} on this server`})
-      const clientId = input.client === undefined ? t.clientId : await clientIdFor(input.client)
-      await db.update(schema.tunnels).set({frontendPort, backendPort, clientId}).where(eq(schema.tunnels.id, t.id))
-      await audit(ctx.user, 'tunnel.update', `server:${t.serverId}`, {name: t.name, client: input.client, frontendPort, backendPort}, ctx.ip)
+      await db.update(schema.tunnels).set({frontendPort, backendPort}).where(eq(schema.tunnels.id, t.id))
+      await audit(ctx.user, 'tunnel.update', `server:${t.serverId}`, {name: t.name, frontendPort, backendPort}, ctx.ip)
       const portsChanged = frontendPort !== t.frontendPort || backendPort !== t.backendPort
       return portsChanged ? await tryApply(t.serverId, ctx.user.label) : {taskId: null, applyError: null}
     }),

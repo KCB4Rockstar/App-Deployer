@@ -162,7 +162,7 @@ export async function applyTunnelsInJob(job: Job, serverId: string) {
   for (const p of spec.proxies) await job.log(`Tunnel ${p.subdomain} → 127.0.0.1:${p.localPort}`)
 }
 
-/** Tunnel rows of one server with their client's codename. */
+/** Tunnel rows of one server. */
 export function serverTunnels(serverId: string) {
   return db
     .select({
@@ -170,21 +170,12 @@ export function serverTunnels(serverId: string) {
       name: schema.tunnels.name,
       frontendPort: schema.tunnels.frontendPort,
       backendPort: schema.tunnels.backendPort,
-      client: schema.clients.codename,
       createdAt: schema.tunnels.createdAt,
       createdBy: schema.tunnels.createdBy,
     })
     .from(schema.tunnels)
-    .leftJoin(schema.clients, eq(schema.clients.id, schema.tunnels.clientId))
     .where(eq(schema.tunnels.serverId, serverId))
     .orderBy(asc(schema.tunnels.frontendPort))
-}
-
-export async function clientIdFor(codename: string | undefined | null) {
-  if (!codename) return null
-  const [c] = await db.select({id: schema.clients.id}).from(schema.clients).where(eq(schema.clients.codename, codename))
-  if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `No deployment ${codename}`})
-  return c.id
 }
 
 export async function portTaken(serverId: string, ports: number[], exceptId?: string) {

@@ -53,10 +53,9 @@ export async function hostnameProblems(
 
   // Another deployment's hostnames or domain aliases.
   const links = await db
-    .select({hostnames: schema.deploymentComponents.hostnames, codename: schema.clients.codename})
+    .select({hostnames: schema.deploymentComponents.hostnames, codename: schema.deployments.codename})
     .from(schema.deploymentComponents)
     .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
     .where(opts.exceptDeploymentId ? ne(schema.deployments.id, opts.exceptDeploymentId) : undefined)
   const aliases = await db
     .select({hostname: schema.domainAliases.hostname})

@@ -105,7 +105,7 @@ export async function connectAlias(job: Job, aliasId: string, by: string) {
   if (!link) throw new JobError(`${component.name} isn't part of this deployment`)
   if (!d.server.publicIp) throw new JobError(`${d.server.name} has no public IP`)
   const zone = await baseZone()
-  await job.log(`## Connecting ${alias.hostname} to ${component.name} of ${d.client.codename}`)
+  await job.log(`## Connecting ${alias.hostname} to ${component.name} of ${d.deployment.codename}`)
 
   const check = await checkDns(alias.hostname, d.server.publicIp, canonicalHost(link.hostnames, zone.domain))
   await db.update(schema.domainAliases).set({lastCheck: check}).where(eq(schema.domainAliases.id, alias.id))
@@ -129,7 +129,7 @@ export async function disconnectAlias(job: Job, aliasId: string, by: string) {
   const {alias, component} = await loadAlias(aliasId)
   const d = await loadDeployment(alias.deploymentId)
   const link = d.components.find((c) => c.component.id === component.id)?.link
-  await job.log(`## Removing ${alias.hostname} from ${component.name} of ${d.client.codename}`)
+  await job.log(`## Removing ${alias.hostname} from ${component.name} of ${d.deployment.codename}`)
   if (link?.hostnames.includes(alias.hostname)) {
     if (link.hostnames.length === 1) throw new JobError(`${alias.hostname} is ${component.name}'s only hostname, so it can't be removed`)
     await setHostnames(alias.deploymentId, component.id, link.hostnames.filter((h) => h !== alias.hostname))

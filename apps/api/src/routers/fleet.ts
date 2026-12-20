@@ -12,14 +12,14 @@ export const fleetRouter = router({
     const latest = (await agentRelease())?.version ?? null
     const [servers, deployments, firing] = await Promise.all([
       db.select().from(schema.servers).orderBy(schema.servers.name),
-      db.select({serverId: schema.deployments.serverId, clientId: schema.deployments.clientId, status: schema.deployments.status}).from(schema.deployments),
+      db.select({serverId: schema.deployments.serverId, id: schema.deployments.id, status: schema.deployments.status}).from(schema.deployments),
       db.select().from(schema.alerts).where(eq(schema.alerts.status, 'firing')),
     ])
 
     return {
       servers: await Promise.all(
         servers.map(async (s) => {
-          const onDashboard = new Set(deployments.filter((d) => d.serverId === s.id && d.status !== 'legacy').map((d) => d.clientId)).size
+          const onDashboard = new Set(deployments.filter((d) => d.serverId === s.id && d.status !== 'legacy').map((d) => d.id)).size
           const todo: Todo[] = []
           const page = `/servers/${s.id}`
           if (s.agentStatus === 'never_connected') todo.push({label: 'Install the agent', tone: 'warn', to: page})

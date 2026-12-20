@@ -53,11 +53,11 @@ export async function settingsFor(ldb: LocalDb, agentVersion: string | null) {
   // services and workers that use the database.
   const isApp = d.components.some((c) => c.component.kind === 'service' || c.component.kind === 'worker')
   const apis = d.components.filter((c) => c.component.needsDatabase).map((c) => c.component.key)
-  if (!apis.length) throw new JobError(`${d.client.codename} has no component that uses the database, so its database settings aren't on the machine`)
+  if (!apis.length) throw new JobError(`${d.deployment.codename} has no component that uses the database, so its database settings aren't on the machine`)
   const since = isApp ? LOCAL_APP_DB_SINCE : LOCAL_CONTAINER_DB_SINCE
   if (compareVersions(agentVersion ?? '0', since) < 0)
-    throw new JobError(`Backing up ${d.client.codename}'s database from its containers' settings needs agent ${since} or later. Update it on the server's page.`)
-  return {args: {pm2Name: ldb.pm2Name, code: d.client.codename, component: apis[0]!}, code: d.client.codename, apis}
+    throw new JobError(`Backing up ${d.deployment.codename}'s database from its containers' settings needs agent ${since} or later. Update it on the server's page.`)
+  return {args: {pm2Name: ldb.pm2Name, code: d.deployment.codename, component: apis[0]!}, code: d.deployment.codename, apis}
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'server'
@@ -269,7 +269,7 @@ export async function backupLocalClient(job: Job, deploymentId: string, nightly:
   const {nightlyConfig} = await import('./nightly.ts')
   const d = await loadDeployment(deploymentId)
   const ldb = await localDatabaseOf(deploymentId)
-  await job.log(`${d.client.codename}'s database is ${d.server.name}'s own Postgres, so this is a local backup kept on the machine (${why}).`)
+  await job.log(`${d.deployment.codename}'s database is ${d.server.name}'s own Postgres, so this is a local backup kept on the machine (${why}).`)
   const {localKeepDays} = await nightlyConfig()
   await backupLocalDatabase(job, ldb.id, nightly ? 'nightly' : 'manual', by, localKeepDays)
 }
@@ -294,12 +294,12 @@ export async function localDatabaseOf(deploymentId: string) {
       .insert(schema.localDatabases)
       .values({
         serverId: d.server.id,
-        pm2Name: found.pm2Names[0] ?? d.client.codename,
+        pm2Name: found.pm2Names[0] ?? d.deployment.codename,
         host: found.host,
         port: found.port,
         database: name,
         deploymentId,
-        label: d.client.displayName,
+        label: d.deployment.displayName,
       })
       .onConflictDoNothing()
       .returning()

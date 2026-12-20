@@ -1,5 +1,5 @@
 // Control-plane tables. Phase 1 (read-only fleet view) uses providers, servers, dns_zones, components
-// and audit_log. clients / deployments / deployment_components are created now so import (Phase 3) has a home;
+// and audit_log. deployments / deployment_components are created now so import (Phase 3) has a home;
 // releases and jobs arrive with the deploy pipeline in Phase 2.
 import {sql} from 'drizzle-orm'
 import {
@@ -152,18 +152,6 @@ export const components = pgTable(
   (t) => [uniqueIndex('components_key').on(t.key)],
 )
 
-export const clients = pgTable(
-  'clients',
-  {
-    id: id(),
-    codename: text('codename').notNull(),
-    displayName: text('display_name').notNull(),
-    notes: text('notes'),
-    createdAt: createdAt(),
-  },
-  (t) => [uniqueIndex('clients_codename').on(t.codename)],
-)
-
 export const deploymentStatus = pgEnum('deployment_status', [
   'legacy', // still run by pm2/nginx, discovered but not imported
   'provisioning',
@@ -180,9 +168,9 @@ export const deployments = pgTable(
   'deployments',
   {
     id: id(),
-    clientId: uuid('client_id')
-      .notNull()
-      .references(() => clients.id, {onDelete: 'cascade'}),
+    /** Its unique short name: the page's URL (/deployments/<codename>), the database's and containers' names. */
+    codename: text('codename').notNull(),
+    displayName: text('display_name').notNull(),
     appId: uuid('app_id')
       .notNull()
       .references(() => apps.id, {onDelete: 'restrict'}),
@@ -209,7 +197,7 @@ export const deployments = pgTable(
     lanAccess: jsonb('lan_access').$type<LanAccessSettings>(),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('deployments_client_app_name').on(t.clientId, t.appId, t.name)],
+  (t) => [uniqueIndex('deployments_codename').on(t.codename)],
 )
 
 export const deploymentComponents = pgTable(
@@ -610,7 +598,6 @@ export const tunnels = pgTable(
       .notNull()
       .references(() => servers.id, {onDelete: 'cascade'}),
     name: text('name').notNull(),
-    clientId: uuid('client_id').references(() => clients.id, {onDelete: 'set null'}),
     frontendPort: integer('frontend_port').notNull(),
     backendPort: integer('backend_port').notNull(),
     /**

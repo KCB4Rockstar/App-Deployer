@@ -93,11 +93,10 @@ async function clientNames() {
   const pm2 = new Map<string, string>()
   const dbs = new Map<string, string>()
   const rows = await db
-    .select({serverId: schema.deployments.serverId, database: schema.deployments.databaseName, codename: schema.clients.codename})
+    .select({serverId: schema.deployments.serverId, database: schema.deployments.databaseName, codename: schema.deployments.codename})
     .from(schema.deployments)
-    .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
   for (const r of rows) if (r.serverId && r.database) dbs.set(`${r.serverId}:${r.database}`, r.codename)
-  const codes = new Set((await db.select({c: schema.clients.codename}).from(schema.clients)).map((r) => r.c))
+  const codes = new Set((await db.select({c: schema.deployments.codename}).from(schema.deployments)).map((r) => r.c))
   names = {at: Date.now(), pm2, dbs, codes}
   return names
 }

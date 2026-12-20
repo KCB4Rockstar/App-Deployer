@@ -22,11 +22,11 @@ async function resolve(target: z.infer<typeof Target>) {
     const d = await loadDeployment(target.deploymentId).catch(() => null)
     if (!d) throw new TRPCError({code: 'NOT_FOUND', message: 'No such deployment'})
     const c = d.components.find((c) => c.component.key === target.component)
-    if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `${target.component} isn't part of ${d.client.codename}`})
-    const live = d.server.inventory?.deployments?.find((x) => x.code === d.client.codename && x.component === target.component && x.live)
+    if (!c) throw new TRPCError({code: 'NOT_FOUND', message: `${target.component} isn't part of ${d.deployment.codename}`})
+    const live = d.server.inventory?.deployments?.find((x) => x.code === d.deployment.codename && x.component === target.component && x.live)
     return {
       server: d.server,
-      title: `${d.client.codename} · ${c.component.name}`,
+      title: `${d.deployment.codename} · ${c.component.name}`,
       source: live ? {kind: 'container' as const, name: live.container} : null,
       missing: `${c.component.name} has no running container on ${d.server.name}`,
     }

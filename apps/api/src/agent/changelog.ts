@@ -64,5 +64,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.37.1', adds: 'Starting Caddy again (for virtual directories, or its setup step) waits for the new Caddy to answer instead of failing on the old one’s socket.'},
   {version: '0.38.0', adds: 'Local backups and restores of an app deployment’s database on this machine (it reads DATABASE_URL from the deployment’s settings).'},
   {version: '0.39.0', adds: 'Drops what only VEC used: reading pm2 apps (their list, logs, .env files and databases), the pm2 migration and server cleanup commands, report seeds, and the print and Meilisearch setup steps. Local databases are found from deployments’ settings only.'},
-  {version: '0.40.0', adds: 'Reads the machine’s own Postgres for the server page (version, connections against the limit, every database with its size and owner) and reports queries that run long for the Errors page. Read-only, as the postgres user.'},
+  {version: '0.40.0', adds: 'Reads the machine’s own Postgres for the server page (version, connections against the limit, every database with its size and owner) and reports queries that run long for the Errors page. Read-only, as the postgres user. A virtual directory’s file list now shows its real path in the title and breadcrumbs.'},
 ]

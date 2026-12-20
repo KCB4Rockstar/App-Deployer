@@ -27,7 +27,7 @@ type Server = typeof schema.servers.$inferSelect
 export async function moveBlocker(deploymentId: string, target: Server | undefined) {
   const d = await loadDeployment(deploymentId)
   if (!target) return 'Pick a server to move to'
-  if (target.id === d.server.id) return `${d.client.codename} already runs on ${target.name}`
+  if (target.id === d.server.id) return `${d.deployment.codename} already runs on ${target.name}`
   const notReady = serverNotReady(target)
   if (notReady) return `${target.name}: ${notReady}`
   if (!target.publicIp || !d.server.publicIp) return 'Both servers need a public IP'
@@ -46,7 +46,7 @@ export async function moveDeployment(job: Job, deploymentId: string, targetServe
   const d = await loadDeployment(deploymentId)
   const source = d.server
   const to = target!
-  const code = d.client.codename
+  const code = d.deployment.codename
   const apis = d.components.filter((c) => c.component.needsDatabase && c.link.version)
   const deployed = d.components.filter((c) => c.link.version)
   const zone = await baseZone()
