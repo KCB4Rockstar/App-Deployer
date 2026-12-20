@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import {useQuery} from '@tanstack/vue-query'
-import {Plus, Settings2} from 'lucide-vue-next'
+import {FileDown, Plus, Settings2} from 'lucide-vue-next'
+import {downloadAppGuide} from '@/lib/appGuide'
 import {trpc, errorMessage} from '@/lib/trpc'
 import PageHeader from '@/components/PageHeader.vue'
 import Button from '@/components/ui/Button.vue'
@@ -48,6 +49,7 @@ function deploy(appId?: string) {
 
 <template>
   <PageHeader title="Apps" description="Your apps and where each one is deployed.">
+    <Button variant="ghost" title="Download docs/APP-GUIDE.md: how to make a repo deployable here" @click="downloadAppGuide"><FileDown class="size-4" />App guide</Button>
     <RouterLink :to="{name: 'settings', params: {tab: 'components'}}"><Button variant="secondary"><Settings2 class="size-4" />Edit apps</Button></RouterLink>
     <Button @click="deploy()"><Plus class="size-4" />Deploy</Button>
   </PageHeader>
@@ -58,8 +60,10 @@ function deploy(appId?: string) {
   <Empty
     v-else-if="apps.data.value && !cards.length && !search"
     title="No apps yet"
-    body="Make one of your GitHub repos deployable in Settings → Apps (it needs a deployer.json; docs/APP-GUIDE.md says how), then deploy it from here."
-  />
+    body="Make one of your GitHub repos deployable in Settings → Apps (it needs a deployer.json; the app guide says how), then deploy it from here."
+  >
+    <Button variant="secondary" @click="downloadAppGuide"><FileDown class="size-4" />Download the app guide</Button>
+  </Empty>
   <p v-else-if="apps.data.value && !cards.length" class="text-sm text-fg-muted">Nothing matches "{{ search }}".</p>
 
   <div class="space-y-6">

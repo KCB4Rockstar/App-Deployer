@@ -96,7 +96,7 @@ export const forgetRepos = () => (cache = null)
 /** One repo's deployer.json as it is now on its default branch (for enabling and updating an app). */
 export async function readManifest(token: string, repo: string) {
   const r = await github(`/repos/${repo}/contents/${MANIFEST_FILE}`, token)
-  if (r.status === 404) return {manifest: null, error: `${repo} has no ${MANIFEST_FILE} on its default branch. docs/APP-GUIDE.md says how to add one.`}
+  if (r.status === 404) return {manifest: null, error: `${repo} has no ${MANIFEST_FILE} on its default branch. The app guide (Settings → Apps → App guide) says how to add one.`}
   if (!r.ok) return {manifest: null, error: `Reading ${repo}'s ${MANIFEST_FILE}: GitHub answered ${r.status}`}
   const body = (await r.json()) as {content?: string}
   return parseManifest(Buffer.from(body.content ?? '', 'base64').toString('utf8'))

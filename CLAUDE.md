@@ -63,5 +63,9 @@ Checks: `pnpm typecheck`, `pnpm --filter @deployer/api test`, and after protocol
 - Schema changes go through Drizzle: edit `schema.ts`, then `pnpm db:generate`. Don't hand-edit old migrations.
 - Secrets (provider tokens, DB passwords, tunnel tokens) are encrypted with `MASTER_KEY` (`src/crypto.ts`). Never
   store or log them in plain text.
+- `docs/APP-GUIDE.md` is what converts an app's repo to deploy here (downloadable from Settings → Apps and the Apps
+  page, built into the web app). When a change to the deployment system means apps need to change to keep working
+  (what's in `deployer.json`, the environment a container gets, ports, health checks, migrations, databases), update
+  the guide in the same change.
 - Never point anything at Varion infrastructure: `*.varion.one`, `ctl.remote.varion.one`, the
   `Varion-Technologies` GitHub org or GHCR images.

@@ -20,6 +20,8 @@ RUN pnpm install --frozen-lockfile
 COPY packages packages
 COPY apps/api apps/api
 COPY apps/web apps/web
+# The app guide is built into the web app (Settings → Apps → App guide).
+COPY docs/APP-GUIDE.md docs/
 RUN pnpm --filter @deployer/web build
 COPY apps/agent/install.sh apps/agent/install.ps1 apps/agent/
 COPY --from=agent /src/bin apps/agent/bin

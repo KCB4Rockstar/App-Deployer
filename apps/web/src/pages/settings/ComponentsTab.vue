@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
-import {RefreshCw} from 'lucide-vue-next'
+import {FileDown, RefreshCw} from 'lucide-vue-next'
+import {downloadAppGuide} from '@/lib/appGuide'
 import {trpc, errorMessage} from '@/lib/trpc'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -9,7 +10,7 @@ import Button from '@/components/ui/Button.vue'
 import AppComponentDialog from './AppComponentDialog.vue'
 
 // Apps come from GitHub: every repo you own that the token sees, and the ones made deployable here. A repo becomes
-// deployable from its deployer.json (docs/APP-GUIDE.md); unticking it removes the app once nothing runs it.
+// deployable from its deployer.json (the app guide, docs/APP-GUIDE.md, downloadable here); unticking it removes the app once nothing runs it.
 const qc = useQueryClient()
 const fresh = ref(false)
 const gh = useQuery({queryKey: ['components.github'], queryFn: () => trpc.components.github.query({fresh: fresh.value}), staleTime: 60_000})
@@ -64,9 +65,10 @@ const short = (repo: string) => repo.split('/')[1]
   <div class="space-y-4">
     <Card
       title="Apps from GitHub"
-      description="Your GitHub repos, as the token in Settings → Deploy → Release notes sees them. Tick one to make it deployable: its deployer.json (at the root of its default branch) says what to run. Untick it to remove the app again, once no deployment of it is left. docs/APP-GUIDE.md converts a repo."
+      description="Your GitHub repos, as the token in Settings → Deploy → Release notes sees them. Tick one to make it deployable: its deployer.json (at the root of its default branch) says what to run. Untick it to remove the app again, once no deployment of it is left. The app guide says how to convert a repo (give it to whoever, or whichever AI, edits the repo)."
     >
       <template #actions>
+        <Button size="sm" variant="ghost" title="Download docs/APP-GUIDE.md: how to make a repo deployable here" @click="downloadAppGuide"><FileDown class="size-3.5" />App guide</Button>
         <Button size="sm" variant="secondary" :loading="gh.isFetching.value" @click="refresh"><RefreshCw class="size-3.5" />Check GitHub</Button>
       </template>
       <p v-if="gh.isLoading.value" class="text-sm text-fg-muted">Reading your repos…</p>
@@ -195,7 +197,7 @@ const short = (repo: string) => repo.split('/')[1]
       </table>
     </Card>
 
-    <Card v-if="imageOnly.length" title="Builds an image, no deployer.json" description="They have an image workflow but nothing saying how to run them. Convert one with docs/APP-GUIDE.md, then Check GitHub." flush>
+    <Card v-if="imageOnly.length" title="Builds an image, no deployer.json" description="They have an image workflow but nothing saying how to run them. Convert one with the app guide (Download it above), then Check GitHub." flush>
       <ul class="divide-y divide-border text-sm">
         <li v-for="r in imageOnly" :key="r.repo" class="px-4 py-2">
           <a :href="r.url" target="_blank" rel="noopener" class="font-mono text-xs hover:underline">{{ r.repo }}</a>

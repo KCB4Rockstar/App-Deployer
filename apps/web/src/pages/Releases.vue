@@ -115,7 +115,7 @@ const doneBuild = computed(() => (done.value && releasing.value ? buildsOf(relea
 <template>
   <PageHeader
     title="Releases"
-    description="What has landed in each repo since its last release, and making the next one: the tag vX.Y.Z on the branch's latest commit, which the repo's image workflow builds, checks and publishes. Nothing is committed for a release. Each deployment then updates to it from its page ("Update to latest")."
+    description="What has landed in each repo since its last release, and making the next one: the tag vX.Y.Z on the branch's latest commit, which the repo's image workflow builds, checks and publishes. Nothing is committed for a release. Each deployment then updates to it from its page (Update to latest)."
   >
     <Button variant="secondary" :loading="q.isFetching.value" @click="reload"><RefreshCw class="size-4" />Check again</Button>
     <Button v-if="q.data.value?.token" :disabled="!!batch.data.value?.running" :title="batch.data.value?.running ? 'Several releases are being made already' : undefined" @click="manyOpen = true">

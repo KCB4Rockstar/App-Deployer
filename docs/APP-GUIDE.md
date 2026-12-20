@@ -19,8 +19,9 @@ Container Registry (`ghcr.io`). It reads the repo's **`deployer.json`** to know 
    - `PORT`: the port to listen on. **Listen on `process.env.PORT` (or your language's equivalent)**, never a fixed
      port. On a home server containers share the host's network and get a free port (3100–3199), not the one in
      `deployer.json`.
-   - `DATABASE_URL`, for a component with `"database": true`: `postgres://user:password@host:port/db`, with
-     `?sslmode=require` only when the database wants SSL. A home server's own Postgres doesn't, so **don't force SSL**.
+   - `DATABASE_URL`, for a component with `"database": true`: `postgres://user:password@host:port/db`. The database
+     is on the server's own Postgres (a database and login of its own per deployment), which doesn't use SSL, so
+     **don't force SSL**: turn it on only if the URL has `?sslmode=require`.
 3. **Runs the migrate command**, if there is one, from the new image in a one-off container with the same environment.
    This happens before the new version starts, while the old one keeps serving. If it fails, the deploy stops and the
    old version stays up. Rollbacks don't run it.

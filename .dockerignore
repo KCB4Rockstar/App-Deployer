@@ -9,5 +9,6 @@
 apps/agent/bin
 apps/api/scratch
 docs
+!docs/APP-GUIDE.md
 tunnel
 deploy
