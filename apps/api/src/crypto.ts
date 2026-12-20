@@ -4,7 +4,10 @@
 import {createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual} from 'node:crypto'
 import {env} from './env.ts'
 
-const masterKey = Buffer.from(env.MASTER_KEY, 'base64')
+// A MASTER_KEY of 32 bytes (base64) is the key itself. Any other (a secret the deploy form generated for the
+// dashboard's own deployment) is hashed into one.
+const rawKey = Buffer.from(env.MASTER_KEY, 'base64')
+const masterKey = rawKey.length === 32 ? rawKey : createHash('sha256').update(env.MASTER_KEY, 'utf8').digest()
 const VERSION = 'v1'
 
 function seal(key: Buffer, plaintext: Buffer): Buffer {
@@ -36,6 +39,12 @@ export function decryptSecret(stored: string): string {
 }
 
 /** Agent tokens are only ever compared, never read back, so they are hashed instead of encrypted. */
+/** Encrypts a blob with the master key itself: only a dashboard holding the same key can open it (a handover). */
+export const sealWithMasterKey = (plaintext: Buffer) => seal(masterKey, plaintext)
+export const openWithMasterKey = (sealed: Buffer) => open(masterKey, sealed)
+/** Names the master key without revealing it, so two dashboards can tell they hold the same one. */
+export const masterKeyId = () => createHash('sha256').update('app-deployer master key id\n').update(masterKey).digest('hex').slice(0, 16)
+
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }

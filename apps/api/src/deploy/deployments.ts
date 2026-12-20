@@ -1,5 +1,6 @@
 // Deploying, changing and removing a deployment's components. Each runs as a job (see jobs.ts) on the deployment's
 // server, so its whole log is in one task. What an app's containers get is in appDeploy.ts.
+import {isSelf, markSelfDeploy} from './selfDeploy.ts'
 import {and, eq} from 'drizzle-orm'
 import type {CommandArgs} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
@@ -234,8 +235,23 @@ export async function deployComponent(
   if (previous && previous !== version && !opts.rollback) await backupBeforeAppUpdate(job, d, c, previous, version, by)
   await setStatus(deploymentId, 'deploying')
   const spec = await appSpec(d, c, version, registry, !!opts.rollback)
+  const keepPrevious = opts.rollback ? null : previous && previous !== version ? previous : c.link.previousVersion
+  // The dashboard deploying itself: it's replaced before the agent reports, so its new version records the result.
+  const self = isSelf(c.link.hostnames)
+  if (self) {
+    await markSelfDeploy(job.taskId, {
+      deploymentId,
+      componentId: c.component.id,
+      name: c.component.name,
+      version,
+      previous,
+      keepPrevious,
+      host: c.link.hostnames[0] ?? null,
+    })
+    await job.log('This is the dashboard itself: it restarts on the new version during this deploy, and the new version records the result.')
+  }
   try {
-    await job.agent('deploy', {deploy: spec}, 25 * 60_000)
+    await job.agent('deploy', {deploy: spec}, 25 * 60_000, self ? job.taskId : undefined)
   } catch (e) {
     // Traffic only moves once the new version is healthy, so a failed deploy leaves the old one serving.
     const othersLive = d.components.some((x) => x.component.key !== componentKey && x.link.version)
@@ -248,7 +264,7 @@ export async function deployComponent(
       version,
       deployedAt: new Date(),
       // After a rollback there's nothing earlier to go back to; the newer version is still in the version list.
-      previousVersion: opts.rollback ? null : previous && previous !== version ? previous : c.link.previousVersion,
+      previousVersion: keepPrevious,
     })
     .where(and(eq(schema.deploymentComponents.deploymentId, deploymentId), eq(schema.deploymentComponents.componentId, c.component.id)))
   await setStatus(deploymentId, 'healthy')

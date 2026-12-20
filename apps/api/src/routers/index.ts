@@ -24,10 +24,12 @@ import {usersRouter} from './users.ts'
 import {localBackupsRouter} from './localBackups.ts'
 import {logsRouter} from './logs.ts'
 import {releasesRouter} from './releases.ts'
+import {handoverRouter} from './handover.ts'
 import {ADMIN} from '../users.ts'
 
 export const appRouter = router({
   servers: serversRouter,
+  handover: handoverRouter,
   clusters: clustersRouter,
   providers: providersRouter,
   dns: dnsRouter,

@@ -21,16 +21,17 @@
     "@aws-sdk/client-s3": "^3.1183.0",
     "@aws-sdk/s3-request-presigner": "^3.1183.0",
     "@better-auth/passkey": "^1.7.29",
+    "@deployer/shared": "workspace:*",
     "@fastify/cors": "^11.4.3",
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.7",
     "@trpc/server": "^11.35.1",
-    "@deployer/shared": "workspace:*",
     "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
     "nodemailer": "^7.0.13",
     "pg": "^8.23.1",
+    "tsx": "^4.23.15",
     "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
@@ -41,7 +42,6 @@
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.31.11",
-    "tsx": "^4.23.15",
     "typescript": "~6.0.3"
   }
 }

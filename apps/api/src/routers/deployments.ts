@@ -76,7 +76,7 @@ function containersFor(inventory: typeof schema.servers.$inferSelect.inventory, 
   return inventory?.deployments?.filter((c) => c.code === code && (!components || components.includes(c.component))) ?? []
 }
 
-async function startDeploy(ctx: Ctx, deploymentId: string, component: string, version: string, rollback = false) {
+export async function startDeploy(ctx: Ctx, deploymentId: string, component: string, version: string, rollback = false) {
   const d = await deploymentOrThrow(deploymentId)
   const notReady = serverNotReady(d.server)
   if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})

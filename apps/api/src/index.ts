@@ -9,7 +9,8 @@ import {env} from './env.ts'
 import {auth} from './auth.ts'
 import {appRouter, type AppRouter} from './routers/index.ts'
 import {createContext} from './trpc.ts'
-import {startAgentHub} from './agent/hub.ts'
+import {agentRoutes, startAgentHub} from './agent/hub.ts'
+import {handoverRoutes} from './deploy/handover.ts'
 import {failOrphanedJobs} from './deploy/jobs.ts'
 import {startNightlyBackups} from './deploy/nightly.ts'
 import {startAlerts} from './deploy/alerts.ts'
@@ -29,8 +30,11 @@ await app.register(cors, {origin: [env.WEB_ORIGIN, ...env.EXTRA_ORIGINS], creden
 
 app.get('/healthz', async () => {
   await pool.query('select 1')
-  return {ok: true}
+  return {ok: true, ...(env.APP_VERSION ? {version: env.APP_VERSION} : {})}
 })
+handoverRoutes(app)
+// AGENT_PORT=0: agents connect on this same port (the dashboard's image, behind one hostname).
+if (env.AGENT_PORT === 0) await agentRoutes(app)
 
 // Better Auth speaks Fetch Request/Response; bridge Fastify to it.
 app.route({
@@ -86,7 +90,7 @@ if (existsSync(webDist + 'index.html')) {
 
 await ensureAdminUser()
 await app.listen({port: env.PORT, host: env.HOST})
-await startAgentHub(env.AGENT_PORT)
+if (env.AGENT_PORT !== 0) await startAgentHub(env.AGENT_PORT)
 startNightlyBackups()
 startAlerts()
 startMetrics()

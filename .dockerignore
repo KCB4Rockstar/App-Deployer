@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/.turbo
+**/.env
+**/.env.*
+.git
+.github
+.claude
+apps/agent/bin
+apps/api/scratch
+docs
+tunnel
+deploy

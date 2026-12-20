@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {agentRelease} from './release.ts'
 import {env} from '../env.ts'
-import Fastify from 'fastify'
+import Fastify, {type FastifyInstance} from 'fastify'
 import websocket from '@fastify/websocket'
 import type {WebSocket} from 'ws'
 import {eq, and, lt, notInArray, sql} from 'drizzle-orm'
@@ -14,6 +14,7 @@ import {AgentMessage, PROTOCOL_VERSION, type CommandArgs, type CommandName, type
 import {db, schema} from '../db/index.ts'
 import {hashToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
+import {finishSelfDeploy} from '../deploy/selfDeploy.ts'
 
 const HEARTBEAT_SECONDS = 15
 const INVENTORY_SECONDS = 120
@@ -43,8 +44,10 @@ export function runCommand(
   name: CommandName,
   args: CommandArgs,
   timeoutMs: number,
+  /** The command's id; by default a new one. A deploy of the dashboard itself uses its task's id (selfDeploy.ts). */
+  commandId: string = randomUUID(),
 ): Promise<CommandOutcome> {
-  const id = randomUUID()
+  const id = commandId
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       pending.delete(id)
@@ -113,11 +116,21 @@ async function failRunningTasks(serverId: string) {
     )
 }
 
+/** The agent endpoint on a listener of its own (AGENT_PORT). */
 export async function startAgentHub(port: number) {
   const app = Fastify({logger: {level: 'info'}, trustProxy: true})
-  await app.register(websocket, {options: {maxPayload: 4 * 1024 * 1024}})
-
   app.get('/healthz', async () => ({ok: true}))
+  await agentRoutes(app)
+  await app.listen({port, host: env.AGENT_HOST})
+  return app
+}
+
+/**
+ * The agent endpoint's routes (WebSocket, install scripts, binaries), on its own listener or on the dashboard's
+ * (AGENT_PORT=0, one address for everything: the dashboard's image).
+ */
+export async function agentRoutes(app: FastifyInstance) {
+  await app.register(websocket, {options: {maxPayload: 4 * 1024 * 1024}})
 
   // Install script and agent binaries, so `curl … | sudo bash` on a new server only needs this one host.
   const agentDir = new URL('../../../agent/', import.meta.url)
@@ -249,10 +262,13 @@ export async function startAgentHub(port: number) {
             }
             if (!UUID.test(msg.id)) break
             // Not filtered on status: a setup that outlived a dropped connection reports its real outcome here.
-            await db
+            const [done] = await db
               .update(schema.serverTasks)
               .set({status: msg.ok ? 'succeeded' : 'failed', error: msg.error, finishedAt: now})
               .where(and(eq(schema.serverTasks.id, msg.id), eq(schema.serverTasks.serverId, server.id)))
+              .returning()
+            // A deploy of the dashboard itself, started by the dashboard this one replaced (see selfDeploy.ts).
+            if (done) await finishSelfDeploy(done, msg.ok, msg.error ?? null)
             break
           }
         }
@@ -287,6 +303,4 @@ export async function startAgentHub(port: number) {
     }
   }, HEARTBEAT_SECONDS * 1000).unref()
 
-  await app.listen({port, host: env.AGENT_HOST})
-  return app
 }

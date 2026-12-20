@@ -1,0 +1,39 @@
+{
+  "name": "App Deployer",
+  "key": "app-deployer",
+  "description": "This dashboard itself: API, web app and the agent endpoint on one port, its database on the server's Postgres. Moved here from another dashboard with Settings → Hosting, then updated from its own deployment's page.",
+  "components": [
+    {
+      "key": "dashboard",
+      "name": "Dashboard",
+      "kind": "service",
+      "image": "ghcr.io/kcb4rockstar/app-deployer",
+      "port": 4100,
+      "health": "/healthz",
+      "database": true,
+      "migrate": ["node", "--import", "tsx", "src/scripts/migrate.ts"]
+    }
+  ],
+  "settings": [
+    {
+      "key": "WEB_ORIGIN",
+      "value": "{{url}}",
+      "description": "Where the dashboard is opened; agents connect to it too (wss://<host>/agent/ws)"
+    },
+    {
+      "key": "MASTER_KEY",
+      "generate": true,
+      "description": "Encrypts every stored secret. A handover replaces it with the sending dashboard's key"
+    },
+    {
+      "key": "BETTER_AUTH_SECRET",
+      "generate": true,
+      "description": "Signs sign-ins. A handover replaces it with the sending dashboard's"
+    },
+    {
+      "key": "EXTRA_ORIGINS",
+      "required": false,
+      "description": "Other addresses allowed to sign in, comma-separated"
+    }
+  ]
+}
