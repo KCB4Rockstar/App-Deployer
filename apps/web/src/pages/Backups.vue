@@ -4,7 +4,7 @@
 import {computed, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {useRoute, useRouter} from 'vue-router'
-import {ChevronRight, Download, History, Search, Trash2} from 'lucide-vue-next'
+import {ChevronRight, Download, Search, Trash2} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, bytes, dateTime} from '@/lib/format'
 import {backupTrigger} from '@/lib/backups'
@@ -14,8 +14,6 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
-import Field from '@/components/ui/Field.vue'
-import HelperServerPicker from '@/components/HelperServerPicker.vue'
 import TaskModal from '@/components/TaskModal.vue'
 
 const qc = useQueryClient()
@@ -126,47 +124,7 @@ function where_(i: Item): {text: string; tone: 'ok' | 'warn' | 'bad' | 'neutral'
   return out
 }
 
-// ---- restore into a new database: any backup the bucket has, onto a cluster and name picked here
-const canRestore = (i: Item) => i.status === 'succeeded' && !!i.key && i.inBucket === true
-const restoring = ref<Item | null>(null)
-const restoreOpen = computed({get: () => !!restoring.value, set: (v) => !v && (restoring.value = null)})
-const restoreCluster = ref('')
-const restoreName = ref('')
-const restoreServer = ref('')
-const clusters = useQuery({queryKey: ['clusters.list'], queryFn: () => trpc.clusters.list.query(), enabled: restoreOpen})
-const restoreHelpers = useQuery({queryKey: ['clusters.helpers', 'restore'], queryFn: () => trpc.clusters.helpers.query(), enabled: restoreOpen})
-function askRestore(i: Item) {
-  restoring.value = i
-  restoreCluster.value = ''
-  restoreServer.value = ''
-  const base = (i.database ?? 'restored').toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '') || 'restored'
-  restoreName.value = `${base.slice(0, 50)}_restored`
-  restoreTo.reset()
-  restoreHelpers.refetch()
-}
-// Whether the name is free on the cluster picked, checked as it's typed (after a short pause).
-const nameToCheck = ref('')
-let nameTimer: ReturnType<typeof setTimeout> | undefined
-watch([restoreName, restoreCluster], () => {
-  clearTimeout(nameTimer)
-  nameTimer = setTimeout(() => (nameToCheck.value = restoreName.value.trim()), 300)
-})
-const nameCheck = useQuery({
-  queryKey: computed(() => ['backups.newNameCheck', restoreCluster.value, nameToCheck.value]),
-  queryFn: () => trpc.backups.newNameCheck.query({clusterId: restoreCluster.value, name: nameToCheck.value}),
-  enabled: computed(() => restoreOpen.value && !!restoreCluster.value && !!nameToCheck.value),
-  retry: false,
-})
-const nameOk = computed(() => nameToCheck.value === restoreName.value.trim() && nameCheck.data.value?.blocked === null)
 const openTaskId = ref<string | null>(null)
-const restoreTo = useMutation({
-  mutationFn: () =>
-    trpc.backups.restoreTo.mutate({key: restoring.value!.key!, clusterId: restoreCluster.value, name: restoreName.value.trim(), serverId: restoreServer.value}),
-  onSuccess: (r) => {
-    restoring.value = null
-    openTaskId.value = r.taskId
-  },
-})
 
 // ---- download
 const canDownload = (i: Item) => i.status === 'succeeded' && (i.source !== 'local' || i.offsite === 'uploaded') && i.inBucket !== false
@@ -237,14 +195,14 @@ const chip = (active: boolean) => `rounded-md border px-2.5 py-1 text-xs ${activ
 const selectClass = 'h-9 rounded-md border border-border bg-panel px-2 text-sm'
 const WHERE = [
   {v: 'all', label: 'Everywhere'},
-  {v: 'cloud', label: 'Cluster backups'},
+  {v: 'cloud', label: 'Old cluster backups'},
   {v: 'local', label: 'Local machines'},
   {v: 'file', label: 'Unrecorded files'},
 ] as const
 </script>
 
 <template>
-  <PageHeader title="Backups" description="Every backup stored, by deployment: cluster databases' backups in the bucket, local machines' dumps and their uploads, and any file in the bucket's backup folder the dashboard has no record of." />
+  <PageHeader title="Backups" description="Every backup stored, by deployment: the dumps on each server and their uploads, backups made from the old database clusters, and any file in the bucket's backup folder the dashboard has no record of." />
 
   <div class="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
     <Card>
@@ -380,9 +338,6 @@ const WHERE = [
                 >
                   <Download class="size-3.5" />
                 </Button>
-                <Button v-if="canRestore(i)" size="sm" variant="ghost" title="Restore it into a new database on a cluster" @click="askRestore(i)">
-                  <History class="size-3.5" />Restore
-                </Button>
               </td>
             </tr>
           </tbody>
@@ -392,7 +347,7 @@ const WHERE = [
   </Card>
   <p v-if="download.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(download.error.value) }}</p>
   <p class="mt-3 text-xs text-fg-muted">
-    Restore here puts a backup into a new database, and nothing that exists changes; to put a deployment's own database back as it was, restore from the deployment's page. A local machine's dumps are restored from its server page. Sizes are of the dump files.
+    A deployment's database is restored from its page (or its server's page), from the dumps kept on the machine. Sizes are of the dump files.
   </p>
 
   <Modal v-model:open="deleteOpen" :title="`Delete ${selectedRows.length} backup${selectedRows.length === 1 ? '' : 's'}?`" wide>
@@ -421,43 +376,6 @@ const WHERE = [
       Deleted, but these dumps stay on their machine (offline, or its agent is older than 0.30.0) until they age out:
       {{ remove.data.value.keptOnMachine.join('; ') }}
     </p>
-  </Modal>
-
-  <Modal v-model:open="restoreOpen" title="Restore into a new database" wide>
-    <template v-if="restoring">
-      <div class="mb-3 rounded-md border border-border bg-muted/50 p-3 text-sm">
-        <div>
-          <strong>{{ restoring.client?.name ?? 'No deployment' }}</strong>
-          <span v-if="restoring.database" class="ml-2 font-mono text-xs">{{ restoring.database }}</span>
-          <span class="ml-2 text-fg-muted">{{ dateTime(restoring.createdAt) }} · {{ bytes(restoring.sizeBytes) }}</span>
-        </div>
-        <div v-if="restoring.description" class="mt-1 text-fg-muted">{{ restoring.description }}</div>
-        <div class="mt-1 font-mono text-xs break-all text-fg-muted">{{ restoring.key }}</div>
-      </div>
-      <p class="mb-3 text-sm text-fg-muted">
-        A new, empty database is made with a login of the same name, which owns everything restored into it. Nothing that exists is changed. To run a deployment on it
-        afterwards, use "Switch the database" on the deployment's page.
-      </p>
-      <div class="mb-3 grid grid-cols-2 gap-3">
-        <Field label="Cluster">
-          <select v-model="restoreCluster" :class="[selectClass, 'w-full']">
-            <option value="" disabled>Pick a cluster</option>
-            <option v-for="c in clusters.data.value ?? []" :key="c.id" :value="c.id">{{ c.name }}</option>
-          </select>
-        </Field>
-        <Field label="New database name" :error="restoreCluster && nameToCheck === restoreName.trim() ? (nameCheck.data.value?.blocked ?? (nameCheck.error.value ? errorMessage(nameCheck.error.value) : null)) : null">
-          <Input v-model="restoreName" mono autocomplete="off" maxlength="63" />
-        </Field>
-      </div>
-      <HelperServerPicker v-model="restoreServer" :servers="restoreHelpers.data.value" :loading="restoreHelpers.isFetching.value && !restoreHelpers.data.value" label="Run it from" />
-      <div class="mt-3 flex gap-2">
-        <Button :disabled="!restoreCluster || !restoreServer || !nameOk" :loading="restoreTo.isPending.value" @click="restoreTo.mutate()">
-          <History class="size-4" />Restore into {{ restoreName.trim() || '…' }}
-        </Button>
-        <Button variant="ghost" @click="restoring = null">Cancel</Button>
-      </div>
-      <p v-if="restoreTo.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(restoreTo.error.value) }}</p>
-    </template>
   </Modal>
 
   <TaskModal v-model:task-id="openTaskId" @finished="q.refetch()" />

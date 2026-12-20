@@ -78,8 +78,10 @@ const RETIRED = new Set<string>(['print', 'meilisearch', 'meilisearch-local'])
 const shown = computed(() =>
   (props.setup ?? []).filter((c): c is SetupCheck & {step: SetupStep} => !RETIRED.has(c.step) && !(props.local && CLOUD_ONLY.has(c.step))),
 )
+/** Installed when an app needs it, on any server, so "Set up everything" leaves it out. */
+const ON_REQUEST = new Set<SetupStep>(['postgres-local'])
 const pending = computed(
-  () => shown.value.filter((c) => c.state === 'missing' && !(props.local && LOCAL_ON_REQUEST.has(c.step))),
+  () => shown.value.filter((c) => c.state === 'missing' && !ON_REQUEST.has(c.step) && !(props.local && LOCAL_ON_REQUEST.has(c.step))),
 )
 // On a machine at a client's site, Docker adds its own networks (172.17.0.0/16 and up). If the site's network or VPN
 // uses those addresses, the machine can stop reaching them, which can include how it's reached remotely.

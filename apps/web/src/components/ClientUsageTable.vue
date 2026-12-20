@@ -34,17 +34,17 @@ const search = ref('')
 const where = ref<'all' | 'droplet' | 'local'>('all')
 /** A server's id, or '' for all. */
 const server = ref('')
-/** A cluster's id, 'local' for a server's own Postgres, or '' for all. */
-const cluster = ref('')
+/** Only deployments with a database. */
+const withDb = ref(false)
 const serverOptions = computed(() =>
   (resources.data.value?.servers ?? []).filter((s) => where.value === 'all' || (where.value === 'local' ? s.kind === 'local' : s.kind !== 'local')),
 )
-const filtered = computed(() => !!(search.value.trim() || where.value !== 'all' || server.value || cluster.value))
+const filtered = computed(() => !!(search.value.trim() || where.value !== 'all' || server.value || withDb.value))
 function clearFilters() {
   search.value = ''
   where.value = 'all'
   server.value = ''
-  cluster.value = ''
+  withDb.value = false
 }
 const selectClass = 'h-8 max-w-44 rounded-md border border-border bg-panel px-2 text-xs'
 const sortBy = ref<'name' | 'server' | Metric>('memoryBytes')
@@ -68,7 +68,7 @@ const rows = computed(() => {
     (r) =>
       (where.value === 'all' || (where.value === 'local' ? r.serverKind === 'local' : r.serverKind !== 'local')) &&
       (!server.value || r.serverId === server.value) &&
-      (!cluster.value || (cluster.value === 'local' ? r.localDatabase : r.clusterId === cluster.value)) &&
+      (!withDb.value || r.localDatabase) &&
       words.every((w) => `${nameOf(r)} ${r.displayName} ${r.serverName} ${r.pm2Name ?? ''}`.toLowerCase().includes(w)),
   )
   const dir = desc.value ? -1 : 1
@@ -126,11 +126,7 @@ const link = (r: Row) => (r.codename ? `/deployments/${r.codename}` : `/servers/
           <option value="">All servers</option>
           <option v-for="s in serverOptions" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
-        <select v-model="cluster" :class="selectClass" aria-label="Database cluster">
-          <option value="">All databases</option>
-          <option v-for="c in resources.data.value?.clusters ?? []" :key="c.id" :value="c.id">{{ c.name }}</option>
-          <option value="local">A server's own Postgres</option>
-        </select>
+        <label class="flex items-center gap-1.5 text-xs text-fg-muted"><input v-model="withDb" type="checkbox" />With a database</label>
         <div class="w-48"><Input v-model="search" placeholder="Search deployments or servers" /></div>
         <button v-if="filtered" type="button" class="text-xs text-fg-muted hover:text-fg" @click="clearFilters">Clear</button>
     </div>

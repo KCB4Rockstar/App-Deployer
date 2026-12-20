@@ -374,6 +374,18 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
+	case "readPostgres":
+		// Reads only, quickly, so it doesn't take the task slot.
+		go func() {
+			if m.Args.ReadPostgres == nil {
+				sendLive(result(m.ID, errors.New("readPostgres without its arguments")))
+				return
+			}
+			data, err := readPostgres(ctx, *m.Args.ReadPostgres)
+			r := result(m.ID, err)
+			r.Data = data
+			sendLive(r)
+		}()
 	case "setControlUrls":
 		go func() {
 			r := result(m.ID, setControlURLs(cfg.Token, m.Args.ControlURLs))

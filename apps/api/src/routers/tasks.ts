@@ -9,7 +9,6 @@ import {db, schema} from '../db/index.ts'
 import {deploymentsRouter} from './deployments.ts'
 import {serversRouter} from './servers.ts'
 import {backupsRouter} from './backups.ts'
-import {clustersRouter} from './clusters.ts'
 
 const t = schema.serverTasks
 
@@ -77,7 +76,7 @@ export const tasksRouter = router({
     if (!task) throw new TRPCError({code: 'NOT_FOUND'})
     if (task.status !== 'failed') throw new TRPCError({code: 'BAD_REQUEST', message: 'Only a failed task can be retried'})
     const a = (task.args ?? {}) as CommandArgs & {deploy?: {component: string; version: string; many?: {component: string; version: string}[]}; componentAction?: {component: string; action: 'restart' | 'stop' | 'start'}}
-    const caller = {deployments: deploymentsRouter.createCaller(ctx), servers: serversRouter.createCaller(ctx), backups: backupsRouter.createCaller(ctx), clusters: clustersRouter.createCaller(ctx)}
+    const caller = {deployments: deploymentsRouter.createCaller(ctx), servers: serversRouter.createCaller(ctx), backups: backupsRouter.createCaller(ctx)}
     const needsDeployment = () => {
       if (!task.deploymentId) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "This task's deployment no longer exists"})
       return task.deploymentId
@@ -104,19 +103,6 @@ export const tasksRouter = router({
         break
       case 'backup': {
         const description = `Retry of a failed backup from ${task.createdAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`
-        // A database no client uses, backed up from the DB clusters page.
-        const cb = (a as {clusterBackup?: {cluster: string; clusterId?: string; database?: string; databases?: string[]}}).clusterBackup
-        if (cb) {
-          const [c] = await db
-            .select({id: schema.dbClusters.id})
-            .from(schema.dbClusters)
-            .where(cb.clusterId ? eq(schema.dbClusters.id, cb.clusterId) : eq(schema.dbClusters.name, cb.cluster))
-          if (!c) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `The cluster ${cb.cluster} is no longer on the dashboard`})
-          r = cb.databases
-            ? await caller.clusters.backupMany({id: c.id, databases: cb.databases, description, serverId: task.serverId})
-            : await caller.clusters.backup({id: c.id, database: cb.database!, description, serverId: task.serverId})
-          break
-        }
         r = await caller.backups.create({deploymentId: needsDeployment(), description})
         break
       }

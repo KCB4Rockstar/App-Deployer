@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Every client's requests on one server (or cluster), sortable: how much each one gets, its busiest minute, the last
+// Every client's requests on one server, sortable: how much each one gets, its busiest minute, the last
 // hour against its usual rate, errors and response times. Hostnames that don't belong to a client are listed as-is.
 import {computed, ref} from 'vue'
 import {useQuery} from '@tanstack/vue-query'
@@ -7,10 +7,10 @@ import {trpc, errorMessage} from '@/lib/trpc'
 import {bytes} from '@/lib/format'
 import Badge from '@/components/ui/Badge.vue'
 
-const props = defineProps<{hours: 6 | 24 | 168 | 720; serverId?: string; clusterId?: string}>()
+const props = defineProps<{hours: 6 | 24 | 168 | 720; serverId?: string}>()
 const q = useQuery({
-  queryKey: computed(() => ['metrics.requests', props.hours, '', props.serverId ?? '', props.clusterId ?? '']),
-  queryFn: () => trpc.metrics.requests.query({hours: props.hours, serverId: props.serverId, clusterId: props.clusterId}),
+  queryKey: computed(() => ['metrics.requests', props.hours, '', props.serverId ?? '']),
+  queryFn: () => trpc.metrics.requests.query({hours: props.hours, serverId: props.serverId}),
   refetchInterval: 2 * 60_000,
 })
 type Row = NonNullable<typeof q.data.value>['top'][number]

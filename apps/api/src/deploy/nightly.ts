@@ -82,34 +82,8 @@ async function tick() {
     const due = lastDue(now, cfg.hourUtc)
     if (now.getTime() - due.getTime() > WINDOW_HOURS * 3600_000) return
 
-    const rows = await db
-      .select({deployment: schema.deployments, server: schema.servers, codename: schema.clients.codename})
-      .from(schema.deployments)
-      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
-      .innerJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
-      .where(sql`${schema.deployments.dbClusterId} is not null and ${schema.deployments.databaseName} is not null`)
-    const done = await db
-      .select({deploymentId: schema.backups.deploymentId})
-      .from(schema.backups)
-      .where(and(eq(schema.backups.reason, 'nightly'), gte(schema.backups.createdAt, due)))
-
+    // Every server's own databases (each deployment's is one of them), one backup per server at a time.
     const startedOn = new Set<string>()
-    for (const {deployment: d, server, codename} of rows) {
-      if (['legacy', 'provisioning'].includes(d.status) || !d.autoBackup) continue
-      // A client in containers on a local machine: its database is the machine's own, backed up with the rest of them below.
-      if (server.kind === 'local' && !d.dbClusterId) continue
-      if (done.some((b) => b.deploymentId === d.id) || tried.get(d.id) === due.getTime()) continue
-      if (startedOn.has(server.id) || !isConnected(server.id) || (await serverBusy(server.id))) continue
-      if (compareVersions(server.agentVersion ?? '0', BACKUP_AGENT_SINCE) < 0) continue
-      tried.set(d.id, due.getTime())
-      startedOn.add(server.id)
-      await startJob(
-        {serverId: server.id, deploymentId: d.id, kind: 'backup', args: {nightly: {code: codename}} as never, requestedBy: BY},
-        (job) => backupDeployment(job, d.id, 'nightly', BY, 'Automatic, nightly').then(() => {}),
-      ).catch((e) => console.error(`nightly backup of ${codename} didn't start:`, (e as Error).message))
-    }
-
-    // Local servers' databases.
     const locals = await db
       .select({ldb: schema.localDatabases, server: schema.servers})
       .from(schema.localDatabases)

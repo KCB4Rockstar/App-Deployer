@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// A searchable table of database backups with download and (on a client's page) restore. Failed attempts aren't
-// listed; they're in the server's task history.
+// A searchable table of the backups in the bucket (made from database clusters, before they were removed), with
+// download and delete. Failed attempts aren't listed; they're in the server's task history.
 import {computed, ref} from 'vue'
 import {useMutation, useQueryClient} from '@tanstack/vue-query'
-import {Download, History, Search, Trash2} from 'lucide-vue-next'
+import {Download, Search, Trash2} from 'lucide-vue-next'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {bytes, dateTime} from '@/lib/format'
 import {backupTrigger} from '@/lib/backups'
@@ -29,12 +29,7 @@ type Backup = {
 const props = defineProps<{
   backups: Backup[]
   showClient?: boolean
-  /** Show a Restore button on each finished backup (the client's own page). */
-  canRestore?: boolean
-  /** Restore is disabled while something else runs on the client. */
-  busy?: boolean
 }>()
-const emit = defineEmits<{started: [r: {taskId: string}]}>()
 
 const trigger = backupTrigger
 
@@ -92,27 +87,6 @@ const removeBackups = useMutation({
   onSettled: () => qc.invalidateQueries({queryKey: ['backups.list']}),
 })
 
-// ---- restore
-const restoring = ref<Backup | null>(null)
-const confirmText = ref('')
-const restoreOpen = computed({
-  get: () => !!restoring.value,
-  set: (v) => {
-    if (!v) restoring.value = null
-  },
-})
-function askRestore(b: Backup) {
-  restoring.value = b
-  confirmText.value = ''
-  restore.reset()
-}
-const restore = useMutation({
-  mutationFn: () => trpc.backups.restore.mutate({id: restoring.value!.id, confirm: confirmText.value}),
-  onSuccess: (r) => {
-    restoring.value = null
-    emit('started', r)
-  },
-})
 </script>
 
 <template>
@@ -171,9 +145,7 @@ const restore = useMutation({
               >
                 <Download class="size-3.5" />
               </Button>
-              <Button v-if="canRestore && b.deploymentId" size="sm" variant="ghost" :disabled="busy" title="Restore the deployment's database to this backup" @click="askRestore(b)">
-                <History class="size-3.5" />Restore
-              </Button>
+              
             </template>
           </td>
         </tr>
@@ -184,34 +156,6 @@ const restore = useMutation({
     </table>
   </div>
   <p v-if="download.error.value" class="px-4 py-2 text-sm text-bad">{{ errorMessage(download.error.value) }}</p>
-
-  <Modal v-model:open="restoreOpen" :title="`Restore ${restoring?.codename}'s database?`" wide>
-    <template v-if="restoring">
-      <div class="mb-3 rounded-md border border-border bg-muted/50 p-3 text-sm">
-        <div><strong>Backup from</strong> <span class="font-mono">{{ dateTime(restoring.createdAt) }}</span> ({{ trigger(restoring.reason) }}, by {{ restoring.requestedBy ?? 'unknown' }})</div>
-        <div v-if="describe(restoring)" class="mt-1 text-fg-muted">{{ describe(restoring) }}</div>
-      </div>
-      <div class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">
-        <p class="mb-1 font-medium text-bad">The database <span class="font-mono">{{ restoring.databaseName }}</span> goes back to how it was at that time.</p>
-        <p>Everything changed since then (orders, users, settings) is replaced by the backup's contents.</p>
-      </div>
-      <ol class="mb-3 list-decimal space-y-1 pl-5 text-sm text-fg-muted">
-        <li>The database as it is now is backed up first (listed as "Before restore"), so this can be undone by restoring that one.</li>
-        <li>The backup is restored into a separate copy while the apps keep running. If that fails, nothing changes.</li>
-        <li>The backend is stopped for a few seconds while the copy replaces the database, then started again.</li>
-      </ol>
-      <p class="mb-3 text-xs text-fg-muted">The search index isn't part of backups; search results may show stale items until it's rebuilt.</p>
-      <p class="mb-2 text-sm">Type <span class="font-mono font-medium">{{ restoring.codename }}</span> to confirm.</p>
-      <Input v-model="confirmText" mono autocomplete="off" />
-      <div class="mt-3 flex gap-2">
-        <Button variant="danger" :disabled="confirmText !== restoring.codename" :loading="restore.isPending.value" @click="restore.mutate()">
-          Back up current, then restore
-        </Button>
-        <Button variant="ghost" @click="restoring = null">Cancel</Button>
-      </div>
-      <p v-if="restore.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(restore.error.value) }}</p>
-    </template>
-  </Modal>
 
   <Modal v-model:open="deleteOpen" :title="`Delete ${selectedRows.length} backup${selectedRows.length === 1 ? '' : 's'}?`" wide>
     <p class="mb-3 rounded-md border border-bad/40 bg-bad/8 p-3 text-sm">

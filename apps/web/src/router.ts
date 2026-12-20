@@ -24,7 +24,6 @@ export const router = createRouter({
         {path: 'errors', name: 'errors', component: () => import('@/pages/Errors.vue')},
         {path: 'tasks', name: 'tasks', component: () => import('@/pages/Tasks.vue')},
         {path: 'releases', name: 'releases', component: () => import('@/pages/Releases.vue')},
-        {path: 'clusters', name: 'clusters', component: () => import('@/pages/Clusters.vue')},
         {path: 'backups', name: 'backups', component: () => import('@/pages/Backups.vue')},
         {path: 'settings/:tab?', name: 'settings', component: () => import('@/pages/Settings.vue'), props: true},
         {path: 'audit', name: 'audit', component: () => import('@/pages/Audit.vue')},

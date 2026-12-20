@@ -820,7 +820,8 @@
               "readTableSizes",
               "setLocalName",
               "moveDatabase",
-              "deleteLocalDump"
+              "deleteLocalDump",
+              "readPostgres"
             ]
           },
           "args": {
@@ -1741,6 +1742,26 @@
                   "database",
                   "port",
                   "file"
+                ],
+                "additionalProperties": false
+              },
+              "readPostgres": {
+                "type": "object",
+                "properties": {
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "slowMs": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 3600000
+                  }
+                },
+                "required": [
+                  "port",
+                  "slowMs"
                 ],
                 "additionalProperties": false
               },

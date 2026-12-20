@@ -4,7 +4,8 @@ import {router, protectedProcedure} from '../trpc.ts'
 import {audit} from '../audit.ts'
 import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
-import {clusterQueryAccess, LOGS_AGENT_SINCE} from '../deploy/backendEvents.ts'
+import {postgresQueryAccess, LOGS_AGENT_SINCE} from '../deploy/backendEvents.ts'
+import {POSTGRES_AGENT_SINCE} from '../deploy/serverPostgres.ts'
 
 const KINDS = ['crash', 'restart', 'unhealthy', 'error', 'syntax', 'db_error', 'unhandled', 'slow_query'] as const
 const e = schema.backendEvents
@@ -34,7 +35,6 @@ export const errorsRouter = router({
         search: z.string().trim().max(100).default(''),
         client: z.string().max(64).optional(),
         serverId: z.string().uuid().optional(),
-        clusterId: z.string().uuid().optional(),
         before: z.string().datetime().optional(),
         status: z.enum(['open', 'resolved', 'muted', 'all']).default('open'),
       }),
@@ -47,7 +47,6 @@ export const errorsRouter = router({
         gte(e.lastAt, new Date(Date.now() - hours * 3600_000)),
         input.client ? eq(e.client, input.client) : undefined,
         input.serverId ? eq(e.serverId, input.serverId) : undefined,
-        input.clusterId ? eq(e.clusterId, input.clusterId) : undefined,
         like ? or(ilike(e.title, like), ilike(e.detail, like), ilike(e.sourceName, like)) : undefined,
       ]
       const counts = await db
@@ -79,12 +78,9 @@ export const errorsRouter = router({
           markNote: m.note,
           serverId: e.serverId,
           serverName: schema.servers.name,
-          clusterId: e.clusterId,
-          clusterName: schema.dbClusters.name,
         })
         .from(e)
         .leftJoin(schema.servers, eq(schema.servers.id, e.serverId))
-        .leftJoin(schema.dbClusters, eq(schema.dbClusters.id, e.clusterId))
         .leftJoin(m, eq(m.fingerprint, e.fingerprint))
         .where(and(...base, statusFilter(input.status), input.kinds.length ? inArray(e.kind, input.kinds) : undefined, input.before ? lt(e.lastAt, new Date(input.before)) : undefined))
         .orderBy(desc(e.lastAt))
@@ -143,13 +139,13 @@ export const errorsRouter = router({
       await audit(ctx.user, input.state ? `error.${input.state === 'resolved' ? 'resolve' : 'mute'}` : 'error.reopen', `error:${input.fingerprint}`, {note: input.note}, ctx.ip)
     }),
 
-  /** Where the history comes from, and what's missing: servers whose agent can't read logs yet, clusters without pg_stat_statements. */
+  /** Where the history comes from, and what's missing: servers whose agent can't read logs yet, and each server's Postgres (slow queries, pg_stat_statements). */
   coverage: protectedProcedure.query(async () => {
     const servers = await db.select({id: schema.servers.id, name: schema.servers.name, agentVersion: schema.servers.agentVersion, inventory: schema.servers.inventory}).from(schema.servers).orderBy(schema.servers.name)
-    const clusters = await db.select({id: schema.dbClusters.id, name: schema.dbClusters.name}).from(schema.dbClusters).orderBy(schema.dbClusters.name)
     const clients = await db.selectDistinct({client: schema.backendEvents.client}).from(schema.backendEvents).where(isNotNull(schema.backendEvents.client))
     return {
       logsSince: LOGS_AGENT_SINCE,
+      postgresSince: POSTGRES_AGENT_SINCE,
       servers: servers.map((s) => ({
         id: s.id,
         name: s.name,
@@ -157,8 +153,9 @@ export const errorsRouter = router({
         readsLogs: compareVersions(s.agentVersion ?? '0', LOGS_AGENT_SINCE) >= 0,
         pm2Apps: s.inventory?.pm2.filter((p) => !p.name.startsWith('pm2-')).length ?? 0,
         containers: s.inventory?.deployments?.filter((d) => d.state !== 'files' && d.live).length ?? 0,
+        /** Its Postgres as last read for slow queries; null when it isn't read (none, or an older agent). */
+        postgres: postgresQueryAccess.get(s.id) ?? null,
       })),
-      clusters: clusters.map((c) => ({id: c.id, name: c.name, ...(clusterQueryAccess.get(c.id) ?? {statements: false, hiddenText: false, error: null, at: null})})),
       clients: clients.map((c) => c.client!).sort(),
     }
   }),

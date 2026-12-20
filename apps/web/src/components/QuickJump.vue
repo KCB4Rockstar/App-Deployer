@@ -4,7 +4,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Compone
 import {useRouter} from 'vue-router'
 import {useQuery} from '@tanstack/vue-query'
 import {DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle} from 'reka-ui'
-import {Search, Boxes, Server, Database, Settings} from 'lucide-vue-next'
+import {Search, Boxes, Server, Settings} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 
 const props = defineProps<{pages: {to: string; label: string; icon: Component}[]}>()
@@ -17,7 +17,6 @@ const input = ref<HTMLInputElement | null>(null)
 const enabled = computed(() => open.value)
 const deployments = useQuery({queryKey: ['deployments.list'], queryFn: () => trpc.deployments.list.query(), enabled})
 const servers = useQuery({queryKey: ['servers.list'], queryFn: () => trpc.servers.list.query(), enabled})
-const clusters = useQuery({queryKey: ['clusters.list'], queryFn: () => trpc.clusters.list.query(), enabled})
 
 type Item = {key: string; label: string; hint: string; to: string; icon: Component; words: string}
 const SETTINGS = [
@@ -36,8 +35,6 @@ const all = computed<Item[]>(() => {
   }
   for (const s of servers.data.value ?? [])
     out.push({key: `server:${s.id}`, label: s.name, hint: s.kind === 'local' ? `Local server · ${s.location ?? ''}` : `Cloud server · ${s.publicIp ?? ''}`, to: `/servers/${s.id}`, icon: Server, words: `${s.name} ${s.publicIp ?? ''} ${s.location ?? ''} ${s.kind === 'local' ? 'local' : 'cloud'}`})
-  for (const c of clusters.data.value ?? [])
-    out.push({key: `cluster:${c.id}`, label: c.name, hint: 'Database cluster', to: '/clusters', icon: Database, words: c.name})
   for (const [tab, label] of SETTINGS) out.push({key: `settings:${tab}`, label: `Settings: ${label}`, hint: 'Settings', to: `/settings/${tab}`, icon: Settings, words: label})
   return out
 })

@@ -1,4 +1,4 @@
-// Envelope encryption for secrets stored in the control-plane DB (provider tokens, cluster passwords, client env).
+// Envelope encryption for secrets stored in the control-plane DB (provider tokens, tunnel tokens, deployment env).
 // Each value gets its own random data key. The value is encrypted with the data key, and the data key with the
 // master key (AES-256-GCM both times). Moving the master key to KMS/Vault later only changes wrapKey/unwrapKey.
 import {createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual} from 'node:crypto'

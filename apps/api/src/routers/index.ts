@@ -4,7 +4,6 @@ import {z} from 'zod'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema, authSchema} from '../db/index.ts'
 import {serversRouter} from './servers.ts'
-import {clustersRouter} from './clusters.ts'
 import {providersRouter} from './providers.ts'
 import {dnsRouter} from './dns.ts'
 import {componentsRouter} from './components.ts'
@@ -30,7 +29,6 @@ import {ADMIN} from '../users.ts'
 export const appRouter = router({
   servers: serversRouter,
   handover: handoverRouter,
-  clusters: clustersRouter,
   providers: providersRouter,
   dns: dnsRouter,
   components: componentsRouter,
@@ -72,14 +70,12 @@ export const appRouter = router({
     const servers = await db
       .select({status: schema.servers.agentStatus, inventory: schema.servers.inventory})
       .from(schema.servers)
-    const [clusters] = await db.select({n: sql<number>`count(*)::int`}).from(schema.dbClusters)
     return {
       servers: servers.length,
       online: servers.filter((s) => s.status === 'online').length,
       neverConnected: servers.filter((s) => s.status === 'never_connected').length,
       pm2Processes: servers.reduce((n, s) => n + (s.inventory?.pm2.length ?? 0), 0),
       pm2Unhealthy: servers.reduce((n, s) => n + (s.inventory?.pm2.filter((p) => p.status !== 'online').length ?? 0), 0),
-      clusters: clusters?.n ?? 0,
     }
   }),
 })

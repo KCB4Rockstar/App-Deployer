@@ -9,7 +9,7 @@ import {digitalocean, publicIpv4} from '../providers/digitalocean.ts'
 import {cloudflare} from '../providers/cloudflare.ts'
 import {dnsFor} from '../providers/dns.ts'
 
-/** A DigitalOcean account's token, for droplets, clusters and monitoring. DNS goes through providers/dns.ts instead. */
+/** A DigitalOcean account's token, for droplets and monitoring. DNS goes through providers/dns.ts instead. */
 export async function providerToken(providerId: string) {
   const [p] = await db.select().from(schema.providers).where(eq(schema.providers.id, providerId))
   if (!p) throw new TRPCError({code: 'NOT_FOUND', message: 'Provider not found'})
@@ -89,16 +89,15 @@ export const providersRouter = router({
 
   /** What still points at an account, so the UI can say what moving or removing it affects. */
   usage: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
-    const [zones, servers, clusters] = await Promise.all([
+    const [zones, servers] = await Promise.all([
       db.select({name: schema.dnsZones.domain}).from(schema.dnsZones).where(eq(schema.dnsZones.providerId, input.id)),
       db.select({name: schema.servers.name}).from(schema.servers).where(eq(schema.servers.providerId, input.id)),
-      db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.providerId, input.id)),
     ])
-    return {zones: zones.map((z) => z.name), servers: servers.map((s) => s.name), clusters: clusters.map((c) => c.name)}
+    return {zones: zones.map((z) => z.name), servers: servers.map((s) => s.name)}
   }),
 
   /**
-   * Removes an account. Its DNS zones, servers and clusters move to `moveTo` first; a DNS zone can't be left
+   * Removes an account. Its DNS zones and servers move to `moveTo` first; a DNS zone can't be left
    * without an account, so removing one that has zones needs `moveTo`.
    */
   remove: protectedProcedure
@@ -116,17 +115,15 @@ export const providersRouter = router({
       if (zones.length && !target)
         throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${zones.map((z) => z.domain).join(', ')} still uses ${p.name}. Pick an account to move it to.`})
       if (target && target.kind !== p.kind) {
-        // A zone can move to another DNS provider; servers and clusters belong to DigitalOcean.
+        // A zone can move to another DNS provider; servers belong to DigitalOcean.
         const [server] = await db.select({name: schema.servers.name}).from(schema.servers).where(eq(schema.servers.providerId, input.id))
-        const [cluster] = await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.providerId, input.id))
-        const stuck = server?.name ?? cluster?.name
+        const stuck = server?.name
         if (stuck) throw new TRPCError({code: 'PRECONDITION_FAILED', message: `${stuck} can only move to another ${p.kind} account`})
       }
       await db.transaction(async (tx) => {
         if (target) {
           await tx.update(schema.dnsZones).set({providerId: target.id}).where(eq(schema.dnsZones.providerId, input.id))
           await tx.update(schema.servers).set({providerId: target.id}).where(eq(schema.servers.providerId, input.id))
-          await tx.update(schema.dbClusters).set({providerId: target.id}).where(eq(schema.dbClusters.providerId, input.id))
         }
         await tx.delete(schema.providers).where(eq(schema.providers.id, input.id))
       })
@@ -162,26 +159,6 @@ export const providersRouter = router({
     })
   }),
 
-  databases: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
-    const {token} = await providerToken(input.id)
-    const registered = await db.select({externalId: schema.dbClusters.externalId}).from(schema.dbClusters)
-    return (await digitalocean.databases(token))
-      .filter((d) => d.engine === 'pg')
-      .map((d) => ({
-        id: d.id,
-        name: d.name,
-        version: d.version,
-        region: d.region,
-        status: d.status,
-        nodes: d.num_nodes,
-        size: d.size,
-        host: d.connection.host,
-        port: d.connection.port,
-        user: d.connection.user,
-        database: d.connection.database,
-        registered: registered.some((r) => r.externalId === d.id),
-      }))
-  }),
 
   /** The DNS zones an account can manage (DigitalOcean or Cloudflare). */
   domains: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => (await dnsFor(input.id)).zones()),

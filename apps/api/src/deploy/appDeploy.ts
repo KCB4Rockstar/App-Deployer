@@ -9,11 +9,9 @@ import {decryptSecret} from '../crypto.ts'
 import {zoneDns} from '../providers/dns.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
-import {ensureTenantDatabase, dropTenantDatabase} from './postgres.ts'
 import {backupDeployment} from './backups.ts'
 import {withUrls} from './manifest.ts'
-import {baseZone, deployComponent, dnsJobError, ensureDns, loadDeployment, setDeploymentSetting, setStatus, allowServerOnCluster} from './deployments.ts'
-import {localPort} from './dbmoves.ts'
+import {baseZone, deployComponent, dnsJobError, ensureDns, loadDeployment, setDeploymentSetting, setStatus} from './deployments.ts'
 import {applyTunnelsInJob, tunnelReady, tunnelSettings} from './tunnels.ts'
 import {applyCloudflareTunnel, cloudflareBaseZone} from './cftunnel.ts'
 import {disableLan, lanOn} from './lan.ts'
@@ -107,7 +105,7 @@ export async function appSpec(d: Deployment, c: Component, version: string, regi
   return spec
 }
 
-/** The database settings of a new app deployment: on a cluster, or on the machine's own Postgres (local servers). */
+/** The database settings of a new app deployment: on the machine's own Postgres. */
 export async function initialAppSettings(
   deploymentId: string,
   database: string,
@@ -125,11 +123,21 @@ export async function initialAppSettings(
   for (const [k, v, secret] of values) await setDeploymentSetting(deploymentId, k, v, secret, by)
 }
 
-/** Where a local server's own Postgres is, for a new app deployment's database. */
-export const localDatabasePlace = (server: Parameters<typeof localPort>[0]) => ({host: '127.0.0.1', port: localPort(server), ssl: false})
+type Server = typeof schema.servers.$inferSelect
+
+/** The port of the machine's own Postgres: the one its databases are on (most of them), or the usual 5432. */
+export function localPort(server: Server) {
+  const ports = (server.inventory?.databases ?? []).filter((x) => x.onMachine && !x.windows).map((x) => x.port)
+  const count = new Map<number, number>()
+  for (const p of ports) count.set(p, (count.get(p) ?? 0) + 1)
+  return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 5432
+}
+
+/** Where a server's own Postgres is, for a new app deployment's database. */
+export const localDatabasePlace = (server: Server) => ({host: '127.0.0.1', port: localPort(server), ssl: false})
 
 /**
- * A new app deployment: its database (on the cluster, or created on the machine's own Postgres), DNS for its
+ * A new app deployment: its database (created on the machine's own Postgres), DNS for its
  * hostnames on a cloud server, then the first deploy of each component in order (services before the workers that
  * call them).
  */
@@ -143,10 +151,7 @@ export async function provisionApp(job: Job, deploymentId: string, versions: Rec
       const own = await ownSettings(deploymentId)
       if (!deployment.databaseName || !own.DB2_PASSWORD) throw new JobError('The database settings are missing')
       await job.log('\n### Database')
-      if (deployment.dbClusterId) {
-        await ensureTenantDatabase(deployment.dbClusterId, deployment.databaseName, own.DB2_PASSWORD, job.log)
-        await allowServerOnCluster(job, deployment.dbClusterId, server)
-      } else {
+      {
         const exists = (server.inventory?.databases ?? []).some((x) => x.onMachine && !x.windows && x.database === deployment.databaseName)
         if (exists) await job.log(`${deployment.databaseName} already exists on ${server.name}`)
         else {
@@ -188,20 +193,11 @@ export async function provisionApp(job: Job, deploymentId: string, versions: Rec
   }
 }
 
-/** Backs up an app's database before a version with migrations is deployed (when a bucket is set up). */
+/** Backs up an app's database before a version with migrations is deployed. */
 export async function backupBeforeAppUpdate(job: Job, d: Deployment, c: Component, from: string, to: string, by: string) {
   if (!c.component.needsDatabase || !c.component.migrateCommand?.length || !d.deployment.databaseName) return
   // The machine's own Postgres: a local backup, kept on the machine (no bucket needed). If it fails, so does the update.
-  if (d.server.kind === 'local' && !d.deployment.dbClusterId) {
-    await job.log(`\n### Backup before updating ${c.component.name} from ${from} to ${to}`)
-    await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${c.component.name} from ${from} to ${to}`)
-    return
-  }
-  const {backupTarget} = await import('./bucket.ts')
-  if (!(await backupTarget())) {
-    await job.log('! No backup bucket is set up (Settings → Deploy → Backups), so the database is NOT backed up before this update')
-    return
-  }
+  await job.log(`\n### Backup before updating ${c.component.name} from ${from} to ${to}`)
   await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${c.component.name} from ${from} to ${to}`)
 }
 
@@ -242,9 +238,8 @@ export async function removeAppDeployment(job: Job, deploymentId: string, by: st
   }
   if (deployment.databaseName) {
     await job.log('\n### Database')
-    if (deployment.dbClusterId) await dropTenantDatabase(deployment.dbClusterId, deployment.databaseName, job.log)
     // The agent never drops a finished database on a machine's own Postgres (only half-made ones), so it stays.
-    else await job.log(`${deployment.databaseName} on ${server.name}'s own Postgres is kept (backed up above); drop it there by hand when it's no longer wanted`)
+    await job.log(`${deployment.databaseName} on ${server.name}'s own Postgres is kept (backed up above); drop it there by hand when it's no longer wanted`)
   }
   await db.delete(schema.deployments).where(eq(schema.deployments.id, deploymentId))
   const [other] = await db.select({id: schema.deployments.id}).from(schema.deployments).where(and(eq(schema.deployments.clientId, client.id), ne(schema.deployments.id, deploymentId)))

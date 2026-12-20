@@ -27,6 +27,7 @@ import ErrorHistory from '@/components/ErrorHistory.vue'
 import TunnelPanel from '@/components/TunnelPanel.vue'
 import CloudflareTunnelPanel from '@/components/CloudflareTunnelPanel.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
+import ServerPostgres from '@/components/ServerPostgres.vue'
 import ServerClients from '@/components/ServerClients.vue'
 
 const props = defineProps<{id: string}>()
@@ -196,7 +197,8 @@ const setupChecks = computed((): SetupCheck[] | undefined => {
       <TunnelPanel :server-id="s.id" :online="s.connected" />
     </div>
 
-    <div v-if="s.kind === 'local' && s.agentStatus !== 'never_connected'" class="mb-6">
+    <div v-if="s.agentStatus !== 'never_connected'" class="mb-6 space-y-6">
+      <ServerPostgres :server-id="s.id" />
       <LocalDatabases :server-id="s.id" :online="s.connected" />
     </div>
 

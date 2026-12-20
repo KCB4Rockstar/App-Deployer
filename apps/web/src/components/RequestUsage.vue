@@ -8,10 +8,10 @@ import {bytes, dateTime} from '@/lib/format'
 import AreaChart from '@/components/ui/AreaChart.vue'
 import Badge from '@/components/ui/Badge.vue'
 
-const props = withDefaults(defineProps<{hours: 6 | 24 | 168 | 720; client?: string; serverId?: string; clusterId?: string; serverKind?: 'droplet' | 'local'; compact?: boolean; table?: boolean}>(), {table: true})
+const props = withDefaults(defineProps<{hours: 6 | 24 | 168 | 720; client?: string; serverId?: string; serverKind?: 'droplet' | 'local'; compact?: boolean; table?: boolean}>(), {table: true})
 const q = useQuery({
-  queryKey: computed(() => ['metrics.requests', props.hours, props.client ?? '', props.serverId ?? '', props.clusterId ?? '', props.serverKind ?? '']),
-  queryFn: () => trpc.metrics.requests.query({hours: props.hours, client: props.client, serverId: props.serverId, clusterId: props.clusterId, serverKind: props.serverKind}),
+  queryKey: computed(() => ['metrics.requests', props.hours, props.client ?? '', props.serverId ?? '', props.serverKind ?? '']),
+  queryFn: () => trpc.metrics.requests.query({hours: props.hours, client: props.client, serverId: props.serverId, serverKind: props.serverKind}),
   refetchInterval: 2 * 60_000,
 })
 const d = computed(() => q.data.value)

@@ -1,8 +1,8 @@
-// Moving a client the dashboard runs from one of its servers to another. The database stays where it is (on its
-// cluster); what moves is the containers, the client's files and the DNS.
+// Moving a deployment from one of its servers to another: its containers, its files and the DNS. A deployment with a
+// database can't move this way (its database is on its server's own Postgres, which this doesn't copy).
 //
 //   1. checks: the new server is set up, both agents can pack and unpack files, nothing else is running
-//   2. the new server is let into the database cluster, and a backup is taken
+//   2. a backup is taken
 //   3. the backend on the old server is stopped (the client is down from here), its files are copied across
 //   4. DNS moves to the new server and every component is deployed there at the version it runs now
 //   5. the old server's containers and Caddy routes are removed; its files are kept until removed by hand
@@ -11,7 +11,7 @@
 import {eq} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {type Job, JobError} from './jobs.ts'
-import {allowServerOnCluster, baseZone, deployComponent, loadDeployment, serverNotReady, setStatus} from './deployments.ts'
+import {baseZone, deployComponent, loadDeployment, serverNotReady, setStatus} from './deployments.ts'
 import {pointDns} from './dnsPoint.ts'
 import {backupDeployment} from './backups.ts'
 import {abortUpload, backupTarget, deleteObject, downloadUrl, finishUpload, startUpload} from './bucket.ts'
@@ -35,6 +35,7 @@ export async function moveBlocker(deploymentId: string, target: Server | undefin
     if (compareVersions(s.agentVersion ?? '0', MOVE_AGENT_SINCE) < 0) return `Moving needs agent ${MOVE_AGENT_SINCE} or later on ${s.name} (it's on ${s.agentVersion ?? 'an unknown version'})`
   if (!(await backupTarget())) return 'The backup bucket has to be set up first (Settings → Deploy → Backups): the files travel through it'
   if (!d.components.some((c) => c.link.version)) return 'Nothing is deployed yet; change the server by deploying it there instead'
+  if (d.deployment.databaseName) return `Its database is on ${d.server.name}'s own Postgres, which moving doesn't copy. Back it up, deploy it again on the other server and restore the backup there.`
   return null
 }
 
@@ -53,8 +54,7 @@ export async function moveDeployment(job: Job, deploymentId: string, targetServe
   const managedHosts = hosts.filter((h) => h.endsWith('.' + zone.domain))
   await job.log(`## Moving ${code} from ${source.name} to ${to.name}`)
 
-  await job.log('\n### Database access')
-  if (d.deployment.dbClusterId) await allowServerOnCluster(job, d.deployment.dbClusterId, to)
+  await job.log('\n### Backup')
   await backupDeployment(job, deploymentId, 'pre-move', by, `Automatic, before moving from ${source.name} to ${to.name}`)
 
   await job.log('\n### Lowering the DNS TTL, so the switch reaches everyone quickly')

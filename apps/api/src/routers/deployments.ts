@@ -7,6 +7,7 @@ import {TRPCError} from '@trpc/server'
 import {Codename, type DeployedContainer} from '@deployer/shared'
 import {router, protectedProcedure} from '../trpc.ts'
 import {capacityProblem, deploymentUsage, newClientChecks} from '../deploy/usage.ts'
+import {hasPostgres} from '../deploy/serverPostgres.ts'
 import {RESOLVERS, propagation} from '../deploy/propagation.ts'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
@@ -15,8 +16,6 @@ import {isConnected} from '../agent/hub.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {serverBusy, startAgentTask} from '../agent/tasks.ts'
 import {moveBlocker, moveDeployment} from '../deploy/moves.ts'
-import {dbMoveBlocker, dbMovesOf, helperServers, moveDatabase, moveNeedsHelper, pickedHelper, placeName, type DbMoveTarget} from '../deploy/dbmoves.ts'
-import {switchBlocker, switchCandidates, switchDatabase} from '../deploy/clusterdbs.ts'
 import {ENV_KEY, MANAGED_KEYS, registryCredentials, sharedEnv} from '../deploy/settings.ts'
 import {
   addComponent,
@@ -96,9 +95,8 @@ export async function startDeploy(ctx: Ctx, deploymentId: string, component: str
 export const deploymentsRouter = router({
   /** Everything the new-client form offers. */
   formOptions: protectedProcedure.query(async () => {
-    const [servers, clusters, components, zones] = await Promise.all([
+    const [servers, components, zones] = await Promise.all([
       db.select().from(schema.servers).orderBy(schema.servers.name),
-      db.select({id: schema.dbClusters.id, name: schema.dbClusters.name}).from(schema.dbClusters).orderBy(schema.dbClusters.name),
       db.select().from(schema.components).orderBy(schema.components.sort),
       db.select().from(schema.dnsZones).where(eq(schema.dnsZones.role, 'base')),
     ])
@@ -136,7 +134,6 @@ export const deploymentsRouter = router({
         notReady: serverNotReady(s),
         notReadyShort: serverReadiness(s)?.short ?? null,
       })),
-      clusters,
       components: components.map((c) => ({
         key: c.key,
         name: c.name,
@@ -150,11 +147,11 @@ export const deploymentsRouter = router({
     }
   }),
 
-  /** Whether a server and a database cluster have room for one more client. */
-  capacity: protectedProcedure.input(z.object({serverId: z.string().uuid(), clusterId: z.string().uuid()})).query(async ({input}) => {
+  /** Whether a server has room for one more deployment. */
+  capacity: protectedProcedure.input(z.object({serverId: z.string().uuid()})).query(async ({input}) => {
     const [server] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.serverId))
     if (!server) throw new TRPCError({code: 'NOT_FOUND', message: 'Server not found'})
-    return newClientChecks(server, input.clusterId)
+    return newClientChecks(server)
   }),
 
   /**
@@ -198,10 +195,8 @@ export const deploymentsRouter = router({
         serverName: schema.servers.name,
         serverKind: schema.servers.kind,
         inventory: schema.servers.inventory,
-        // Where its database is: a cluster, or (no cluster, on a local server) that machine's own Postgres.
+        // Its database, on its server's own Postgres.
         databaseName: schema.deployments.databaseName,
-        clusterId: schema.dbClusters.id,
-        clusterName: schema.dbClusters.name,
         createdAt: schema.deployments.createdAt,
         appKey: schema.apps.key,
         appName: schema.apps.name,
@@ -210,7 +205,6 @@ export const deploymentsRouter = router({
       .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
       .innerJoin(schema.apps, eq(schema.apps.id, schema.deployments.appId))
       .leftJoin(schema.servers, eq(schema.servers.id, schema.deployments.serverId))
-      .leftJoin(schema.dbClusters, eq(schema.dbClusters.id, schema.deployments.dbClusterId))
       .orderBy(schema.clients.displayName)
     const comps = rows.length
       ? await db
@@ -247,14 +241,6 @@ export const deploymentsRouter = router({
       return {ok: true}
     }),
 
-  /** Includes the client in the nightly backups or leaves it out (its other backups still happen). */
-  setAutoBackup: protectedProcedure.input(z.object({id: z.string().uuid(), on: z.boolean()})).mutation(async ({ctx, input}) => {
-    const [row] = await db.update(schema.deployments).set({autoBackup: input.on}).where(eq(schema.deployments.id, input.id)).returning({id: schema.deployments.id})
-    if (!row) throw new TRPCError({code: 'NOT_FOUND'})
-    await audit(ctx.user, 'deployment.autoBackup', `deployment:${input.id}`, {on: input.on}, ctx.ip)
-    return {ok: true}
-  }),
-
   /** A client's deployment of one app (VEC unless `app` says another), with the client's other apps for switching. */
   get: protectedProcedure.input(z.object({codename: z.string(), app: z.string().optional()})).query(async ({input}) => {
     const rows = await db
@@ -268,16 +254,11 @@ export const deploymentsRouter = router({
     const row = input.app ? rows.find((r) => r.appKey === input.app) : rows[0]
     if (!row) throw new TRPCError({code: 'NOT_FOUND'})
     const d = await deploymentOrThrow(row.id)
-    const [cluster] = d.deployment.dbClusterId
-      ? await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, d.deployment.dbClusterId))
-      : []
     return {
       id: d.deployment.id,
       status: d.deployment.status,
-      autoBackup: d.deployment.autoBackup,
       createdAt: d.deployment.createdAt,
       databaseName: d.deployment.databaseName,
-      clusterName: cluster?.name ?? null,
       app: {key: row.appKey, name: row.appName},
       /** The client's deployments of each app, for switching between them. */
       apps: rows.map((r) => ({key: r.appKey, name: r.appName})),
@@ -290,8 +271,8 @@ export const deploymentsRouter = router({
         online: isConnected(d.server.id),
         notReady: serverNotReady(d.server),
       },
-      /** The database is the machine's own Postgres (a client in containers on a local server): local backups. */
-      localDatabase: d.server.kind === 'local' && !d.deployment.dbClusterId && !!d.deployment.databaseName,
+      /** It has a database (on the server's own Postgres): local backups. */
+      localDatabase: !!d.deployment.databaseName,
       components: d.components.map((c) => ({
         key: c.component.key,
         name: c.component.name,
@@ -442,8 +423,7 @@ export const deploymentsRouter = router({
     }),
 
   /**
-   * Deploys another app (not VEC) for a client, new or existing: on a cloud server with its database on a cluster, or
-   * on a local server with its database on the machine's own Postgres. Hostnames come from the main name (see
+   * Deploys an app, its database (if it needs one) on the server's own Postgres. Hostnames come from the main name (see
    * deploy/hostnames.ts) and must fit.
    */
   createApp: protectedProcedure
@@ -458,8 +438,6 @@ export const deploymentsRouter = router({
         /** What the deployment is called on the dashboard ("NTac test"). */
         displayName: z.string().trim().min(1).max(100),
         serverId: z.string().uuid(),
-        /** For a component that needs the database on a cloud server. */
-        clusterId: z.string().uuid().nullable(),
         components: z.array(z.object({key: z.string(), version: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)})).min(1),
         /**
          * Another deployment of the same app whose environment is copied first (on the server, values never leave it
@@ -496,25 +474,13 @@ export const deploymentsRouter = router({
 
       const needsDb = chosen.some((c) => c.comp.needsDatabase)
       let place: {host: string; port: number; ssl: boolean} | null = null
-      let clusterId: string | null = null
       if (needsDb) {
-        if (server.kind === 'local') {
-          const pg = server.inventory?.setup?.find((c) => c.step === 'postgres-local')
-          const linuxDb = (server.inventory?.databases ?? []).some((x) => x.onMachine && !x.windows)
-          if (pg?.state !== 'done' && !linuxDb)
-            throw new TRPCError({
-              code: 'PRECONDITION_FAILED',
-              message: `${app.name} keeps its database on the machine, and ${server.name} has no Postgres yet: run "Postgres for apps" in its setup (server page) first.`,
-            })
-          place = localDatabasePlace(server)
-        }
-        else {
-          if (!input.clusterId) throw new TRPCError({code: 'BAD_REQUEST', message: `${app.name} needs a database: choose a cluster`})
-          const [cluster] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, input.clusterId))
-          if (!cluster) throw new TRPCError({code: 'NOT_FOUND', message: 'Cluster not found'})
-          place = {host: cluster.host, port: cluster.port, ssl: true}
-          clusterId = cluster.id
-        }
+        if (!hasPostgres(server))
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: `${app.name} keeps its database on the server, and ${server.name} has no Postgres yet: run "Postgres for apps" in its setup (server page) first.`,
+          })
+        place = localDatabasePlace(server)
       }
 
       const copied = input.copyEnvFrom
@@ -544,7 +510,7 @@ export const deploymentsRouter = router({
         const clientId = (await tx.insert(schema.clients).values({codename: input.codename, displayName: input.displayName}).returning({id: schema.clients.id}))[0]!.id
         const [dep] = await tx
           .insert(schema.deployments)
-          .values({clientId, appId: app.id, serverId: server.id, dbClusterId: clusterId, databaseName, mainName, takeOver, status: 'provisioning'})
+          .values({clientId, appId: app.id, serverId: server.id, databaseName, mainName, takeOver, status: 'provisioning'})
           .returning({id: schema.deployments.id})
         for (const c of chosen)
           await tx.insert(schema.deploymentComponents).values({
@@ -704,7 +670,7 @@ export const deploymentsRouter = router({
     )
   }),
 
-  /** Moves the client's containers, files and DNS to another server. Its database stays on its cluster. */
+  /** Moves the deployment's containers, files and DNS to another server (not one with a database). */
   move: protectedProcedure
     .input(z.object({id: z.string().uuid(), serverId: z.string().uuid(), confirm: z.string()}))
     .mutation(async ({ctx, input}) => {
@@ -723,94 +689,6 @@ export const deploymentsRouter = router({
       return r
     }),
 
-  /**
-   * Where this client's database could move: every other cluster, and (for a client on a machine at its site) that
-   * machine's own Postgres, each with why it can't right now (null when it can). Also its earlier moves, and for a client
-   * on a local machine the cloud servers one of which is picked to dump and fill the cluster.
-   */
-  dbMoveTargets: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
-    const d = await deploymentOrThrow(input.id)
-    const clusters = await db.select({id: schema.dbClusters.id, name: schema.dbClusters.name}).from(schema.dbClusters).orderBy(schema.dbClusters.name)
-    const online = d.server && isConnected(d.server.id) ? null : "The deployment's server isn't connected"
-    const targets: {key: string; target: DbMoveTarget; name: string; current: boolean; blocked: string | null}[] = []
-    for (const c of clusters) {
-      const target = {kind: 'cluster', clusterId: c.id} as const
-      const current = d.deployment.dbClusterId === c.id
-      targets.push({key: c.id, target, name: c.name, current, blocked: current ? null : ((await dbMoveBlocker(input.id, target)) ?? online)})
-    }
-    if (d.server?.kind === 'local') {
-      const target = {kind: 'local'} as const
-      const current = !d.deployment.dbClusterId
-      targets.push({key: 'local', target, name: `${d.server.name}'s own Postgres`, current, blocked: current ? null : ((await dbMoveBlocker(input.id, target)) ?? online)})
-    }
-    const moves = (await dbMovesOf(input.id)).map((m) => ({...m, fromName: placeName(m.from), toName: placeName(m.to)}))
-    const helpers = moveNeedsHelper(d.server) ? await helperServers() : null
-    return {targets, moves, helpers}
-  }),
-
-  /** Moves the client's database to another cluster, or between a cluster and its own machine's Postgres. */
-  moveDatabase: protectedProcedure
-    .input(
-      z.object({
-        id: z.string().uuid(),
-        target: z.discriminatedUnion('kind', [z.object({kind: z.literal('cluster'), clusterId: z.string().uuid()}), z.object({kind: z.literal('local')})]),
-        confirm: z.string(),
-        /** The cloud server that dumps and fills the cluster, for a client on a local machine. */
-        helperId: z.string().uuid().optional(),
-      }),
-    )
-    .mutation(async ({ctx, input}) => {
-      const d = await deploymentOrThrow(input.id)
-      if (input.confirm !== d.client.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
-      const helperId = moveNeedsHelper(d.server) ? (input.helperId ?? null) : null
-      if (moveNeedsHelper(d.server)) {
-        if (!helperId) throw new TRPCError({code: 'BAD_REQUEST', message: 'Pick the cloud server that dumps and fills the cluster'})
-        await pickedHelper(helperId, (message) => new TRPCError({code: 'PRECONDITION_FAILED', message}))
-      }
-      const blocked = await dbMoveBlocker(input.id, input.target)
-      if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
-      if (!d.server || !isConnected(d.server.id)) throw new TRPCError({code: 'PRECONDITION_FAILED', message: "The deployment's server isn't connected"})
-      const [cluster] = input.target.kind === 'cluster' ? await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, input.target.clusterId)) : []
-      const to = cluster ? cluster.name : `${d.server.name}'s own Postgres`
-      const r = await startJob(
-        {serverId: d.server.id, deploymentId: input.id, kind: 'dbmove', args: {dbMove: {code: d.client.codename, to}} as never, requestedBy: ctx.user.label},
-        (job) => moveDatabase(job, input.id, input.target, ctx.user.label, helperId),
-      )
-      await audit(ctx.user, 'deployment.move_database', `deployment:${input.id}`, {codename: d.client.codename, from: d.deployment.databaseName, to, task: r.taskId}, ctx.ip)
-      return r
-    }),
-
-  /** The databases on a cluster this client's backend could be pointed at, each with why it can't be (null when it can). */
-  dbSwitchOptions: protectedProcedure.input(z.object({id: z.string().uuid(), clusterId: z.string().uuid()})).query(async ({input}) => {
-    await deploymentOrThrow(input.id)
-    const blocked = await switchBlocker(input.id)
-    try {
-      return {blocked, databases: await switchCandidates(input.id, input.clusterId), error: null}
-    } catch (e) {
-      return {blocked, databases: [], error: `Couldn't read the cluster: ${(e as Error).message}`}
-    }
-  }),
-
-  /** Points the client's backend at a database already on a cluster (nothing is copied; the old one is left as it was). */
-  switchDatabase: protectedProcedure
-    .input(z.object({id: z.string().uuid(), clusterId: z.string().uuid(), database: z.string().min(1).max(63), confirm: z.string()}))
-    .mutation(async ({ctx, input}) => {
-      const d = await deploymentOrThrow(input.id)
-      if (input.confirm !== d.client.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${d.client.codename} to confirm`})
-      const blocked = await switchBlocker(input.id)
-      if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
-      const target = (await switchCandidates(input.id, input.clusterId)).find((x) => x.name === input.database)
-      if (!target) throw new TRPCError({code: 'NOT_FOUND', message: `There's no database named ${input.database} on that cluster`})
-      if (target.blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: target.blocked})
-      const [cluster] = await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, input.clusterId))
-      const to = `${input.database} on ${cluster!.name}`
-      const r = await startJob(
-        {serverId: d.server!.id, deploymentId: input.id, kind: 'dbmove', args: {dbMove: {code: d.client.codename, to, switch: true}} as never, requestedBy: ctx.user.label},
-        (job) => switchDatabase(job, input.id, input.clusterId, input.database, ctx.user.label),
-      )
-      await audit(ctx.user, 'deployment.switch_database', `deployment:${input.id}`, {codename: d.client.codename, from: d.deployment.databaseName, to, task: r.taskId}, ctx.ip)
-      return r
-    }),
 
   remove: protectedProcedure
     .input(z.object({id: z.string().uuid(), confirm: z.string()}))

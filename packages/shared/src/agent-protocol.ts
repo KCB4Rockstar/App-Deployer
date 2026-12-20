@@ -264,6 +264,7 @@ export const CommandName = z.enum([
   'setLocalName',
   'moveDatabase',
   'deleteLocalDump',
+  'readPostgres',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -647,6 +648,36 @@ export const LanAccess = z.object({
 })
 export type LanAccess = z.infer<typeof LanAccess>
 
+/**
+ * readPostgres (agents from 0.40.0): a read-only look at the machine's own Postgres, as the postgres user. Answers
+ * `postgres` (PostgresInfo as JSON) and, where pg_stat_statements is installed, `statements` (PostgresStatement[] as
+ * JSON) or `statementsError`.
+ */
+export const ReadPostgres = z.object({
+  port: z.number().int().min(1).max(65535),
+  /** Queries running longer than this are listed in `running`. */
+  slowMs: z.number().int().min(100).max(3_600_000),
+})
+
+export const PostgresInfo = z.object({
+  version: z.string(),
+  maxConnections: z.number(),
+  /** max_connections less the slots reserved for superusers: what apps can have. */
+  usable: z.number(),
+  /** Client connections open now (idle ones included), and of those the busy ones. */
+  used: z.number(),
+  active: z.number(),
+  databases: z.array(z.object({name: z.string(), owner: z.string(), sizeBytes: z.number(), connections: z.number()})),
+  running: z.array(
+    z.object({pid: z.number(), database: z.string(), startedAt: z.string(), ms: z.number(), query: z.string(), wait: z.string().nullable()}),
+  ),
+  statements: z.boolean(),
+})
+export type PostgresInfo = z.infer<typeof PostgresInfo>
+
+export const PostgresStatement = z.object({id: z.string(), database: z.string(), calls: z.number(), totalMs: z.number(), query: z.string()})
+export type PostgresStatement = z.infer<typeof PostgresStatement>
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -688,6 +719,7 @@ export const CommandArgs = z.object({
   lanAccess: LanAccess.optional(),
   readTableSizes: ReadTableSizes.optional(),
   deleteLocalDump: DeleteLocalDump.optional(),
+  readPostgres: ReadPostgres.optional(),
   /**
    * setLocalName (agents from 0.19.0): renames the machine if the name differs and makes sure avahi answers
    * <name>.local on its network (installs it if needed, lets mDNS through ufw). Not on WSL: Windows' name counts there.

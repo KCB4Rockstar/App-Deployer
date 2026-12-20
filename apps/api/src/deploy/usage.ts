@@ -1,75 +1,14 @@
-// What each client takes (memory, disk, database), and whether a server and a database cluster have room for one
-// more. Memory and disk come from the agent's inventory (agents from 0.17.0 measure containers and folders), database
-// sizes from the cluster itself (or, for a local server's own Postgres, from the agent).
+// What each deployment takes (memory, disk, database), and whether a server has room for one more. Memory and disk
+// come from the agent's inventory (agents from 0.17.0 measure containers and folders), database sizes from the agent
+// (the server's own Postgres).
 import {eq, inArray} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
-import {connect, readSlots} from '../routers/clusters.ts'
-import {providerToken} from '../routers/providers.ts'
-import {digitalocean} from '../providers/digitalocean.ts'
 import {sharedEnv} from './settings.ts'
 
 type Server = typeof schema.servers.$inferSelect
 
 /** Agent version from which containers' memory and clients' folder sizes are reported. */
 export const USAGE_AGENT_SINCE = '0.17.0'
-
-// ---- database clusters
-
-type ClusterStats = {
-  sizes: Map<string, number>
-  totalBytes: number
-  /** The cluster's disk, when it's a DigitalOcean cluster the dashboard knows the id of. */
-  storageBytes: number | null
-}
-const clusterCache = new Map<string, {at: number; stats: Promise<ClusterStats>}>()
-
-/** Sizes of every database on a cluster and its disk. Cached for 5 minutes (connections are read live, see liveSlots). */
-export function clusterStats(clusterId: string): Promise<ClusterStats> {
-  const hit = clusterCache.get(clusterId)
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.stats
-  const stats = readClusterStats(clusterId)
-  clusterCache.set(clusterId, {at: Date.now(), stats})
-  stats.catch(() => clusterCache.delete(clusterId))
-  return stats
-}
-
-async function readClusterStats(clusterId: string): Promise<ClusterStats> {
-  const [cluster] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, clusterId))
-  const storage = (async () => {
-    if (!cluster?.providerId || !cluster.externalId) return null
-    try {
-      const {token} = await providerToken(cluster.providerId)
-      const c = await digitalocean.database(token, cluster.externalId)
-      return c.storage_size_mib ? c.storage_size_mib * 1024 * 1024 : null
-    } catch {
-      return null
-    }
-  })()
-  const client = await connect(clusterId)
-  try {
-    const sizes = await client.query<{name: string; size: string}>(
-      "select datname as name, pg_database_size(datname) as size from pg_database where not datistemplate and datname not in ('_dodb')",
-    )
-    const map = new Map(sizes.rows.map((r) => [r.name, Number(r.size)]))
-    return {
-      sizes: map,
-      totalBytes: [...map.values()].reduce((a, b) => a + b, 0),
-      storageBytes: await storage,
-    }
-  } finally {
-    await client.end().catch(() => {})
-  }
-}
-
-/** A cluster's connection slots right now, read from the cluster each time (they change by the second). */
-async function liveSlots(clusterId: string) {
-  const client = await connect(clusterId)
-  try {
-    return await readSlots(client)
-  } finally {
-    await client.end().catch(() => {})
-  }
-}
 
 // ---- per client
 
@@ -93,14 +32,8 @@ function localDatabaseSize(server: Server, name: string) {
   return server.inventory?.databases?.find((d) => d.database === name && d.onMachine)?.sizeBytes ?? null
 }
 
-async function databaseSize(server: Server, clusterId: string | null, name: string | null) {
-  if (!name) return null
-  if (!clusterId) return localDatabaseSize(server, name)
-  try {
-    return (await clusterStats(clusterId)).sizes.get(name) ?? null
-  } catch {
-    return null
-  }
+function databaseSize(server: Server, name: string | null) {
+  return name ? localDatabaseSize(server, name) : null
 }
 
 function containerUsage(server: Server, code: string) {
@@ -127,7 +60,7 @@ export async function deploymentUsage(deploymentId: string): Promise<ClientUsage
     server: row.server.name,
     memoryBytes: c.reported ? c.memoryBytes : null,
     diskBytes: c.diskBytes,
-    databaseBytes: await databaseSize(row.server, row.d.dbClusterId, row.d.databaseName),
+    databaseBytes: databaseSize(row.server, row.d.databaseName),
     note: c.reported ? null : `Memory and disk show once ${row.server.name}'s agent is on ${USAGE_AGENT_SINCE} or later.`,
   }
 }
@@ -141,8 +74,6 @@ export type ServerClientRow = ClientUsage & {
   pm2Name: string | null
   windows: boolean
   status: string
-  /** The database cluster its database is on; null for the server's own Postgres or when it isn't known. */
-  clusterId: string | null
   /** Its database is the server's own Postgres. */
   localDatabase: boolean
 }
@@ -166,11 +97,10 @@ export async function serverClients(server: Server): Promise<ServerClientRow[]> 
       pm2Name: null,
       windows: false,
       status: d.status,
-      clusterId: d.dbClusterId,
-      localDatabase: !d.dbClusterId && !!d.databaseName,
+      localDatabase: !!d.databaseName,
       memoryBytes: c.reported ? c.memoryBytes : null,
       diskBytes: c.diskBytes,
-      databaseBytes: await databaseSize(server, d.dbClusterId, d.databaseName),
+      databaseBytes: databaseSize(server, d.databaseName),
       note: null,
     })
   }
@@ -198,12 +128,10 @@ export async function typicalBackendMemory() {
 }
 
 /**
- * Whether a server (and the database cluster, or the server's own Postgres when clusterId is null) has room for what
- * a new client needs. `bad` means it doesn't fit; `warn` means it fits but leaves little room.
+ * Whether a server (its own Postgres included) has room for what a new deployment needs. `bad` means it doesn't fit; `warn` means it fits but leaves little room.
  */
 export async function capacityChecks(
   server: Server,
-  clusterId: string | null,
   need: {memoryBytes: number; diskBytes: number; databaseBytes: number; connections: number; what: string},
 ): Promise<CapacityCheck[]> {
   const checks: CapacityCheck[] = []
@@ -223,7 +151,7 @@ export async function capacityChecks(
 
   // Docker, the client's files and (on the server's own Postgres) its database all live on /.
   const root = server.heartbeat?.disks.find((d) => d.mount === '/')
-  const onDisk = need.diskBytes + (clusterId ? 0 : need.databaseBytes)
+  const onDisk = need.diskBytes + need.databaseBytes
   if (!root) checks.push({key: 'disk', label: 'Disk', state: 'unknown', detail: `${server.name} hasn't reported its disk yet.`})
   else {
     const free = root.totalBytes - root.usedBytes
@@ -233,9 +161,9 @@ export async function capacityChecks(
       key: 'disk',
       label: 'Disk',
       state: freeAfter < 2 * GB ? 'bad' : freeAfter < 5 * GB || share > 0.85 ? 'warn' : 'ok',
-      detail: `${fmt(free)} free of ${fmt(root.totalBytes)} on /; ${need.what} needs about ${fmt(onDisk)}${clusterId ? '' : ' (its database included, on this machine)'}, leaving ${fmt(Math.max(0, freeAfter))}.`,
+      detail: `${fmt(free)} free of ${fmt(root.totalBytes)} on /; ${need.what} needs about ${fmt(onDisk)}${need.databaseBytes ? ' (its database included, on this machine)' : ''}, leaving ${fmt(Math.max(0, freeAfter))}.`,
     })
-    if (!clusterId && server.facts?.wsl)
+    if (server.facts?.wsl)
       checks.push({
         key: 'disk-windows',
         label: 'Disk (Windows)',
@@ -244,35 +172,6 @@ export async function capacityChecks(
       })
   }
 
-  if (clusterId) {
-    try {
-      const [st, slots] = await Promise.all([clusterStats(clusterId), liveSlots(clusterId)])
-      const after = slots.used + need.connections
-      checks.push({
-        key: 'connections',
-        label: 'Database connections',
-        state: after > slots.usable ? 'bad' : after > slots.usable * 0.8 ? 'warn' : 'ok',
-        detail: `${slots.used} of the ${slots.usable} connections deployments can have are open now (${slots.active} busy); ${need.what} adds up to ${need.connections} at its busiest, which makes ${after}.`,
-      })
-      if (st.storageBytes) {
-        const share = (st.totalBytes + need.databaseBytes) / st.storageBytes
-        checks.push({
-          key: 'db-disk',
-          label: 'Database disk',
-          state: share > 0.9 ? 'bad' : share > 0.8 ? 'warn' : 'ok',
-          detail: `The databases take ${fmt(st.totalBytes)} of the cluster's ${fmt(st.storageBytes)}; ${need.what} adds about ${fmt(need.databaseBytes)}, which makes ${Math.round(share * 100)}% (logs and indexes need room too).`,
-        })
-      } else
-        checks.push({
-          key: 'db-disk',
-          label: 'Database disk',
-          state: 'unknown',
-          detail: `The databases take ${fmt(st.totalBytes)}; the cluster's disk size isn't known (it isn't linked to its DigitalOcean cluster); ${need.what} adds about ${fmt(need.databaseBytes)}.`,
-        })
-    } catch (e) {
-      checks.push({key: 'connections', label: 'Database cluster', state: 'unknown', detail: `Couldn't read the cluster: ${(e as Error).message}`})
-    }
-  }
   return checks
 }
 
@@ -292,8 +191,8 @@ const imageBytes = (server: Server) =>
   (server.inventory?.deployments ?? []).some((c) => c.component === 'backend') ? 300 * MB : 1.5 * GB
 
 /** What a new client on a server needs. */
-export async function newClientChecks(server: Server, clusterId: string | null) {
-  return capacityChecks(server, clusterId, {
+export async function newClientChecks(server: Server) {
+  return capacityChecks(server, {
     memoryBytes: await typicalBackendMemory(),
     diskBytes: imageBytes(server) + 50 * MB,
     databaseBytes: 100 * MB,

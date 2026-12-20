@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A local server's databases: the ones its pm2 apps' .env files name, which are backed up (to the machine's own
-// disk, and to the backup bucket when off-site copies are on), and their backups.
+// A server's databases: the ones its deployments' settings name, which are backed up (to the machine's own disk,
+// and to the backup bucket when off-site copies are on), and their backups.
 import {computed, ref} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {trpc, errorMessage} from '@/lib/trpc'
@@ -121,8 +121,8 @@ const offsiteText: Record<string, string> = {off: 'not uploaded', waiting: 'wait
 
 <template>
   <Card
-    :title="title ?? 'Databases'"
-    :description="description ?? `Found in the .env files of this server's pm2 apps (and the settings of deployments in containers here). The ones being backed up are dumped to this machine's disk (/var/backups/deployer-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine.`"
+    :title="title ?? 'Database backups'"
+    :description="description ?? `The databases this server's deployments name in their settings. The ones being backed up are dumped to this machine's disk (/var/backups/deployer-agent) with its own pg_dump; with Off-site on, each dump is then uploaded to the backup bucket. The database password stays on the machine.`"
     flush
   >
     <template v-if="data" #actions>

@@ -6,10 +6,8 @@ import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {loadDeployment, serverNotReady} from '../deploy/deployments.ts'
-import {backupDeployment, restoreDeployment} from '../deploy/backups.ts'
+import {backupDeployment} from '../deploy/backups.ts'
 import {backupTarget, deleteObject, downloadUrl, listObjects} from '../deploy/bucket.ts'
-import {pickedHelper} from '../deploy/dbmoves.ts'
-import {newDatabaseNameBlocker, restoreToNewDatabase} from '../deploy/clusterdbs.ts'
 
 const b = schema.backups
 const columns = {
@@ -29,15 +27,13 @@ const columns = {
   requestedBy: b.requestedBy,
   createdAt: b.createdAt,
   finishedAt: b.finishedAt,
-  dbClusterId: b.dbClusterId,
   clusterName: b.clusterName,
 }
 
 type User = {id: string; email: string; label: string}
 
-/** Starts a manual backup of a client's database (from its page, or its row on the DB clusters page). */
+/** Starts a manual backup of a deployment's database (a local one, on its server). */
 export async function startClientBackup(user: User, ip: string | null, deploymentId: string, description: string) {
-  if (!(await backupTarget())) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'Set up the backup bucket in Settings → Deploy → Backups first'})
   let d
   try {
     d = await loadDeployment(deploymentId)
@@ -67,21 +63,9 @@ export const backupsRouter = router({
    * Failed attempts are left out: they're in the server's task history.
    */
   list: protectedProcedure
-    .input(z.object({deploymentId: z.string().uuid().optional(), clusterId: z.string().uuid().optional(), database: z.string().max(100).optional()}))
+    .input(z.object({deploymentId: z.string().uuid().optional()}))
     .query(async ({input}) => {
-      // A cluster database's backups: those recorded against it, and (for a client's database) the client's own
-      // backups of it from before the cluster was recorded.
-      let where
-      if (input.clusterId && input.database) {
-        const [owner] = await db
-          .select({id: schema.deployments.id})
-          .from(schema.deployments)
-          .where(and(eq(schema.deployments.dbClusterId, input.clusterId), eq(schema.deployments.databaseName, input.database)))
-        where = or(
-          and(eq(b.dbClusterId, input.clusterId), eq(b.databaseName, input.database)),
-          owner ? and(eq(b.deploymentId, owner.id), eq(b.databaseName, input.database)) : undefined,
-        )
-      } else if (input.deploymentId) where = eq(b.deploymentId, input.deploymentId)
+      const where = input.deploymentId ? eq(b.deploymentId, input.deploymentId) : undefined
       return db
         .select(columns)
         .from(b)
@@ -291,30 +275,6 @@ export const backupsRouter = router({
     .input(z.object({deploymentId: z.string().uuid(), description: z.string().trim().min(3, 'Say why this backup is being made').max(500)}))
     .mutation(({ctx, input}) => startClientBackup(ctx.user, ctx.ip ?? null, input.deploymentId, input.description)),
 
-  /**
-   * Replaces a client's database with one of its own backups. The caller must type the client's codename. The
-   * current database is backed up first; see restoreDeployment for the steps.
-   */
-  restore: protectedProcedure.input(z.object({id: z.string().uuid(), confirm: z.string()})).mutation(async ({ctx, input}) => {
-    const [row] = await db.select().from(b).where(eq(b.id, input.id))
-    if (!row || row.status !== 'succeeded') throw new TRPCError({code: 'NOT_FOUND', message: 'No finished backup with that id'})
-    if (!row.deploymentId) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'That deployment has been deleted; its backups can only be downloaded'})
-    if (!row.codename || input.confirm !== row.codename) throw new TRPCError({code: 'BAD_REQUEST', message: `Type ${row.codename} to confirm`})
-    if (!(await backupTarget())) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The backup bucket is not set up'})
-    const deploymentId = row.deploymentId
-    const d = await loadDeployment(deploymentId)
-    const notReady = serverNotReady(d.server)
-    if (notReady) throw new TRPCError({code: 'PRECONDITION_FAILED', message: notReady})
-    const r = await startJob(
-      {serverId: d.server.id, deploymentId, kind: 'restore', args: {}, requestedBy: ctx.user.label},
-      async (job) => {
-        await restoreDeployment(job, deploymentId, row.id, ctx.user.label)
-      },
-    )
-    await audit(ctx.user, 'backup.restore', `backup:${row.id}`, {codename: row.codename, task: r.taskId}, ctx.ip)
-    return r
-  }),
-
   /** A link that downloads the dump for the next 15 minutes. Recorded in the audit log. */
   download: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
     const [row] = await db.select().from(b).where(eq(b.id, input.id))
@@ -326,32 +286,6 @@ export const backupsRouter = router({
   }),
 
   /** Deletes backups from the bucket and the list for good. Backups still being made are skipped. */
-  /** Why `name` can't be a new database on the cluster (a restore target), or null when it can. */
-  newNameCheck: protectedProcedure
-    .input(z.object({clusterId: z.string().uuid(), name: z.string().max(100)}))
-    .query(async ({input}) => ({blocked: await newDatabaseNameBlocker(input.clusterId, input.name)})),
-
-  /**
-   * Restores any backup file in the bucket into a new database (and a login of the same name) on the cluster picked,
-   * from the cloud server picked. Nothing that exists is touched.
-   */
-  restoreTo: protectedProcedure
-    .input(z.object({key: z.string().min(1).max(1000), clusterId: z.string().uuid(), name: z.string().max(63), serverId: z.string().uuid()}))
-    .mutation(async ({ctx, input}) => {
-      await bucketFile(input.key)
-      const [c] = await db.select({name: schema.dbClusters.name}).from(schema.dbClusters).where(eq(schema.dbClusters.id, input.clusterId))
-      if (!c) throw new TRPCError({code: 'NOT_FOUND', message: 'No such cluster'})
-      const blocked = await newDatabaseNameBlocker(input.clusterId, input.name)
-      if (blocked) throw new TRPCError({code: 'BAD_REQUEST', message: blocked})
-      const runner = await pickedHelper(input.serverId, (message) => new TRPCError({code: 'PRECONDITION_FAILED', message}))
-      const r = await startJob(
-        {serverId: runner.id, deploymentId: null, kind: 'restore', args: {restoreTo: {database: input.name, cluster: c.name}} as never, requestedBy: ctx.user.label},
-        (job) => restoreToNewDatabase(job, {key: input.key, clusterId: input.clusterId, name: input.name, runner, by: ctx.user.label}),
-      )
-      await audit(ctx.user, 'backup.restore_to', `cluster:${input.clusterId}`, {key: input.key, database: input.name, server: runner.name, task: r.taskId}, ctx.ip)
-      return r
-    }),
-
   remove: protectedProcedure.input(z.object({ids: z.array(z.string().uuid()).min(1).max(200)})).mutation(async ({ctx, input}) => {
     const target = await backupTarget()
     if (!target) throw new TRPCError({code: 'PRECONDITION_FAILED', message: 'The backup bucket is not set up'})

@@ -1,4 +1,4 @@
-// Control-plane tables. Phase 1 (read-only fleet view) uses providers, servers, db_clusters, dns_zones, components
+// Control-plane tables. Phase 1 (read-only fleet view) uses providers, servers, dns_zones, components
 // and audit_log. clients / deployments / deployment_components are created now so import (Phase 3) has a home;
 // releases and jobs arrive with the deploy pipeline in Phase 2.
 import {sql} from 'drizzle-orm'
@@ -67,26 +67,6 @@ export const servers = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('servers_name').on(t.name), uniqueIndex('servers_agent_token_hash').on(t.agentTokenHash)],
-)
-
-/** A Postgres cluster shared by many clients (Realm 1, Realm 2). Independent of which server a client runs on. */
-export const dbClusters = pgTable(
-  'db_clusters',
-  {
-    id: id(),
-    name: text('name').notNull(),
-    providerId: uuid('provider_id').references(() => providers.id, {onDelete: 'set null'}),
-    externalId: text('external_id'),
-    host: text('host').notNull(),
-    port: integer('port').notNull().default(25060),
-    database: text('database').notNull().default('defaultdb'),
-    adminUser: text('admin_user').notNull(),
-    adminPasswordEnc: text('admin_password_enc').notNull(),
-    sslMode: text('ssl_mode', {enum: ['require', 'verify-full', 'disable']}).notNull().default('require'),
-    caCert: text('ca_cert'),
-    createdAt: createdAt(),
-  },
-  (t) => [uniqueIndex('db_clusters_name').on(t.name)],
 )
 
 /** DNS zones the dashboard may read and write. `role = base` is the main domain every deployment gets its hostnames under; `custom` is another domain. */
@@ -208,7 +188,7 @@ export const deployments = pgTable(
       .references(() => apps.id, {onDelete: 'restrict'}),
     name: text('name').notNull().default('prod'),
     serverId: uuid('server_id').references(() => servers.id, {onDelete: 'restrict'}),
-    dbClusterId: uuid('db_cluster_id').references(() => dbClusters.id, {onDelete: 'restrict'}),
+    /** Its database on its server's own Postgres, if it has one. */
     databaseName: text('database_name'),
     /** An app deployment's main name: its hostnames are <main>.<zone> and <main>-<prefix>.<zone>. Null: VEC, or older. */
     mainName: text('main_name'),
@@ -221,8 +201,6 @@ export const deployments = pgTable(
       .notNull()
       .default(sql`'{}'::text[]`),
     status: deploymentStatus('status').notNull().default('legacy'),
-    /** Included in the nightly backups (when they're on in Settings). Off for a client whose site can't take it. */
-    autoBackup: boolean('auto_backup').notNull().default(true),
     /**
      * A client on a machine at its site: the ports of the machine's own network its components are served on (the
      * admin on 1000, the backend on 3015, as nginx and pm2 had them), and the machine's addresses people use. Null:
@@ -337,15 +315,14 @@ export const backupStatus = pgEnum('backup_status', ['running', 'succeeded', 'fa
 /**
  * A database backup (pg_dump custom format) stored in the backup bucket from Settings → Deploy. Kept when its
  * deployment is deleted, so the codename and database name are copied in. A backup of a cluster database that no
- * client uses (made from the DB clusters page) has no codename.
+ * client used (made from the old DB clusters page) has no codename.
  */
 export const backups = pgTable('backups', {
   id: id(),
   deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
   codename: text('codename'),
   databaseName: text('database_name').notNull(),
-  /** The cluster the database was on, and its name copied in (null for backups made before this was recorded). */
-  dbClusterId: uuid('db_cluster_id').references(() => dbClusters.id, {onDelete: 'set null'}),
+  /** Where the database was (the name of the database cluster it was dumped from, before clusters were removed). */
   clusterName: text('cluster_name'),
   reason: text('reason', {enum: ['manual', 'pre-delete', 'pre-restore', 'pre-staging', 'pre-cutover', 'pre-update', 'pre-move', 'nightly']}).notNull(),
   /** Why it was made: typed by whoever asked for a manual backup, written by the dashboard for automatic ones. */
@@ -357,29 +334,6 @@ export const backups = pgTable('backups', {
   sizeBytes: bigint('size_bytes', {mode: 'number'}),
   status: backupStatus('status').notNull().default('running'),
   error: text('error'),
-  taskId: uuid('task_id').references(() => serverTasks.id, {onDelete: 'set null'}),
-  requestedBy: text('requested_by'),
-  createdAt: createdAt(),
-  finishedAt: timestamp('finished_at', {withTimezone: true}),
-})
-
-/** Where a client's database is: a cluster, or the Postgres of the machine at its site it runs on. */
-export type DatabasePlace = {kind: 'cluster'; clusterId: string; clusterName: string; database: string} | {kind: 'local'; serverId: string; serverName: string; port: number; database: string}
-
-/**
- * Moving a client's database to another cluster, or between a cluster and its own machine's Postgres. The old
- * database is kept as it was (`from`); `previousSettings` holds the deployment's database settings before the move
- * (encrypted), so they can be put back.
- */
-export const dbMoves = pgTable('db_moves', {
-  id: id(),
-  deploymentId: uuid('deployment_id').references(() => deployments.id, {onDelete: 'set null'}),
-  codename: text('codename').notNull(),
-  from: jsonb('from').$type<DatabasePlace>().notNull(),
-  to: jsonb('to').$type<DatabasePlace>().notNull(),
-  status: backupStatus('status').notNull().default('running'),
-  error: text('error'),
-  previousSettingsEnc: text('previous_settings_enc'),
   taskId: uuid('task_id').references(() => serverTasks.id, {onDelete: 'set null'}),
   requestedBy: text('requested_by'),
   createdAt: createdAt(),
@@ -585,25 +539,9 @@ export const clientSamples = pgTable(
   (t) => [primaryKey({columns: [t.serverId, t.kind, t.name, t.at]}), index('client_samples_at').on(t.at)],
 )
 
-/** A database cluster's size and connections, every 5 minutes while the dashboard runs. Kept 30 days. */
-export const clusterSamples = pgTable(
-  'cluster_samples',
-  {
-    clusterId: uuid('cluster_id')
-      .notNull()
-      .references(() => dbClusters.id, {onDelete: 'cascade'}),
-    at: timestamp('at', {withTimezone: true}).notNull(),
-    databases: integer('databases').notNull(),
-    sizeBytes: bigint('size_bytes', {mode: 'number'}).notNull(),
-    connections: integer('connections').notNull(),
-    maxConnections: integer('max_connections').notNull(),
-  },
-  (t) => [primaryKey({columns: [t.clusterId, t.at]})],
-)
-
 /**
  * What went wrong in a client's backend: crashes and restarts (from what the agent reports anyway), errors from the
- * backend's own log (agents from 0.8.0), and queries that ran long (from the database cluster). The same problem
+ * backend's own log (agents from 0.8.0), and queries that ran long (from the server's own Postgres). The same problem
  * repeating is one row with a count while it keeps happening within an hour. Kept 30 days.
  */
 export const backendEvents = pgTable(
@@ -616,7 +554,6 @@ export const backendEvents = pgTable(
     /** The pm2 app, container or database name. */
     sourceName: text('source_name').notNull(),
     serverId: uuid('server_id').references(() => servers.id, {onDelete: 'cascade'}),
-    clusterId: uuid('cluster_id').references(() => dbClusters.id, {onDelete: 'cascade'}),
     /** The client's codename, when it's known. */
     client: text('client'),
     title: text('title').notNull(),

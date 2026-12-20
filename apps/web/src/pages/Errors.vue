@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Backend error history across every client: crashes, restarts, logged errors and slow queries, with what each
-// server and cluster can report.
+// server can report.
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useQuery} from '@tanstack/vue-query'
@@ -17,10 +17,7 @@ const coverage = useQuery({queryKey: ['errors.coverage'], queryFn: () => trpc.er
 const q = (k: string) => (typeof route.query[k] === 'string' ? (route.query[k] as string) : '')
 const client = ref(q('client'))
 const server = ref(q('server'))
-const cluster = ref(q('cluster'))
-watch([client, server, cluster], () =>
-  router.replace({query: {...(client.value ? {client: client.value} : {}), ...(server.value ? {server: server.value} : {}), ...(cluster.value ? {cluster: cluster.value} : {})}}),
-)
+watch([client, server], () => router.replace({query: {...(client.value ? {client: client.value} : {}), ...(server.value ? {server: server.value} : {})}}))
 const c = computed(() => coverage.data.value)
 const behind = computed(() => c.value?.servers.filter((s) => !s.readsLogs && s.pm2Apps + s.containers > 0) ?? [])
 </script>
@@ -48,19 +45,18 @@ const behind = computed(() => c.value?.servers.filter((s) => !s.readsLogs && s.p
         </p>
       </div>
       <div>
-        <p class="mb-1 text-xs font-medium text-fg-muted">Database clusters (slow queries)</p>
+        <p class="mb-1 text-xs font-medium text-fg-muted">Servers' Postgres (slow queries)</p>
         <ul class="space-y-1">
-          <li v-for="k in c.clusters" :key="k.id" class="flex flex-wrap items-center gap-2">
-            <span class="font-medium">{{ k.name }}</span>
-            <Badge v-if="k.error" tone="bad" class="ml-auto" :title="k.error">can't connect</Badge>
-            <Badge v-else-if="!k.at" class="ml-auto">not checked yet</Badge>
-            <Badge v-else :tone="k.statements ? 'ok' : 'neutral'" class="ml-auto">{{ k.statements ? 'running + finished queries' : 'running queries only' }}</Badge>
-            <p v-if="k.hiddenText" class="w-full text-xs text-warn">Query text is hidden from the dashboard's database user here.</p>
+          <li v-for="s in c.servers" :key="s.id" class="flex flex-wrap items-center gap-2">
+            <span class="font-medium">{{ s.name }}</span>
+            <Badge v-if="!s.postgres" class="ml-auto" :title="`Needs a Postgres on the server and agent ${c.postgresSince} or later`">not read</Badge>
+            <Badge v-else-if="s.postgres.error && !s.postgres.statements" tone="bad" class="ml-auto" :title="s.postgres.error">can't read</Badge>
+            <Badge v-else :tone="s.postgres.statements ? 'ok' : 'neutral'" class="ml-auto">{{ s.postgres.statements ? 'running + finished queries' : 'running queries only' }}</Badge>
           </li>
         </ul>
         <p class="mt-2 text-xs text-fg-muted">
-          Every minute, any query running longer than 5 seconds is recorded. Queries that finish in between are only seen where the cluster has the
-          pg_stat_statements extension (averaging over 1 second).
+          Every minute, any query running longer than 5 seconds on a server's own Postgres is recorded (agent {{ c.postgresSince }} or later). Queries
+          that finish in between are only seen where that Postgres has the pg_stat_statements extension (averaging over 1 second).
         </p>
       </div>
     </div>
@@ -75,11 +71,7 @@ const behind = computed(() => c.value?.servers.filter((s) => !s.readsLogs && s.p
       <option value="">All servers</option>
       <option v-for="s in c?.servers ?? []" :key="s.id" :value="s.id">{{ s.name }}</option>
     </select>
-    <select v-model="cluster" class="h-8 rounded-md border border-border bg-panel px-2" aria-label="Cluster">
-      <option value="">All clusters</option>
-      <option v-for="k in c?.clusters ?? []" :key="k.id" :value="k.id">{{ k.name }}</option>
-    </select>
   </div>
 
-  <ErrorHistory :client="client || undefined" :server-id="server || undefined" :cluster-id="cluster || undefined" />
+  <ErrorHistory :client="client || undefined" :server-id="server || undefined" />
 </template>

@@ -1,27 +1,20 @@
-// The Overview's cards: each server (status, clients, what needs doing, memory and disk use now) and each database
-// cluster (databases, size against its storage, connections against its limit).
+// The Overview's cards: each server (status, deployments, what needs doing, memory and disk use now).
 import {eq, inArray} from 'drizzle-orm'
 import {pendingSetup} from './servers.ts'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {agentRelease, compareVersions} from '../agent/release.ts'
-import {clusterNow, clusterStorage} from '../deploy/metrics.ts'
 
 type Todo = {label: string; tone: 'bad' | 'warn' | 'neutral'; to: string}
 
 export const fleetRouter = router({
   get: protectedProcedure.query(async () => {
     const latest = (await agentRelease())?.version ?? null
-    const [servers, deployments, firing, clusters] = await Promise.all([
+    const [servers, deployments, firing] = await Promise.all([
       db.select().from(schema.servers).orderBy(schema.servers.name),
       db.select({serverId: schema.deployments.serverId, clientId: schema.deployments.clientId, status: schema.deployments.status}).from(schema.deployments),
       db.select().from(schema.alerts).where(eq(schema.alerts.status, 'firing')),
-      db.select({id: schema.dbClusters.id, name: schema.dbClusters.name, host: schema.dbClusters.host, externalId: schema.dbClusters.externalId}).from(schema.dbClusters).orderBy(schema.dbClusters.name),
     ])
-    const storage = await clusterStorage()
-    const dbCounts = clusters.length
-      ? await db.select({clusterId: schema.deployments.dbClusterId}).from(schema.deployments).where(inArray(schema.deployments.dbClusterId, clusters.map((c) => c.id)))
-      : []
 
     return {
       servers: await Promise.all(
@@ -55,21 +48,6 @@ export const fleetRouter = router({
               diskUsedBytes: disk?.usedBytes ?? null,
               diskTotalBytes: disk?.totalBytes ?? null,
             },
-          }
-        }),
-      ),
-      clusters: await Promise.all(
-        clusters.map(async (c) => {
-          const now = await clusterNow(c.id)
-          return {
-            id: c.id,
-            name: c.name,
-            host: c.host,
-            /** Clients the dashboard runs with a database here (the cluster may hold others, e.g. ones still on pm2). */
-            clients: dbCounts.filter((d) => d.clusterId === c.id).length,
-            now: 'error' in now ? null : now,
-            error: 'error' in now ? now.error : null,
-            storageBytes: storage.get(c.id) ?? null,
           }
         }),
       ),

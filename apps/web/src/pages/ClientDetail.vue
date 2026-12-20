@@ -17,9 +17,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Modal from '@/components/ui/Modal.vue'
-import BackupList from '@/components/BackupList.vue'
 import LocalDatabases from '@/components/LocalDatabases.vue'
-import DatabaseMove from '@/components/DatabaseMove.vue'
 import LanAccessPanel from '@/components/LanAccessPanel.vue'
 import VirtualDirsPanel from '@/components/VirtualDirsPanel.vue'
 import DomainList from '@/components/DomainList.vue'
@@ -88,7 +86,6 @@ function reload() {
   qc.invalidateQueries({queryKey: ['deployments.tasks']})
   qc.invalidateQueries({queryKey: ['deployments.health']})
   qc.invalidateQueries({queryKey: ['deployments.settings']})
-  qc.invalidateQueries({queryKey: ['backups.list']})
   qc.invalidateQueries({queryKey: ['lan.get']})
   qc.invalidateQueries({queryKey: ['domains.list']})
 }
@@ -195,8 +192,8 @@ const componentHealth = (key: string) => health.data.value?.components.find((f) 
 const live = (key: string) => d.data.value?.containers.find((c) => c.component === key && c.live) ?? null
 const neverDeployed = computed(() => !!d.data.value && d.data.value.components.every((c) => !c.version))
 /**
- * Moving a deployment (or its database) to another server or cluster was built for VEC's backend and now works on
- * the components that use the database, but hasn't been tried with an app yet: hidden until it has.
+ * Moving a deployment to another server was built for VEC's backend and hasn't been tried with an app yet (and a
+ * deployment with a database can't move this way): hidden until it has.
  */
 const movesReady = false
 /** Containers the dashboard can restart, stop and start, and show the live log of. */
@@ -236,23 +233,6 @@ const removeSetting = useMutation({
   onSuccess: () => qc.invalidateQueries({queryKey: ['deployments.settings']}),
 })
 
-// ---- backups
-const backups = useQuery({
-  queryKey: computed(() => ['backups.list', d.data.value?.id]),
-  queryFn: () => trpc.backups.list.query({deploymentId: d.data.value!.id}),
-  enabled: computed(() => !!d.data.value),
-  refetchInterval: (q) => (q.state.data?.some((b) => b.status === 'running') ? 3000 : false),
-})
-const backupOpen = ref(false)
-const backupWhy = ref('')
-const backupNow = useMutation({
-  mutationFn: () => trpc.backups.create.mutate({deploymentId: d.data.value!.id, description: backupWhy.value.trim()}),
-  onSuccess: (r) => {
-    backupOpen.value = false
-    started(r)
-  },
-})
-
 // ---- removing an optional component (a frontend such as the inventory assistant)
 const removingComponent = ref<{key: string; name: string; hostnames: string[]} | null>(null)
 const removeComponentConfirm = ref('')
@@ -262,11 +242,6 @@ const removeComponentM = useMutation({
     removingComponent.value = null
     started(r)
   },
-})
-
-const setAutoBackup = useMutation({
-  mutationFn: (on: boolean) => trpc.deployments.setAutoBackup.mutate({id: d.data.value!.id, on}),
-  onSuccess: () => qc.invalidateQueries({queryKey: ['deployments.get']}),
 })
 
 // ---- moving to another server
@@ -565,21 +540,6 @@ const usage = useQuery({
           title="Backups"
           :description="`This deployment's database is ${d.data.value.server.name}'s own Postgres, so its backups are kept on the machine (/var/backups/deployer-agent) and uploaded to the backup bucket when Off-site is on for the server. Nightly and Off-site are the server's switches. Backups before updates and deletes still happen.`"
         />
-        <Card v-else-if="d.data.value.clusterName" title="Backups" description="Successful backups of this deployment's database. Failed attempts are in History." flush scroll>
-          <template #actions>
-            <label
-              class="flex items-center gap-2 text-xs text-fg-muted"
-              title="Off: this deployment is left out of the nightly backups. Backups before updates, restores, moves and deletes still happen."
-            >
-              <input type="checkbox" :checked="d.data.value.autoBackup" :disabled="setAutoBackup.isPending.value" @change="setAutoBackup.mutate(($event.target as HTMLInputElement).checked)" />
-              Nightly backups
-            </label>
-            <Button size="sm" variant="secondary" :disabled="!!running || !d.data.value.server.online" @click="(backupOpen = true), (backupWhy = ''), backupNow.reset()">
-              Back up now
-            </Button>
-          </template>
-          <BackupList :backups="backups.data.value ?? []" can-restore :busy="!!running || !d.data.value.server.online" @started="started" />
-        </Card>
 
         <section>
           <h2 class="mb-1 text-sm font-semibold">Errors and crashes</h2>
@@ -620,7 +580,8 @@ const usage = useQuery({
             <dt class="text-fg-muted">Database</dt>
             <dd class="col-span-2 font-mono text-xs">
               {{ d.data.value.databaseName }}
-              <span class="font-sans text-fg-muted">on {{ d.data.value.clusterName ?? (d.data.value.localDatabase ? `${d.data.value.server.name}'s own Postgres` : '—') }}</span>
+              <span v-if="d.data.value.databaseName" class="font-sans text-fg-muted">on {{ d.data.value.server.name }}'s own Postgres</span>
+              <span v-else class="font-sans text-fg-muted">none</span>
             </dd>
             <dt class="text-fg-muted">Uses</dt>
             <dd class="col-span-2 text-sm" :title="usage.data.value?.note ?? ''">
@@ -657,22 +618,18 @@ const usage = useQuery({
 
         <Card v-if="movesReady" title="Move to another server">
           <p class="mb-3 text-sm text-fg-muted">
-            Moves the apps, the deployment's files and its DNS to another server, at the versions it runs now. The database stays on its cluster (moving it is
-            separate, below). The deployment is
+            Moves the apps, the deployment's files and its DNS to another server, at the versions it runs now. A deployment with a database can't move this way. The deployment is
             down from when its backend stops here until it runs on the new server.
           </p>
           <Button variant="secondary" :disabled="!!running" @click="openMove"><Truck class="size-4" />Move {{ d.data.value.client.codename }}</Button>
         </Card>
-
-        <DatabaseMove v-if="movesReady" :deployment-id="d.data.value.id" :codename="d.data.value.client.codename" :busy="!!running" @started="started" @open-task="(id) => (openTaskId = id)" />
 
         <Card :title="`Remove ${d.data.value.app.name}`">
           <p class="mb-3 text-sm text-fg-muted">
             Removes {{ d.data.value.app.name }} from this deployment: {{ d.data.value.components.map((c) => c.name).join(', ') }}, their containers and folders on
             {{ d.data.value.server.name }}, and their DNS records.
             <template v-if="d.data.value.databaseName">
-              Its database {{ d.data.value.databaseName }} is backed up first
-              {{ d.data.value.clusterName ? 'and then dropped' : `and kept on ${d.data.value.server.name}'s Postgres` }}.
+              Its database {{ d.data.value.databaseName }} is backed up first and kept on {{ d.data.value.server.name }}'s Postgres.
             </template>
             The deployment's other apps stay.
           </p>
@@ -702,17 +659,6 @@ const usage = useQuery({
         <p v-if="removeComponentM.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(removeComponentM.error.value) }}</p>
       </form>
     </Modal>
-    <Modal v-model:open="backupOpen" title="Back up the database" description="Say why this backup is being made. It's shown in the backups list.">
-      <form @submit.prevent="backupNow.mutate()">
-        <Input v-model="backupWhy" placeholder="e.g. Before importing last year's orders" autocomplete="off" maxlength="500" />
-        <div class="mt-3 flex gap-2">
-          <Button type="submit" :disabled="backupWhy.trim().length < 3" :loading="backupNow.isPending.value">Back up now</Button>
-          <Button type="button" variant="ghost" @click="backupOpen = false">Cancel</Button>
-        </div>
-        <p v-if="backupNow.error.value" class="mt-2 text-sm text-bad">{{ errorMessage(backupNow.error.value) }}</p>
-      </form>
-    </Modal>
-
     <Modal v-model:open="rollbackOpen" :title="`Roll ${rollingBack?.name} back to ${rollingBack?.previousVersion}?`">
       <template v-if="rollingBack">
         <p class="mb-3 text-sm">
@@ -735,7 +681,7 @@ const usage = useQuery({
 
     <Modal v-model:open="moveOpen" :title="`Move ${d.data.value.client.codename} off ${d.data.value.server.name}`" wide>
       <ol class="mb-4 list-decimal space-y-1 pl-5 text-sm text-fg-muted">
-        <li>The new server is let into the database cluster, and the database is backed up.</li>
+        <li>The database is backed up.</li>
         <li>The backend here is stopped: <strong class="text-fg">the deployment is down from this point</strong>.</li>
         <li>Its files (public, views, sketches, expenses) are copied to the new server through the backup bucket.</li>
         <li>DNS moves, then every app is deployed there at the version it runs now.</li>

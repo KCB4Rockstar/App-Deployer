@@ -169,30 +169,12 @@ async function hostOwners() {
   }
 }
 
-/** The deployments whose database is on a cluster. */
-const clusterCache = new Map<string, {at: number; codes: Set<string>}>()
-async function clusterClients(clusterId: string) {
-  const hit = clusterCache.get(clusterId)
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.codes
-  const codes = new Set(
-    (
-      await db
-        .select({codename: schema.clients.codename})
-        .from(schema.deployments)
-        .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
-        .where(eq(schema.deployments.dbClusterId, clusterId))
-    ).map((r) => r.codename),
-  )
-  clusterCache.set(clusterId, {at: Date.now(), codes})
-  return codes
-}
-
 const median = (xs: number[]) => {
   const s = xs.filter((x) => x > 0).sort((a, b) => a - b)
   return s.length ? s[Math.floor(s.length / 2)]! : 0
 }
 
-export async function requestReport(input: {hours: number; client?: string; serverId?: string; clusterId?: string; serverKind?: 'droplet' | 'local'}) {
+export async function requestReport(input: {hours: number; client?: string; serverId?: string; serverKind?: 'droplet' | 'local'}) {
   const from = new Date(Date.now() - input.hours * 3600_000)
   const step = input.hours <= 24 ? 300 : 3600
   const rs = schema.requestSamples
@@ -228,7 +210,7 @@ export async function requestReport(input: {hours: number; client?: string; serv
 
   type Row = (typeof rows)[number] & {codename: string | null; component: string | null}
   const tagged: Row[] = rows.map((r) => ({...r, ...(owner(r.host) ?? {codename: null, component: null})}))
-  const only = input.client ? new Set([input.client]) : input.clusterId ? await clusterClients(input.clusterId) : null
+  const only = input.client ? new Set([input.client]) : null
   const picked = only ? tagged.filter((r) => r.codename && only.has(r.codename)) : tagged
 
   // The time series: every slot in the range, zero where nothing was logged.

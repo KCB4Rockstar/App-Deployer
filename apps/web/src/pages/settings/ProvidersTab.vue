@@ -47,13 +47,11 @@ const CF_POLICIES = [
 ]
 /**
  * The custom scopes a token needs (DigitalOcean → API → Generate New Token → Custom Scopes). DigitalOcean adds what
- * each one depends on (regions, sizes and actions read for the database ones) when it's ticked.
+ * each one depends on when it's ticked.
  */
 const SCOPES = [
   {scope: 'account:read', for: "Test: shows which account the token is for"},
   {scope: 'droplet:read', for: 'Lists the droplets to add as servers'},
-  {scope: 'database:read', for: 'Lists the database clusters and their storage'},
-  {scope: 'database:update', for: "Adds a server to a cluster's trusted sources"},
   {scope: 'domain:read', for: 'Lists DNS zones and records'},
   {scope: 'domain:create', for: "Creates a deployment's DNS records"},
   {scope: 'domain:update', for: 'Points records at another server when a deployment moves'},
@@ -64,7 +62,7 @@ const rename = useMutation({
   mutationFn: () => trpc.providers.rename.mutate({id: renaming.value!.id, name: renaming.value!.name.trim()}),
   onSuccess: () => {
     renaming.value = null
-    for (const k of ['providers.list', 'dns.zones', 'clusters.list', 'servers.list']) qc.invalidateQueries({queryKey: [k]})
+    for (const k of ['providers.list', 'dns.zones', 'servers.list']) qc.invalidateQueries({queryKey: [k]})
   },
 })
 const createProvider = useMutation({
@@ -95,13 +93,13 @@ const usage = useQuery({
 })
 const inUse = computed(() => {
   const u = usage.data.value
-  return !!u && u.zones.length + u.servers.length + u.clusters.length > 0
+  return !!u && u.zones.length + u.servers.length > 0
 })
 const removeProvider = useMutation({
   mutationFn: () => trpc.providers.remove.mutate({id: removingProvider.value!.id, moveTo: inUse.value ? moveTo.value || undefined : undefined}),
   onSuccess: () => {
     removingProvider.value = null
-    for (const k of ['providers.list', 'dns.zones', 'clusters.list', 'servers.list']) qc.invalidateQueries({queryKey: [k]})
+    for (const k of ['providers.list', 'dns.zones', 'servers.list']) qc.invalidateQueries({queryKey: [k]})
   },
 })
 const testResult = ref<Record<string, string>>({})
@@ -159,7 +157,7 @@ const removeZone = useMutation({
   <div class="space-y-6">
     <Card
       title="Provider accounts"
-      description="API tokens are encrypted at rest. Cloudflare manages DNS for your domain. DigitalOcean is optional: droplets, managed databases and DNS zones hosted there."
+      description="API tokens are encrypted at rest. Cloudflare manages DNS for your domain. DigitalOcean is optional: droplets and DNS zones hosted there."
     >
       <template #actions>
         <Button size="sm" @click="startAdding('cloudflare')"><Plus class="size-4" />Add Cloudflare account</Button>
@@ -309,7 +307,6 @@ const removeZone = useMutation({
         <ul class="list-disc space-y-0.5 pl-5 text-fg-muted">
           <li v-if="usage.data.value.zones.length">DNS zones: {{ usage.data.value.zones.join(', ') }}</li>
           <li v-if="usage.data.value.servers.length">Servers: {{ usage.data.value.servers.join(', ') }}</li>
-          <li v-if="usage.data.value.clusters.length">Clusters: {{ usage.data.value.clusters.join(', ') }}</li>
         </ul>
         <Field label="Move them to">
           <select v-model="moveTo" class="h-9 w-full rounded-md border border-border bg-panel px-2 text-sm">

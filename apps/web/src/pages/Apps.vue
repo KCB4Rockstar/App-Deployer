@@ -32,10 +32,9 @@ const cards = computed(() =>
     .filter((c) => c.hit),
 )
 
-/** Where a deployment's database is: its cluster, or the local machine's own Postgres. */
+/** Where a deployment's database is: its server's own Postgres. */
 function dbPlace(d: Deployment) {
-  if (d.clusterName) return `${d.clusterName} · ${d.databaseName}`
-  if (d.serverKind === 'local' && d.databaseName) return `${d.serverName ?? 'the machine'}'s Postgres · ${d.databaseName}`
+  if (d.databaseName) return `${d.serverName ?? 'the machine'}'s Postgres · ${d.databaseName}`
   return null
 }
 

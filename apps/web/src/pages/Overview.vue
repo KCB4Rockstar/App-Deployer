@@ -16,16 +16,14 @@ const zones = useQuery({queryKey: ['dns.zones'], queryFn: () => trpc.dns.zones.q
 const firing = useQuery({queryKey: ['alerts.firing'], queryFn: () => trpc.alerts.firing.query(), refetchInterval: 30_000})
 
 const o = computed(() => overview.data.value)
-// First-run checklist: a provider, the base zone, servers with agents, and clusters.
+// First-run checklist: a provider, the base zone, and servers with agents.
 const steps = computed(() => [
   {done: (zones.data.value ?? []).some((z) => z.role === 'base'), label: 'Add a DNS provider account and your base zone', to: '/settings/providers'},
   {done: (o.value?.servers ?? 0) > 0, label: 'Register your servers', to: '/servers'},
   {done: (o.value?.servers ?? 0) > 0 && o.value?.neverConnected === 0, label: 'Install the agent on each server', to: '/servers'},
-  {done: (o.value?.clusters ?? 0) > 0, label: 'Add the DB clusters', to: '/clusters'},
 ])
 const setupDone = computed(() => steps.value.every((s) => s.done))
 
-const count = (v: number) => String(v)
 // Cloud servers and local servers (at client sites) are shown apart.
 const serverGroups = computed(() => {
   const all = fleet.data.value?.servers ?? []
@@ -38,7 +36,7 @@ const TONE = {bad: 'border-bad/40 bg-bad/8 text-bad', warn: 'border-warn/40 bg-w
 </script>
 
 <template>
-  <PageHeader title="Overview" description="Every server and database cluster as they are now, read live from the agents and the clusters." />
+  <PageHeader title="Overview" description="Every server as it is now, read live from the agents." />
 
   <div v-if="firing.data.value?.length" class="mb-6 rounded-lg border border-bad/40 bg-bad/8 p-4">
     <p class="mb-2 text-sm font-medium text-bad">{{ firing.data.value.length }} ongoing alert{{ firing.data.value.length === 1 ? '' : 's' }}</p>
@@ -94,32 +92,6 @@ const TONE = {bad: 'border-bad/40 bg-bad/8 text-bad', warn: 'border-warn/40 bg-w
           <p v-else class="text-xs text-fg-muted">Memory: not reported yet</p>
           <Donut v-if="s.now.diskUsedBytes !== null && s.now.diskTotalBytes" title="Disk" :used="s.now.diskUsedBytes" :total="s.now.diskTotalBytes" :format="bytes" />
           <p v-else class="text-xs text-fg-muted">Disk: not reported yet</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section>
-    <h2 class="mb-3 text-sm font-semibold">Database clusters</h2>
-    <p v-if="fleet.data.value && !fleet.data.value.clusters.length" class="text-sm text-fg-muted">No clusters yet. <RouterLink to="/clusters" class="underline">Add one</RouterLink>.</p>
-    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <div v-for="c in fleet.data.value?.clusters ?? []" :key="c.id" class="space-y-3 rounded-lg border border-border bg-panel p-4">
-        <div>
-          <RouterLink to="/clusters" class="font-medium hover:underline">{{ c.name }}</RouterLink>
-          <p class="text-xs text-fg-muted">
-            <template v-if="c.now">{{ c.now.databases }} database{{ c.now.databases === 1 ? '' : 's' }} · </template>
-            {{ c.clients }} deployment{{ c.clients === 1 ? '' : 's' }} on the dashboard
-          </p>
-        </div>
-        <p v-if="c.error" class="text-xs text-bad">Couldn't read the cluster: {{ c.error }}</p>
-        <div v-else-if="c.now" class="grid grid-cols-2 gap-3">
-          <Donut v-if="c.storageBytes" title="Size" :used="c.now.sizeBytes" :total="c.storageBytes" :format="bytes" />
-          <div v-else class="text-xs">
-            <p class="text-fg-muted">Size</p>
-            <p class="tabular">{{ bytes(c.now.sizeBytes) }}</p>
-            <p class="text-fg-muted">storage size unknown</p>
-          </div>
-          <Donut title="Connections" :used="c.now.connections" :total="c.now.maxConnections" :format="count" rest-label="available" />
         </div>
       </div>
     </div>

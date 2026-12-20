@@ -6,8 +6,9 @@
 //  - Errors the backend wrote to its error output (stack traces, database errors, syntax errors, crashes), read every
 //    2 minutes with the agent's readErrorLogs command (agents from 0.8.0, so a server shows these once its agent
 //    is updated).
-//  - Slow queries: every minute, any query on a cluster that has been running longer than SLOW_RUNNING_MS. Where the
-//    cluster has pg_stat_statements, also statements whose average time since the last minute was over SLOW_AVG_MS.
+//  - Slow queries: every minute, any query on a server's own Postgres that has been running longer than
+//    SLOW_RUNNING_MS (agents from 0.40.0, see serverPostgres.ts). Where that Postgres has pg_stat_statements, also
+//    statements whose average time since the last minute was over SLOW_AVG_MS.
 import {createHash, randomUUID} from 'node:crypto'
 import {and, desc, eq, gte, lt, or, sql} from 'drizzle-orm'
 import {z} from 'zod'
@@ -15,18 +16,16 @@ import {LogChunk, type Inventory} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
 import {isConnected, runCommand} from '../agent/hub.ts'
-import {connect} from '../routers/clusters.ts'
+import {readServerPostgres, readableServers} from './serverPostgres.ts'
 import {normalise, parseErrorLog} from './logparse.ts'
 
 export const LOGS_AGENT_SINCE = '0.8.0'
 const KEEP_DAYS = 30
 const GROUP_MS = 3600_000
 const LOGS_EVERY_MS = 2 * 60_000
-const SLOW_RUNNING_MS = 5_000
 const SLOW_AVG_MS = 1_000
 /** Changes within this long of a dashboard task on the server are the task's doing. */
 const TASK_GRACE_MS = 5 * 60_000
-const SYSTEM_DBS = ['_dodb', 'defaultdb', 'postgres']
 const PM2_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 
 type Kind = (typeof schema.backendEvents.$inferInsert)['kind']
@@ -35,7 +34,6 @@ type NewEvent = {
   source: 'pm2' | 'container' | 'database'
   sourceName: string
   serverId?: string | null
-  clusterId?: string | null
   client?: string | null
   title: string
   detail?: string | null
@@ -51,7 +49,7 @@ export async function recordEvent(e: NewEvent) {
   if (at.getTime() < Date.now() - KEEP_DAYS * 86400_000) return
   const be = schema.backendEvents
   const fingerprint = createHash('sha1')
-    .update(`${e.source}|${e.serverId ?? e.clusterId ?? ''}|${e.sourceName}|${e.same ?? `${e.kind}:${normalise(e.title)}`}`)
+    .update(`${e.source}|${e.serverId ?? ''}|${e.sourceName}|${e.same ?? `${e.kind}:${normalise(e.title)}`}`)
     .digest('hex')
   const [hit] = await db
     .select({id: be.id})
@@ -76,7 +74,6 @@ export async function recordEvent(e: NewEvent) {
     source: e.source,
     sourceName: e.sourceName,
     serverId: e.serverId ?? null,
-    clusterId: e.clusterId ?? null,
     client: e.client ?? null,
     title: e.title.slice(0, 300),
     detail: e.detail ?? null,
@@ -96,18 +93,18 @@ async function clientNames() {
   const pm2 = new Map<string, string>()
   const dbs = new Map<string, string>()
   const rows = await db
-    .select({clusterId: schema.deployments.dbClusterId, database: schema.deployments.databaseName, codename: schema.clients.codename})
+    .select({serverId: schema.deployments.serverId, database: schema.deployments.databaseName, codename: schema.clients.codename})
     .from(schema.deployments)
     .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
-  for (const r of rows) if (r.clusterId && r.database) dbs.set(`${r.clusterId}:${r.database}`, r.codename)
+  for (const r of rows) if (r.serverId && r.database) dbs.set(`${r.serverId}:${r.database}`, r.codename)
   const codes = new Set((await db.select({c: schema.clients.codename}).from(schema.clients)).map((r) => r.c))
   names = {at: Date.now(), pm2, dbs, codes}
   return names
 }
 
 /** A database's client: its deployment's, or a client whose codename is the database name. */
-function dbClient(n: Awaited<ReturnType<typeof clientNames>>, clusterId: string, database: string) {
-  return n.dbs.get(`${clusterId}:${database}`) ?? (n.codes.has(database.replace(/_/g, '-')) ? database.replace(/_/g, '-') : null)
+function dbClient(n: Awaited<ReturnType<typeof clientNames>>, serverId: string, database: string) {
+  return n.dbs.get(`${serverId}:${database}`) ?? (n.codes.has(database.replace(/_/g, '-')) ? database.replace(/_/g, '-') : null)
 }
 
 // ---- crashes and restarts from the inventory ---------------------------------------------------------------------
@@ -225,44 +222,33 @@ async function collectAllLogs() {
 
 // ---- slow queries ------------------------------------------------------------------------------------------------
 
-/** What each cluster allows: whether query text is visible and whether pg_stat_statements is there. */
-export const clusterQueryAccess = new Map<string, {statements: boolean; hiddenText: boolean; error: string | null; at: Date}>()
+/** What each server's Postgres allows: whether pg_stat_statements is there, and the last error reading it. */
+export const postgresQueryAccess = new Map<string, {statements: boolean; error: string | null; at: Date}>()
 /** Running queries already recorded, so one long query is one event that grows, not one a minute. */
 const seenRunning = new Map<string, {at: number}>()
-/** pg_stat_statements totals at the last look, per cluster. */
+/** pg_stat_statements totals at the last look, per server. */
 const statements = new Map<string, Map<string, {calls: number; total: number}>>()
 
-async function checkCluster(clusterId: string) {
-  let client
+async function checkPostgres(server: typeof schema.servers.$inferSelect) {
+  const serverId = server.id
   try {
-    client = await connect(clusterId)
+    const pg = await readServerPostgres(server)
     const n = await clientNames()
-    const {rows} = await client.query<{pid: number; datname: string; started: Date; ms: number; query: string; wait: string | null}>(
-      `select pid, datname, query_start as started, (extract(epoch from now() - query_start) * 1000)::int as ms,
-              left(query, 4000) as query, wait_event_type as wait
-         from pg_stat_activity
-        where state = 'active' and backend_type = 'client backend' and pid <> pg_backend_pid()
-          and datname <> all($1) and query_start < now() - make_interval(secs => $2::float / 1000)`,
-      [SYSTEM_DBS, SLOW_RUNNING_MS],
-    )
-    let hiddenText = false
-    for (const r of rows) {
-      const hidden = r.query === '<insufficient privilege>'
-      hiddenText ||= hidden
-      const key = `${clusterId}:${r.pid}:${new Date(r.started).toISOString()}`
+    for (const r of pg.info.running) {
+      const key = `${serverId}:${r.pid}:${r.startedAt}`
       const seen = seenRunning.has(key)
       seenRunning.set(key, {at: Date.now()})
       const e = {
         kind: 'slow_query' as const,
         source: 'database' as const,
-        sourceName: r.datname,
-        clusterId,
-        client: dbClient(n, clusterId, r.datname),
-        title: hidden ? 'A query ran long (its text is hidden from the dashboard\'s database user)' : r.query.replace(/\s+/g, ' ').trim().slice(0, 300),
-        detail: `${hidden ? '' : `${r.query}\n\n`}Still running after ${(r.ms / 1000).toFixed(1)} s${r.wait ? `, waiting on ${r.wait}` : ''}.`,
+        sourceName: r.database,
+        serverId,
+        client: dbClient(n, serverId, r.database),
+        title: r.query.replace(/\s+/g, ' ').trim().slice(0, 300),
+        detail: `${r.query}\n\nStill running after ${(r.ms / 1000).toFixed(1)} s${r.wait ? `, waiting on ${r.wait}` : ''}.`,
         durationMs: r.ms,
-        at: new Date(r.started),
-        same: `running:${hidden ? r.pid : normalise(r.query)}`,
+        at: new Date(r.startedAt),
+        same: `running:${normalise(r.query)}`,
       }
       if (!seen) await recordEvent(e)
       else {
@@ -271,24 +257,16 @@ async function checkCluster(clusterId: string) {
         await db
           .update(be)
           .set({durationMs: sql`greatest(coalesce(${be.durationMs}, 0), ${r.ms})`, detail: e.detail})
-          .where(and(eq(be.clusterId, clusterId), eq(be.kind, 'slow_query'), eq(be.sourceName, r.datname), gte(be.lastAt, new Date(Date.now() - GROUP_MS)), eq(be.title, e.title)))
+          .where(and(eq(be.serverId, serverId), eq(be.kind, 'slow_query'), eq(be.sourceName, r.database), gte(be.lastAt, new Date(Date.now() - GROUP_MS)), eq(be.title, e.title)))
       }
     }
     for (const [k, v] of seenRunning) if (Date.now() - v.at > 10 * 60_000) seenRunning.delete(k)
 
-    const ext = await client.query(`select 1 from pg_extension where extname = 'pg_stat_statements'`)
-    const hasStatements = ext.rowCount === 1
-    if (hasStatements) {
-      const st = await client.query<{id: string; datname: string; calls: string; total: number; query: string}>(
-        `select s.queryid::text || ':' || s.dbid as id, d.datname, s.calls::text, s.total_exec_time as total, left(s.query, 4000) as query
-           from pg_stat_statements s join pg_database d on d.oid = s.dbid
-          where d.datname <> all($1)`,
-        [SYSTEM_DBS],
-      )
-      const before = statements.get(clusterId)
+    if (pg.statements) {
+      const before = statements.get(serverId)
       const now = new Map<string, {calls: number; total: number}>()
-      for (const r of st.rows) {
-        const cur = {calls: Number(r.calls), total: r.total}
+      for (const r of pg.statements) {
+        const cur = {calls: r.calls, total: r.totalMs}
         now.set(r.id, cur)
         const old = before?.get(r.id)
         if (!old || cur.calls <= old.calls) continue
@@ -298,27 +276,25 @@ async function checkCluster(clusterId: string) {
         await recordEvent({
           kind: 'slow_query',
           source: 'database',
-          sourceName: r.datname,
-          clusterId,
-          client: dbClient(n, clusterId, r.datname),
+          sourceName: r.database,
+          serverId,
+          client: dbClient(n, serverId, r.database),
           title: r.query.replace(/\s+/g, ' ').trim().slice(0, 300),
           detail: `${r.query}\n\nRan ${calls === 1 ? 'once' : `${calls} times`} in the last minute, ${(avg / 1000).toFixed(1)} s on average.`,
           durationMs: Math.round(avg),
           same: `statement:${r.id}`,
         })
       }
-      statements.set(clusterId, now)
+      statements.set(serverId, now)
     }
-    clusterQueryAccess.set(clusterId, {statements: hasStatements, hiddenText, error: null, at: new Date()})
+    postgresQueryAccess.set(serverId, {statements: pg.info.statements, error: pg.statementsError, at: new Date()})
   } catch (e) {
-    clusterQueryAccess.set(clusterId, {statements: false, hiddenText: false, error: (e as Error).message, at: new Date()})
-  } finally {
-    await client?.end().catch(() => {})
+    postgresQueryAccess.set(serverId, {statements: false, error: (e as Error).message, at: new Date()})
   }
 }
 
-export async function checkAllClusters() {
-  for (const c of await db.select({id: schema.dbClusters.id}).from(schema.dbClusters)) await checkCluster(c.id)
+export async function checkAllPostgres() {
+  for (const s of await readableServers()) await checkPostgres(s)
 }
 
 // ---- schedule ----------------------------------------------------------------------------------------------------
@@ -343,7 +319,7 @@ function every(ms: number, firstAfter: number, fn: () => Promise<unknown>) {
 }
 
 export function startBackendEvents() {
-  every(60_000, 20_000, checkAllClusters)
+  every(60_000, 20_000, checkAllPostgres)
   every(LOGS_EVERY_MS, 30_000, collectAllLogs)
   every(3600_000, 60_000, () => db.delete(schema.backendEvents).where(lt(schema.backendEvents.lastAt, new Date(Date.now() - KEEP_DAYS * 86400_000))))
 }

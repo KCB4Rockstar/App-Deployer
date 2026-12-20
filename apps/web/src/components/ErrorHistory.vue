@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // A backend's error history: crashes, restarts, errors from its log and slow queries, filtered by type, time and
-// text, grouped by day. Used on the Errors page (everything) and on a client, server or cluster page (just that one).
+// text, grouped by day. Used on the Errors page (everything) and on a deployment or server page (just that one).
 import {computed, ref, watch} from 'vue'
 import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/vue-query'
 import {ChevronDown, ChevronRight, Search} from 'lucide-vue-next'
@@ -11,7 +11,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 
-const props = defineProps<{client?: string; serverId?: string; clusterId?: string; /** Hide where it happened when it's always the same place. */ fixed?: boolean; /** Scroll inside its card (on a page with other sections). */ scroll?: boolean}>()
+const props = defineProps<{client?: string; serverId?: string; /** Hide where it happened when it's always the same place. */ fixed?: boolean; /** Scroll inside its card (on a page with other sections). */ scroll?: boolean}>()
 
 type Kind = 'crash' | 'restart' | 'unhealthy' | 'error' | 'syntax' | 'db_error' | 'unhandled' | 'slow_query'
 const KINDS: {key: Kind; label: string; tone: 'bad' | 'warn' | 'neutral'}[] = [
@@ -46,12 +46,11 @@ function reset() {
 }
 
 const list = useInfiniteQuery({
-  queryKey: computed(() => ['errors.list', props.client, props.serverId, props.clusterId, kinds.value, range.value, search.value, status.value]),
+  queryKey: computed(() => ['errors.list', props.client, props.serverId, kinds.value, range.value, search.value, status.value]),
   queryFn: ({pageParam}) =>
     trpc.errors.list.query({
       client: props.client,
       serverId: props.serverId,
-      clusterId: props.clusterId,
       kinds: kinds.value,
       range: range.value,
       search: search.value,
@@ -103,7 +102,7 @@ const STATUSES = [
 const time = (d: string | Date) => new Date(d).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})
 const secs = (ms: number) => (ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`)
 const where = (a: (typeof items.value)[number]) =>
-  [a.client, a.source === 'database' ? `${a.clusterName ?? 'cluster'} / ${a.sourceName}` : `${a.serverName ?? 'server'} / ${a.source === 'pm2' ? 'pm2' : 'container'} ${a.sourceName}`]
+  [a.client, a.source === 'database' ? `${a.serverName ?? 'server'} / database ${a.sourceName}` : `${a.serverName ?? 'server'} / ${a.source === 'pm2' ? 'pm2' : 'container'} ${a.sourceName}`]
     .filter(Boolean)
     .join(' · ')
 </script>

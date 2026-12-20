@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Deploys an app, new or existing: the server, where its
-// database goes (a cluster for a cloud server, the machine's own Postgres for a local one) and each component's version.
+// Deploys an app: the server (its database, if it needs one, goes on that server's own Postgres) and each
+// component's version.
 import {computed, reactive, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useMutation, useQuery} from '@tanstack/vue-query'
@@ -33,7 +33,6 @@ const form = reactive({
   displayName: '',
   serverKind: 'local' as 'droplet' | 'local',
   serverId: '',
-  clusterId: '',
   settings: '',
 })
 /** KEY=value lines; blank lines and # comments are skipped. */
@@ -62,7 +61,6 @@ watch(
   (o) => {
     if (!o) return
     form.appId ||= apps.value[0]?.id ?? ''
-    form.clusterId ||= o.clusters[0]?.id ?? ''
   },
   {immediate: true},
 )
@@ -186,7 +184,6 @@ const canSubmit = computed(
     !!form.displayName.trim() &&
     server.value &&
     !blockedBy(server.value) &&
-    (!needsDb.value || form.serverKind === 'local' || form.clusterId) &&
     chosen.value.length &&
     chosen.value.every((c) => c.version) &&
     !missingRequired.value.length &&
@@ -205,7 +202,6 @@ const create = useMutation({
       copyEnvFrom: copyEnvFrom.value || null,
       displayName: form.displayName.trim(),
       serverId: form.serverId,
-      clusterId: needsDb.value && form.serverKind === 'droplet' ? form.clusterId : null,
       components: chosen.value,
       settings: settings.value,
     }),
@@ -280,12 +276,7 @@ const selectClass = 'h-9 w-full rounded-md border border-border bg-panel px-2 te
           <p v-else-if="nameCheck.error.value" class="text-xs text-bad">{{ errorMessage(nameCheck.error.value) }}</p>
         </div>
 
-        <Field v-if="needsDb && form.serverKind === 'droplet'" label="Database cluster" :hint="`A database ${app?.key}_${codename || '<codename>'} is created on it.`">
-          <select v-model="form.clusterId" :class="selectClass">
-            <option v-for="c in opts.data.value.clusters" :key="c.id" :value="c.id">{{ c.name }}</option>
-          </select>
-        </Field>
-        <p v-else-if="needsDb" class="text-xs text-fg-muted">
+        <p v-if="needsDb" class="text-xs text-fg-muted">
           Its database {{ app?.key }}_{{ codename || '&lt;codename&gt;' }} is created on the machine's own Postgres.
         </p>
 

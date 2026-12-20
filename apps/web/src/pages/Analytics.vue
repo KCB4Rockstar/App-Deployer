@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Usage over time for every client, server and database cluster. The Overview has what's happening now; this has the trend.
+// Usage over time for every deployment and server. The Overview has what's happening now; this has the trend.
 import {computed, ref} from 'vue'
 import {useQuery} from '@tanstack/vue-query'
 import {trpc} from '@/lib/trpc'
@@ -7,7 +7,6 @@ import PageHeader from '@/components/PageHeader.vue'
 import Card from '@/components/ui/Card.vue'
 import RangeSwitch from '@/components/RangeSwitch.vue'
 import ServerUsage from '@/components/ServerUsage.vue'
-import ClusterUsage from '@/components/ClusterUsage.vue'
 import RequestUsage from '@/components/RequestUsage.vue'
 import ClientUsageTable from '@/components/ClientUsageTable.vue'
 
@@ -24,7 +23,7 @@ const serverGroups = computed(() => {
 </script>
 
 <template>
-  <PageHeader title="Analytics" description="Requests, memory, disk, database size and connections over time, per deployment, server and cluster. Recorded every 5 minutes while the dashboard runs, kept 30 days.">
+  <PageHeader title="Analytics" description="Requests, memory, disk and database size over time, per deployment and server. Recorded every 5 minutes while the dashboard runs, kept 30 days.">
     <RangeSwitch v-model="hours" />
   </PageHeader>
 
@@ -43,16 +42,6 @@ const serverGroups = computed(() => {
       <ServerUsage :server-id="s.id" :name="s.name" :hours="hours" />
       <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests</h3>
       <RequestUsage :hours="hours" :server-id="s.id" compact />
-    </Card>
-  </section>
-
-  <section class="space-y-4">
-    <h2 class="text-sm font-semibold">Database clusters</h2>
-    <Card v-for="c in resources.data.value?.clusters ?? []" :key="c.id" :data-subsection="c.name">
-      <RouterLink to="/clusters" class="mb-3 inline-block font-medium hover:underline">{{ c.name }}</RouterLink>
-      <ClusterUsage :cluster-id="c.id" :name="c.name" :hours="hours" />
-      <h3 class="mt-6 mb-3 border-t border-border pt-4 text-xs font-semibold">Requests <span class="font-normal text-fg-muted">to the deployments whose database is on {{ c.name }}</span></h3>
-      <RequestUsage :hours="hours" :cluster-id="c.id" compact />
     </Card>
   </section>
 

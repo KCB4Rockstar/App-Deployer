@@ -1,9 +1,10 @@
 import {z} from 'zod'
-import {and, desc, eq, inArray} from 'drizzle-orm'
+import {and, desc, eq, inArray, sql} from 'drizzle-orm'
 import {SetupStep, type CommandArgs, type CommandName, type Inventory} from '@deployer/shared'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {serverClients} from '../deploy/usage.ts'
+import {POSTGRES_AGENT_SINCE, postgresBlocker, readServerPostgres} from '../deploy/serverPostgres.ts'
 import {db, schema} from '../db/index.ts'
 import {hashToken, newAgentToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
@@ -20,7 +21,9 @@ const LOCAL_STEPS = new Set(['updates', 'swap', 'docker', 'caddy-local', 'wsl-mi
 /** On local servers Docker waits until clients run there in containers, so it doesn't count as missing setup. */
 const LOCAL_AUTO_STEPS = new Set(['updates', 'swap'])
 /** Only for local servers (the agent reports them everywhere): a cloud server has its own Caddy. */
-const LOCAL_ONLY_STEPS = new Set(['caddy-local', 'wsl-mirrored', 'postgres-local'])
+const LOCAL_ONLY_STEPS = new Set(['caddy-local', 'wsl-mirrored'])
+/** Installed when wanted (for apps with a database), so never counted as missing. */
+const ON_REQUEST_STEPS = new Set(['postgres-local'])
 
 /** Steps of VEC's that agents before 0.39.0 still report (print libraries, Meilisearch). Never needed here. */
 const RETIRED_STEPS = new Set(['print', 'meilisearch', 'meilisearch-local'])
@@ -28,7 +31,7 @@ const RETIRED_STEPS = new Set(['print', 'meilisearch', 'meilisearch-local'])
 export function pendingSetup(inventory: Omit<Inventory, 'type'> | null, kind: 'droplet' | 'local' = 'droplet') {
   if (!inventory?.setup) return null
   return inventory.setup
-    .filter((c) => c.state === 'missing' && (kind === 'droplet' ? !LOCAL_ONLY_STEPS.has(c.step) : LOCAL_AUTO_STEPS.has(c.step)))
+    .filter((c) => c.state === 'missing' && (kind === 'droplet' ? !LOCAL_ONLY_STEPS.has(c.step) && !ON_REQUEST_STEPS.has(c.step) : LOCAL_AUTO_STEPS.has(c.step)))
     .map((c) => c.step)
     .filter((st): st is SetupStep => !RETIRED_STEPS.has(st))
 }
@@ -196,6 +199,52 @@ export const serversRouter = router({
   }),
 
   /** Runs setup steps on the server: the ones given, or every missing one. Blocked steps are refused. */
+  /**
+   * The server's own Postgres, read now through its agent: version, connections against the limit, every database
+   * with its size, owner and connections, which deployment uses it, and its local backups. Read-only.
+   */
+  postgres: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
+    const [s] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.id))
+    if (!s) throw new TRPCError({code: 'NOT_FOUND'})
+    const blocked = postgresBlocker(s)
+    if (blocked) return {blocked, since: POSTGRES_AGENT_SINCE, error: null, pg: null}
+    const owners = await db
+      .select({database: schema.deployments.databaseName, codename: schema.clients.codename, appName: schema.apps.name})
+      .from(schema.deployments)
+      .innerJoin(schema.clients, eq(schema.clients.id, schema.deployments.clientId))
+      .innerJoin(schema.apps, eq(schema.apps.id, schema.deployments.appId))
+      .where(eq(schema.deployments.serverId, s.id))
+    const lb = schema.localBackups
+    const backups = await db
+      .select({database: lb.databaseName, n: sql<number>`count(*)::int`, last: sql<string | null>`max(${lb.createdAt})`})
+      .from(lb)
+      .where(and(eq(lb.serverId, s.id), eq(lb.status, 'succeeded')))
+      .groupBy(lb.databaseName)
+    let pg
+    try {
+      pg = await readServerPostgres(s)
+    } catch (e) {
+      return {blocked: null, since: POSTGRES_AGENT_SINCE, error: (e as Error).message, pg: null}
+    }
+    return {
+      blocked: null,
+      since: POSTGRES_AGENT_SINCE,
+      error: null,
+      pg: {
+        version: pg.info.version,
+        port: pg.port,
+        connections: {used: pg.info.used, active: pg.info.active, usable: pg.info.usable, max: pg.info.maxConnections},
+        statements: pg.info.statements,
+        running: pg.info.running.map((r) => ({database: r.database, ms: r.ms, query: r.query.replace(/\s+/g, ' ').trim().slice(0, 300)})),
+        databases: pg.info.databases.map((d) => {
+          const o = owners.find((x) => x.database === d.name)
+          const b = backups.find((x) => x.database === d.name)
+          return {...d, deployment: o ? {codename: o.codename, app: o.appName} : null, backups: b?.n ?? 0, lastBackup: b?.last ?? null}
+        }),
+      },
+    }
+  }),
+
   runSetup: protectedProcedure
     .input(z.object({id: z.string().uuid(), steps: z.array(SetupStep).min(1).optional()}))
     .mutation(async ({ctx, input}) => {
