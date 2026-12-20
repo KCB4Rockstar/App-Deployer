@@ -3,7 +3,7 @@
 // at it.
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
-import {and, desc, eq} from 'drizzle-orm'
+import {and, desc, eq, inArray} from 'drizzle-orm'
 import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
@@ -31,7 +31,14 @@ async function target(deploymentId: string) {
   const [last] = await db
     .select({output: schema.serverTasks.output})
     .from(schema.serverTasks)
-    .where(and(eq(schema.serverTasks.deploymentId, deploymentId), eq(schema.serverTasks.kind, 'deploy'), eq(schema.serverTasks.status, 'succeeded')))
+    // A first deploy is a provision task; later ones are deploys.
+    .where(
+      and(
+        eq(schema.serverTasks.deploymentId, deploymentId),
+        inArray(schema.serverTasks.kind, ['provision', 'deploy']),
+        eq(schema.serverTasks.status, 'succeeded'),
+      ),
+    )
     .orderBy(desc(schema.serverTasks.createdAt))
     .limit(1)
   const port = [...(last?.output ?? '').matchAll(/Internal address: http:\/\/127\.0\.0\.1:(\d+)/g)].pop()?.[1]

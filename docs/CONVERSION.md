@@ -219,14 +219,18 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       work but are off (Settings → Alerts), so nothing is sent yet. Backup and restore tasks now name their
       deployment (they said "(deleted client)").
 
-- [ ] **The dashboard on the Ubuntu server, updating itself** (built 2026-12-20, not yet moved). The dashboard is an
+- [x] **The dashboard on the Ubuntu server, updating itself** (moved 2026-12-20). The dashboard is an
       image (`Dockerfile`, tag → `ghcr.io/kcb4rockstar/app-deployer`) and an app (`deployer.json`: service on 4100,
       database, migrations), deployed by App Deployer like any other, one hostname for people and agents
       (`AGENT_PORT=0`). Moving it: Settings → Hosting → Move this dashboard (give it the keys, copy the data sealed
       with the master key, point the agents: on its own server the component's local address first, the tunnel
       after). A deploy of itself is finished by its new version (`deploy/selfDeploy.ts`). See SELF-HOSTING.md.
-      To do: publish 1.0.0, deploy it as `deploy.fellaguy.in`, hand over, stop the dashboard on my PC; then try an
-      update of it from its own page. A dev setup on my PC then needs its own database and no real agents.
+      Done 2026-12-20: 1.0.0 deployed as deployment `deploy` on `https://deploy.fellaguy.in` (database
+      `app_deployer_deploy` on the server's Postgres, local address 127.0.0.1:3203), keys given, 2,927 rows in 38
+      tables handed over, the agent pointed at `ws://127.0.0.1:3203/agent/ws` then `wss://deploy.fellaguy.in/agent/ws`,
+      the dashboard on my PC stopped. Still to try: an update of it from its own page (the self-deploy path).
+      `tunnel/tunnel.ps1` (frp) is no longer how the dashboard is reached. The dev setup on my PC still has a copy
+      of the real data and provider tokens: before running it again, give it its own empty database.
 
 ### 5. DigitalOcean optional, not removed
 DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers.ts`, `dns.ts`, `metrics.ts`,
