@@ -219,10 +219,14 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       work but are off (Settings → Alerts), so nothing is sent yet. Backup and restore tasks now name their
       deployment (they said "(deleted client)").
 
-- [ ] **Later (after the first app runs): the dashboard on the Ubuntu server, updating itself.** The same server
-      hosts the dashboard and my apps (droplets only for some other things). It should update the way my apps do,
-      e.g. released as an image and rolled out from the dashboard itself, with its agent on `ws://127.0.0.1:4101`
-      and the dashboard's web and agent hostnames on the server's Cloudflare Tunnel (step 3's open item).
+- [ ] **The dashboard on the Ubuntu server, updating itself** (built 2026-12-20, not yet moved). The dashboard is an
+      image (`Dockerfile`, tag → `ghcr.io/kcb4rockstar/app-deployer`) and an app (`deployer.json`: service on 4100,
+      database, migrations), deployed by App Deployer like any other, one hostname for people and agents
+      (`AGENT_PORT=0`). Moving it: Settings → Hosting → Move this dashboard (give it the keys, copy the data sealed
+      with the master key, point the agents: on its own server the component's local address first, the tunnel
+      after). A deploy of itself is finished by its new version (`deploy/selfDeploy.ts`). See SELF-HOSTING.md.
+      To do: publish 1.0.0, deploy it as `deploy.fellaguy.in`, hand over, stop the dashboard on my PC; then try an
+      update of it from its own page. A dev setup on my PC then needs its own database and no real agents.
 
 ### 5. DigitalOcean optional, not removed
 DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers.ts`, `dns.ts`, `metrics.ts`,
