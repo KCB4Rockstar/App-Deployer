@@ -198,7 +198,7 @@ export async function backupBeforeAppUpdate(job: Job, d: Deployment, c: Componen
     await backupDeployment(job, d.deployment.id, 'pre-update', by, `Automatic, before updating ${c.component.name} from ${from} to ${to}`)
     return
   }
-  const {backupTarget} = await import('./spaces.ts')
+  const {backupTarget} = await import('./bucket.ts')
   if (!(await backupTarget())) {
     await job.log('! No backup bucket is set up (Settings → Deploy → Backups), so the database is NOT backed up before this update')
     return

@@ -213,8 +213,11 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       covers app deployments: the agent reads their DATABASE_URL, the components that use the database are the ones
       read and stopped, the deployment page shows its Backups card, and an update with migrations makes a local
       backup first without a bucket (a failed backup stops the update). Tried on TTRL: backup, restore, app healthy.
-- [ ] Off-site copies to R2 (the generic S3 target below).
-- [ ] Heartbeat, metrics, logs and alerts all show for it.
+- [ ] Off-site copies to R2 (the generic S3 target below): built, waits for an R2 bucket and key.
+- [x] Heartbeat, metrics, logs and alerts show for it (checked 2026-12-19): agent heartbeat, memory/disk usage,
+      per-deployment requests and errors from Caddy's log, container logs in the log window, the Errors card. Alerts
+      work but are off (Settings → Alerts), so nothing is sent yet. Backup and restore tasks now name their
+      deployment (they said "(deleted client)").
 
 - [ ] **Later (after the first app runs): the dashboard on the Ubuntu server, updating itself.** The same server
       hosts the dashboard and my apps (droplets only for some other things). It should update the way my apps do,
@@ -225,17 +228,23 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
 DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers.ts`, `dns.ts`, `metrics.ts`,
 `deploy/dbmoves.ts`, `metrics.ts`, `usage.ts`, `alerts.ts`. UI: `ProviderAccountTabs.vue`, `RegisterServer.vue`,
 `settings/ProvidersTab.vue`, `HostingTab.vue`, `pages/Servers.vue`, `Clusters.vue`, `Analytics.vue`.
-- [ ] With no DO account: no errors, empty states that make sense, and DO-only screens or sections hidden or
-      marked as needing a DO account (Analytics/usage from DO monitoring, droplet creation, cluster firewalls).
-- [ ] Wording: "droplet" in generic places → "server" or "public server". The `droplet` value of `servers.kind`
-      can stay in the schema.
-- [ ] Defaults that assume DO (cluster port 25060, `defaultdb`, Spaces region): fine where it's DO-specific, but
-      not as the generic default.
+- [x] With no DO account (checked 2026-12-19): no errors in the API log or the pages (Servers, Clusters, Analytics,
+      Register server). Register server starts on "Local server"; its cloud tab says a droplet can be picked once a
+      DO account is added.
+- [x] Wording: "droplet" in generic places → "cloud server" (Servers page, Register server). The `droplet` value of
+      `servers.kind` stays in the schema. Clusters' empty state no longer says VEC's "Realm 1 and Realm 2".
+- [x] Defaults: a new cluster starts at 5432 / `postgres` / `postgres`; picking a DO managed database fills in DO's
+      (25060, `defaultdb`, `doadmin`). The bucket's region only applies to Spaces now (step 6).
 
 ### 6. Backups: generic S3
-- [ ] `deploy/spaces.ts` → generic S3 target (endpoint, region, bucket, keys), with presets for Spaces and R2.
-      Check presigned multipart uploads and downloads against R2.
-- [ ] `BackupSettings.vue`: provider preset plus the generic fields.
+- [x] `deploy/spaces.ts` → `deploy/bucket.ts` (2026-12-19): the target has a provider, `r2` (endpoint from the
+      Cloudflare account id, region `auto`, path-style), `spaces` (region → `<region>.digitaloceanspaces.com`) or `s3`
+      (any endpoint and region; none = AWS). A bucket saved before this reads as Spaces.
+- [x] `BackupSettings.vue`: R2 / Spaces / Other S3, with R2's account id filled in from the tunnels' Cloudflare
+      account. Saving writes and removes a test object, as before.
+- [ ] Try it against a real R2 bucket: a backup's presigned multipart upload (the agent sends equal-size parts, as
+      R2 requires), a download link, and a restore from it. Needs an R2 bucket and an R2 API token (Object Read &
+      Write on that bucket).
 
 ### 7. Remove VEC-only features — dashboard side done 2026-12-18
 Raised 2026-12-18 after the first deploy: the dashboard still read as VEC's (clients everywhere, Settings → Deploy

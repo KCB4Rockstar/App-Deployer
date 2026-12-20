@@ -14,7 +14,7 @@ import {type Job, JobError} from './jobs.ts'
 import {allowServerOnCluster, baseZone, deployComponent, loadDeployment, serverNotReady, setStatus} from './deployments.ts'
 import {pointDns} from './dnsPoint.ts'
 import {backupDeployment} from './backups.ts'
-import {abortUpload, backupTarget, deleteObject, downloadUrl, finishUpload, startUpload} from './spaces.ts'
+import {abortUpload, backupTarget, deleteObject, downloadUrl, finishUpload, startUpload} from './bucket.ts'
 import {compareVersions} from '../agent/release.ts'
 
 /** packFiles (old server) and unpackFiles (new server). */

@@ -7,7 +7,7 @@ import {db, schema} from '../db/index.ts'
 import {decryptSecret, encryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
-import {backupTarget} from '../deploy/spaces.ts'
+import {backupTarget} from '../deploy/bucket.ts'
 import {DUMPABLE_DB_NAME, backupClusterDatabase} from '../deploy/backups.ts'
 import {helperServers, pickedHelper} from '../deploy/dbmoves.ts'
 import {backupMany} from '../deploy/clusterdbs.ts'
@@ -17,7 +17,7 @@ const ClusterInput = z.object({
   name: z.string().min(1),
   host: z.string().min(1),
   port: z.number().int().min(1).max(65535),
-  database: z.string().min(1).default('defaultdb'),
+  database: z.string().min(1).default('postgres'),
   adminUser: z.string().min(1),
   sslMode: z.enum(['require', 'verify-full', 'disable']).default('require'),
   caCert: z.string().optional(),

@@ -110,7 +110,7 @@ function refreshAfterUpdate() {
 
 // Cloud servers (droplets) and local servers (machines behind a router) are listed apart, here and on every page.
 const GROUPS = [
-  {kind: 'droplet', title: 'Cloud servers', description: 'Droplets the dashboard deploys apps to.', empty: 'No cloud servers yet.'},
+  {kind: 'droplet', title: 'Cloud servers', description: 'Servers with a public address (a VPS, or a DigitalOcean droplet).', empty: 'No cloud servers yet.'},
   {kind: 'local', title: 'Local servers', description: 'Machines behind a router, such as a home server, reached through the tunnel.', empty: 'No local servers yet. Register one with "Local" chosen.'},
 ] as const
 const search = useSearchParam()
@@ -133,7 +133,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
 </script>
 
 <template>
-  <PageHeader title="Servers" description="Cloud servers (droplets) and local servers behind a router. Each runs deployer-agent, which reports its health, apps and sites.">
+  <PageHeader title="Servers" description="Cloud servers with a public address and local servers behind a router. Each runs deployer-agent, which reports its health, apps and sites.">
     <Button @click="registering = true"><Plus class="size-4" />Register server</Button>
   </PageHeader>
 
@@ -226,7 +226,7 @@ function rootDisk(h: {disks: {mount: string; totalBytes: number; usedBytes: numb
 
   <p v-if="servers.error.value" class="text-sm text-bad">{{ errorMessage(servers.error.value) }}</p>
   <Card v-else-if="servers.data.value?.length === 0" flush>
-    <Empty title="No servers yet" body="Register each droplet or local machine, then run the install command on it. The agent only makes outbound connections.">
+    <Empty title="No servers yet" body="Register each server or local machine, then run the install command on it. The agent only makes outbound connections.">
       <Button @click="registering = true"><Plus class="size-4" />Register server</Button>
     </Empty>
   </Card>

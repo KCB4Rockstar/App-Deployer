@@ -12,7 +12,7 @@ import {type Job, JobError} from './jobs.ts'
 import {allowServerOnCluster, deployComponent, deploymentEnv, loadDeployment, setDeploymentSetting} from './deployments.ts'
 import {DUMPABLE_DB_NAME, backupClusterDatabase, backupDeployment, containerCode} from './backups.ts'
 import {dropTenantDatabase, ensureTenantDatabase} from './postgres.ts'
-import {backupTarget, downloadUrl} from './spaces.ts'
+import {backupTarget, downloadUrl} from './bucket.ts'
 import {DB_KEYS, placeName, placeOf, putBack} from './dbmoves.ts'
 
 type Server = typeof schema.servers.$inferSelect
@@ -85,7 +85,7 @@ export async function newDatabaseNameBlocker(clusterId: string, name: string) {
  */
 export async function restoreToNewDatabase(job: Job, o: {key: string; clusterId: string; name: string; runner: Server; by: string}) {
   const target = await backupTarget()
-  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  if (!target) throw new JobError('Backups are not set up. Add the backup bucket in Settings → Deploy → Backups first.')
   const [c] = await db.select().from(schema.dbClusters).where(eq(schema.dbClusters.id, o.clusterId))
   if (!c) throw new JobError('That cluster is no longer on the dashboard')
   await job.log(`## Restoring ${o.key.split('/').pop()} into a new database ${o.name} on ${c.name}\nRun from ${o.runner.name}.`)

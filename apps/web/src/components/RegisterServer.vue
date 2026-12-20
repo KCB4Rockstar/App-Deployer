@@ -16,7 +16,7 @@ const emit = defineEmits<{registered: []}>()
 const providers = useQuery({queryKey: ['providers.list'], queryFn: () => trpc.providers.list.query(), enabled: open})
 const accountId = ref('')
 const doProvider = computed(() => providers.data.value?.find((p) => p.id === accountId.value))
-const kind = ref<'droplet' | 'local'>('droplet')
+const kind = ref<'droplet' | 'local'>('local')
 const droplets = useQuery({
   queryKey: computed(() => ['providers.droplets', doProvider.value?.id]),
   queryFn: () => trpc.providers.droplets.query({id: doProvider.value!.id}),
@@ -30,7 +30,7 @@ const result = ref<{installCommand: string; windowsInstallCommand: string} | nul
 watch(open, (v) => {
   if (v) {
     form.value = {name: '', publicIp: '', externalId: '', region: '', location: ''}
-    kind.value = 'droplet'
+    kind.value = 'local'
     os.value = 'linux'
     result.value = null
     register.reset()
@@ -139,13 +139,17 @@ const tab = 'rounded-md px-3 py-1.5 text-sm'
         <p v-else-if="droplets.isLoading.value" class="text-xs text-fg-muted">Loading droplets…</p>
         <p v-else-if="droplets.error.value" class="text-xs text-bad">{{ errorMessage(droplets.error.value) }}</p>
         <p v-else-if="droplets.data.value" class="text-xs text-fg-muted">{{ doProvider?.name }} has no droplets.</p>
+        <p class="text-sm text-fg-muted">
+          A Linux server with a public address (a VPS from any host).
+          <template v-if="!doProvider">With a DigitalOcean account in Settings → Providers, its droplets can be picked here.</template>
+        </p>
       </template>
       <p v-else class="text-sm text-fg-muted">
         A machine behind a router, such as a home server. Its apps are reached only through the tunnel, so it needs no public IP or open ports.
         Ubuntu or Windows.
       </p>
 
-      <Field label="Name" :hint="kind === 'local' ? 'Shown everywhere in the dashboard, e.g. home-server.' : 'Shown everywhere in the dashboard, e.g. droplet-1.'">
+      <Field label="Name" :hint="kind === 'local' ? 'Shown everywhere in the dashboard, e.g. home-server.' : 'Shown everywhere in the dashboard, e.g. vps-1.'">
         <Input v-model="form.name" />
       </Field>
       <Field v-if="kind === 'local'" label="Location" hint="Optional. Where the machine is, e.g. home.">

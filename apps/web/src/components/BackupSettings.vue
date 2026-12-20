@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Settings → Deploy → Backups: the Spaces bucket database backups go to, and every backup (deleted clients too).
+// Settings → Deploy → Backups: the bucket (Cloudflare R2, DigitalOcean Spaces or other S3) database backups go to, and every backup (deleted clients too).
 import {computed, reactive, ref, watch} from 'vue'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {Lock} from 'lucide-vue-next'
@@ -19,11 +19,21 @@ const list = useQuery({queryKey: ['backups.list', 'all'], queryFn: () => trpc.ba
 const cfg = computed(() => q.data.value?.backup ?? null)
 
 const editing = ref(false)
-const form = reactive({region: '', bucket: '', prefix: 'app-deployer-backups', accessKeyId: '', secretAccessKey: ''})
+const PROVIDERS = [
+  {v: 'r2', l: 'Cloudflare R2'},
+  {v: 'spaces', l: 'DigitalOcean Spaces'},
+  {v: 's3', l: 'Other S3'},
+] as const
+type BucketProvider = (typeof PROVIDERS)[number]['v']
+const providerLabel = (p: string | null | undefined) => PROVIDERS.find((x) => x.v === p)?.l ?? 'S3'
+const form = reactive({provider: 'r2' as BucketProvider, region: '', accountId: '', endpoint: '', bucket: '', prefix: 'app-deployer-backups', accessKeyId: '', secretAccessKey: ''})
 function startEdit() {
   const c = cfg.value
   Object.assign(form, {
-    region: c?.region ?? '',
+    provider: (c?.provider as BucketProvider | null) ?? 'r2',
+    region: c?.provider === 'r2' ? '' : (c?.region ?? ''),
+    accountId: c?.accountId || c?.cloudflareAccountId || '',
+    endpoint: c?.endpoint ?? '',
     bucket: c?.bucket ?? '',
     prefix: c?.prefix ?? 'app-deployer-backups',
     accessKeyId: c?.accessKeyId ?? '',
@@ -34,7 +44,10 @@ function startEdit() {
 const save = useMutation({
   mutationFn: () =>
     trpc.deploySettings.setBackup.mutate({
+      provider: form.provider,
       region: form.region.trim(),
+      accountId: form.accountId.trim(),
+      endpoint: form.endpoint.trim(),
       bucket: form.bucket.trim(),
       prefix: form.prefix.trim().replace(/^\/+|\/+$/g, ''),
       accessKeyId: form.accessKeyId.trim(),
@@ -45,6 +58,14 @@ const save = useMutation({
     form.secretAccessKey = ''
     qc.invalidateQueries({queryKey: ['deploySettings.get']})
   },
+})
+const whereSet = computed(() =>
+  form.provider === 'r2' ? !!form.accountId.trim() : form.provider === 'spaces' ? !!form.region.trim() : true,
+)
+const savedWhere = computed(() => {
+  const c = cfg.value
+  const at = c?.provider === 'spaces' ? c.region : c?.provider === 's3' ? c.endpoint : null
+  return providerLabel(c?.provider) + (at ? ` · ${at}` : '')
 })
 const configured = computed(() => !!cfg.value?.hasSecret && !!cfg.value.bucket)
 
@@ -114,13 +135,13 @@ const saveAuto = useMutation({
 <template>
   <Card
     title="Backups"
-    description="Database backups go to a DigitalOcean Spaces bucket. The deployment's server streams pg_dump straight into it, so nothing lands on the server's disk; the key stays here and servers only get one-time upload links. Deleting a deployment always backs it up first."
+    description="Database backups go to an S3 bucket: Cloudflare R2, DigitalOcean Spaces or any other S3-compatible store. The deployment's server streams pg_dump straight into it, so nothing lands on the server's disk; the key stays here and servers only get one-time upload links. Deleting a deployment always backs it up first."
   >
     <template v-if="q.data.value">
       <div v-if="configured && !editing" class="flex flex-wrap items-center gap-3 text-sm">
         <Badge tone="ok"><Lock class="size-3" />key saved</Badge>
         <span class="font-mono">{{ cfg!.bucket }}/{{ cfg!.prefix }}</span>
-        <span class="text-fg-muted">{{ cfg!.region }}</span>
+        <span class="text-fg-muted">{{ savedWhere }}</span>
         <span class="text-xs text-fg-muted">updated {{ ago(cfg!.updatedAt) }}</span>
         <Button size="sm" variant="secondary" class="ml-auto" @click="startEdit">Change</Button>
       </div>
@@ -130,17 +151,39 @@ const saveAuto = useMutation({
         <Button size="sm" class="ml-auto" @click="startEdit">Set up</Button>
       </div>
       <form v-else class="grid max-w-xl grid-cols-2 gap-3" @submit.prevent="save.mutate()">
-        <Field label="Region" hint="e.g. nyc3, fra1"><Input v-model="form.region" mono autocomplete="off" /></Field>
+        <div class="col-span-2 flex gap-1">
+          <button
+            v-for="p in PROVIDERS"
+            :key="p.v"
+            type="button"
+            :class="['rounded-md px-3 py-1 text-sm', form.provider === p.v ? 'bg-muted font-medium' : 'text-fg-muted hover:text-fg']"
+            @click="form.provider = p.v"
+          >
+            {{ p.l }}
+          </button>
+        </div>
+        <Field
+          v-if="form.provider === 'r2'"
+          label="Cloudflare account id"
+          :hint="cfg?.cloudflareAccountId && form.accountId === cfg.cloudflareAccountId ? 'The account your tunnels use.' : 'On the R2 page in Cloudflare’s dashboard.'"
+        >
+          <Input v-model="form.accountId" mono autocomplete="off" />
+        </Field>
+        <Field v-else-if="form.provider === 'spaces'" label="Region" hint="e.g. nyc3, fra1"><Input v-model="form.region" mono autocomplete="off" /></Field>
+        <div v-else class="col-span-2 grid grid-cols-2 gap-3">
+          <Field label="Endpoint" class="col-span-2" hint="The address of its S3 API, starting with https. Empty for AWS itself."><Input v-model="form.endpoint" mono autocomplete="off" /></Field>
+          <Field label="Region" hint="e.g. us-east-1"><Input v-model="form.region" mono autocomplete="off" /></Field>
+        </div>
         <Field label="Bucket"><Input v-model="form.bucket" mono autocomplete="off" /></Field>
         <Field label="Folder in the bucket" class="col-span-2"><Input v-model="form.prefix" mono autocomplete="off" /></Field>
-        <Field label="Access key" class="col-span-2" hint="A Spaces key with read and write access to this bucket. A bucket-limited key is best.">
+        <Field label="Access key" class="col-span-2" :hint="form.provider === 'r2' ? 'An R2 API token’s Access Key ID, with Object Read & Write on this bucket only.' : 'A key with read and write access to this bucket. A bucket-limited key is best.'">
           <Input v-model="form.accessKeyId" mono autocomplete="off" />
         </Field>
         <Field label="Secret key" class="col-span-2" :hint="cfg?.hasSecret ? 'Leave empty to keep the saved one.' : 'Checked by writing a test file, then stored encrypted.'">
           <Input v-model="form.secretAccessKey" type="password" mono autocomplete="new-password" />
         </Field>
         <div class="col-span-2 flex gap-2">
-          <Button type="submit" :loading="save.isPending.value" :disabled="!form.region || !form.bucket || !form.accessKeyId || (!form.secretAccessKey && !cfg?.hasSecret)">
+          <Button type="submit" :loading="save.isPending.value" :disabled="!whereSet || !form.bucket || !form.accessKeyId || (!form.secretAccessKey && !cfg?.hasSecret)">
             Check and save
           </Button>
           <Button type="button" variant="ghost" @click="editing = false">Cancel</Button>

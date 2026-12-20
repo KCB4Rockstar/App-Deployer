@@ -6,7 +6,7 @@ import {and, eq} from 'drizzle-orm'
 import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
-import {abortUpload, backupTarget, downloadUrl, finishUpload, startUpload} from './spaces.ts'
+import {abortUpload, backupTarget, downloadUrl, finishUpload, startUpload} from './bucket.ts'
 
 export const LOCAL_BACKUP_AGENT_SINCE = '0.11.0'
 const MIN_PART = 5 * 1024 * 1024
@@ -131,7 +131,7 @@ export async function uploadLocalBackup(job: Job, backupId: string) {
   const [bk] = await db.select().from(schema.localBackups).where(eq(schema.localBackups.id, backupId))
   if (!bk || bk.status !== 'succeeded' || !bk.file || !bk.sizeBytes) throw new JobError('That backup did not finish, so there is nothing to upload')
   const target = await backupTarget()
-  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  if (!target) throw new JobError('Backups are not set up. Add the backup bucket in Settings → Deploy → Backups first.')
   const partSize = Math.max(MIN_PART, Math.ceil(bk.sizeBytes / MAX_PARTS / 1048576) * 1048576)
   const parts = Math.max(1, Math.ceil(bk.sizeBytes / partSize))
   const key = `${target.prefix}/local/${slug(bk.serverName)}/${bk.databaseName}/${bk.file}`

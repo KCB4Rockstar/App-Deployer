@@ -35,7 +35,7 @@ import {
   serverNotReady, serverReadiness,
   setDeploymentSetting,
 } from '../deploy/deployments.ts'
-import {backupTarget} from '../deploy/spaces.ts'
+import {backupTarget} from '../deploy/bucket.ts'
 import {APP_AGENT_SINCE, appDatabaseName, initialAppSettings, localDatabasePlace, provisionApp} from '../deploy/appDeploy.ts'
 import {APEX, appLabels, hostDomain, hostnameProblems, isMainName, labelHosts} from '../deploy/hostnames.ts'
 

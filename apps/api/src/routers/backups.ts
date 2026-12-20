@@ -7,7 +7,7 @@ import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
 import {loadDeployment, serverNotReady} from '../deploy/deployments.ts'
 import {backupDeployment, restoreDeployment} from '../deploy/backups.ts'
-import {backupTarget, deleteObject, downloadUrl, listObjects} from '../deploy/spaces.ts'
+import {backupTarget, deleteObject, downloadUrl, listObjects} from '../deploy/bucket.ts'
 import {pickedHelper} from '../deploy/dbmoves.ts'
 import {newDatabaseNameBlocker, restoreToNewDatabase} from '../deploy/clusterdbs.ts'
 

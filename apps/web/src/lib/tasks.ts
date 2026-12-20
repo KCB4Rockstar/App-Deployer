@@ -93,13 +93,13 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
 const SERVER_KINDS = new Set(['setup', 'agentUpdate', 'refreshInventory', 'tunnel', 'cleanup'])
 
 /**
- * Who a task was for: a client's codename, or null for the server's own tasks. Falls back to the codename kept in
- * the task's args, for clients that have since been deleted.
+ * Who a task was for: a deployment's codename, or null for the server's own tasks. Falls back to the codename kept in
+ * the task's args, for deployments that have since been removed.
  */
 export function taskClient(t: {kind: string; args: CommandArgs | null; client?: string | null}) {
   if (SERVER_KINDS.has(t.kind)) return null
   const a = t.args ?? {}
-  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code ?? a.reportSeeds?.code ?? (a as {domain?: {code: string}}).domain?.code ?? (a as {nightly?: {code: string}}).nightly?.code ?? (a as {move?: {code: string}}).move?.code ?? '(deleted client)'
+  return t.client ?? a.removeDeployment?.code ?? a.deploy?.code ?? a.componentAction?.code ?? a.reportSeeds?.code ?? (a as {domain?: {code: string}}).domain?.code ?? (a as {nightly?: {code: string}}).nightly?.code ?? (a as {move?: {code: string}}).move?.code ?? (a as {localBackup?: {database: string}}).localBackup?.database ?? (a as {localDatabase?: {database: string}}).localDatabase?.database ?? '(removed deployment)'
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

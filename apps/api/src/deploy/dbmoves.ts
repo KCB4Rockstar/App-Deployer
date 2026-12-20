@@ -27,7 +27,7 @@ import {allowServerOnCluster, databaseNameFor, deployComponent, deploymentEnv, l
 import {BACKUP_AGENT_SINCE, RESTORE_AGENT_SINCE, backupDeployment} from './backups.ts'
 import {LOCAL_CONTAINER_DB_SINCE, backupLocalDatabase, localDatabaseOf} from './localbackups.ts'
 import {dropTenantDatabase, ensureTenantDatabase} from './postgres.ts'
-import {backupTarget, downloadUrl} from './spaces.ts'
+import {backupTarget, downloadUrl} from './bucket.ts'
 import {nightlyConfig} from './nightly.ts'
 
 /** moveDatabase (a login and database on a local machine's Postgres), and restores on the machine's own network. */

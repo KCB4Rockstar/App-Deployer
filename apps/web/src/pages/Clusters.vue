@@ -53,9 +53,9 @@ const inspect = useQuery({
   retry: false,
 })
 
-// Add form, optionally pre-filled from a DigitalOcean managed database.
+// Add form: plain Postgres defaults, or pre-filled from a DigitalOcean managed database (port 25060, defaultdb, doadmin).
 const adding = ref(false)
-const blank = () => ({name: '', host: '', port: 25060, database: 'defaultdb', adminUser: 'doadmin', password: '', externalId: ''})
+const blank = () => ({name: '', host: '', port: 5432, database: 'postgres', adminUser: 'postgres', password: '', externalId: ''})
 const form = ref(blank())
 watch(adding, (v) => v && (form.value = blank()))
 // Also names each cluster's DigitalOcean account in the list.
@@ -202,7 +202,7 @@ const remove = useMutation({
   <div v-if="clusters.data.value?.length" class="mb-4"><SearchBox v-model="search" placeholder="Search clusters, deployments, databases" /></div>
   <Card flush>
     <p v-if="clusters.data.value?.length && !shownClusters.length" class="px-4 py-3 text-sm text-fg-muted">No cluster matches "{{ search }}".</p>
-    <Empty v-if="clusters.data.value?.length === 0" title="No clusters yet" body="Add Realm 1 and Realm 2. The admin password is encrypted and only used for read-only inspection in this phase." />
+    <Empty v-if="clusters.data.value?.length === 0" title="No clusters yet" body="Managed Postgres clusters (DigitalOcean's, or any Postgres reachable from your cloud servers) that deployments can keep their databases on. Apps on a local server use that server's own Postgres instead." />
     <div v-for="c in shownClusters" :key="c.id" class="border-b border-border last:border-0">
       <div class="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-muted/60" @click="expanded = expanded === c.id ? null : c.id">
         <ChevronRight :class="['size-4 text-fg-muted transition-transform', expanded === c.id && 'rotate-90']" />
@@ -310,7 +310,7 @@ const remove = useMutation({
         </div>
       </div>
       <div class="grid grid-cols-2 gap-3">
-        <Field label="Name"><Input v-model="form.name" placeholder="Realm 1" /></Field>
+        <Field label="Name"><Input v-model="form.name" placeholder="main-db" /></Field>
         <Field label="Maintenance database"><Input v-model="form.database" mono /></Field>
         <Field label="Host"><Input v-model="form.host" mono /></Field>
         <Field label="Port"><Input v-model="form.port" type="number" mono /></Field>

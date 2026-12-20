@@ -5,7 +5,7 @@ import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {decryptSecret} from '../crypto.ts'
 import {audit} from '../audit.ts'
-import {BUCKET_NAME, KEY_PREFIX, SPACES_REGION, backupTarget, checkTarget} from '../deploy/spaces.ts'
+import {BUCKET_NAME, BUCKET_PROVIDERS, CF_ACCOUNT_ID, KEY_PREFIX, S3_REGION, SPACES_REGION, backupTarget, checkTarget} from '../deploy/bucket.ts'
 import {AUTO_KEEP_DEFAULT, AUTO_REASONS, autoKeep, automaticToPrune, nextDue, nightlyConfig, prune, pruneAutomatic, setAutoKeep, setNightlyConfig} from '../deploy/nightly.ts'
 import {github, versionChanges} from '../deploy/changes.ts'
 import {listTags, registryCredentials, removeShared, setShared} from '../deploy/settings.ts'
@@ -38,7 +38,12 @@ export const deploySettingsRouter = router({
     }
     return {
       backup: {
+        provider: plain('provider') ?? (plain('region') ? 'spaces' : null),
         region: plain('region'),
+        accountId: plain('accountId'),
+        endpoint: plain('endpoint'),
+        /** The Cloudflare account the tunnels use, offered as R2's. */
+        cloudflareAccountId: (await db.select({a: schema.cloudflareTunnels.accountId}).from(schema.cloudflareTunnels).limit(1))[0]?.a ?? null,
         bucket: plain('bucket'),
         prefix: plain('prefix') ?? 'app-deployer-backups',
         accessKeyId: plain('accessKeyId'),
@@ -66,33 +71,50 @@ export const deploySettingsRouter = router({
   }),
 
   /**
-   * Saves the Spaces bucket backups go to, after writing and removing a test object with the key. Leave the secret
+   * Saves the bucket backups go to (R2, Spaces or another S3), after writing and removing a test object with the key. Leave the secret
    * empty to keep the stored one.
    */
   setBackup: protectedProcedure
     .input(
-      z.object({
-        region: z.string().regex(SPACES_REGION, 'A Spaces region like nyc3 or fra1'),
+      z
+        .object({
+        provider: z.enum(BUCKET_PROVIDERS),
+        region: z.string().max(30),
+        accountId: z.string().trim().toLowerCase().max(40),
+        endpoint: z.string().trim().max(200),
         bucket: z.string().regex(BUCKET_NAME, 'A bucket name: lowercase letters, digits and dashes'),
         prefix: z.string().regex(KEY_PREFIX, 'Folder names separated by /').max(200),
         accessKeyId: z.string().min(10).max(200),
         secretAccessKey: z.string().max(200),
-      }),
+      })
+        .superRefine((v, c) => {
+          const bad = (path: string, message: string) => c.addIssue({code: 'custom', path: [path], message})
+          if (v.provider === 'spaces' && !SPACES_REGION.test(v.region)) bad('region', 'A Spaces region like nyc3 or fra1')
+          if (v.provider === 'r2' && !CF_ACCOUNT_ID.test(v.accountId)) bad('accountId', 'The Cloudflare account id: 32 letters and digits')
+          if (v.provider === 's3' && v.region && !S3_REGION.test(v.region)) bad('region', 'A region like us-east-1')
+          if (v.provider === 's3' && v.endpoint && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(v.endpoint)) bad('endpoint', 'An https:// address, with no path')
+        }),
     )
     .mutation(async ({ctx, input}) => {
       const stored = await backupTarget()
       const secretAccessKey = input.secretAccessKey || stored?.secretAccessKey
       if (!secretAccessKey) throw new TRPCError({code: 'BAD_REQUEST', message: 'Enter the secret key'})
-      const target = {...input, secretAccessKey}
+      const target = {
+        ...input,
+        region: input.provider === 'r2' ? 'auto' : input.region,
+        accountId: input.provider === 'r2' ? input.accountId : '',
+        endpoint: input.provider === 's3' ? input.endpoint.replace(/\/+$/, '') : '',
+        secretAccessKey,
+      }
       try {
         await checkTarget(target)
       } catch (e) {
-        throw new TRPCError({code: 'BAD_REQUEST', message: `Spaces didn't accept it: ${(e as Error).message}`})
+        throw new TRPCError({code: 'BAD_REQUEST', message: `The bucket didn't accept it: ${(e as Error).message}`})
       }
-      for (const k of ['region', 'bucket', 'prefix', 'accessKeyId'] as const)
+      for (const k of ['provider', 'region', 'accountId', 'endpoint', 'bucket', 'prefix', 'accessKeyId'] as const)
         await setShared('backup', k, target[k], false, ctx.user.label)
       await setShared('backup', 'secretAccessKey', secretAccessKey, true, ctx.user.label)
-      await audit(ctx.user, 'settings.backup', 'settings:backup', {region: input.region, bucket: input.bucket, prefix: input.prefix}, ctx.ip)
+      await audit(ctx.user, 'settings.backup', 'settings:backup', {provider: input.provider, region: target.region, bucket: input.bucket, prefix: input.prefix}, ctx.ip)
     }),
 
   /** Turns nightly backups on or off, and sets when they start (an hour in UTC) and how many days they're kept. */

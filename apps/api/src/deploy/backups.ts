@@ -5,7 +5,7 @@ import {db, schema} from '../db/index.ts'
 import {compareVersions} from '../agent/release.ts'
 import {type Job, JobError} from './jobs.ts'
 import {allowServerOnCluster, deploymentEnv, loadDeployment} from './deployments.ts'
-import {abortUpload, backupTarget, downloadUrl, finishUpload, startUpload} from './spaces.ts'
+import {abortUpload, backupTarget, downloadUrl, finishUpload, startUpload} from './bucket.ts'
 import {createRestoreCopy, dropDatabase, swapInCopy} from './postgres.ts'
 import {decryptSecret} from '../crypto.ts'
 
@@ -62,7 +62,7 @@ export async function backupDeployment(
     return null
   }
   const target = await backupTarget()
-  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  if (!target) throw new JobError('Backups are not set up. Add the backup bucket in Settings → Deploy → Backups first.')
   if (!d.deployment.dbClusterId || !d.deployment.databaseName) throw new JobError('This deployment has no database to back up')
   const runner = runOn ?? d.server
   if (compareVersions(runner.agentVersion ?? '0', BACKUP_AGENT_SINCE) < 0)
@@ -118,7 +118,7 @@ async function dumpToBucket(
   o: {key: string; row: Omit<typeof schema.backups.$inferInsert, 'bucket' | 'objectKey' | 'taskId'>; spec: DumpSpec},
 ) {
   const target = await backupTarget()
-  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  if (!target) throw new JobError('Backups are not set up. Add the backup bucket in Settings → Deploy → Backups first.')
   const key = o.key
   const [row] = await db
     .insert(schema.backups)
@@ -174,7 +174,7 @@ export async function backupClusterDatabase(
   if (!DUMPABLE_DB_NAME.test(database))
     throw new JobError(`${database} isn't a name backups can handle (lower-case letters, digits and _ only)`)
   const target = await backupTarget()
-  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  if (!target) throw new JobError('Backups are not set up. Add the backup bucket in Settings → Deploy → Backups first.')
   await job.log(`## Backup of ${database} on ${c.name} (no deployment uses it)\nRun from ${runner.name} as ${c.adminUser}.`)
   const {connect} = await import('../routers/clusters.ts')
   const client = await connect(clusterId, database)
@@ -228,7 +228,7 @@ export async function restoreDeployment(job: Job, deploymentId: string, backupId
   if (!bk || bk.status !== 'succeeded') throw new JobError('That backup does not exist or did not finish')
   if (bk.deploymentId !== deploymentId) throw new JobError("That backup belongs to another deployment; only a deployment's own backups can be restored")
   const target = await backupTarget()
-  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  if (!target) throw new JobError('Backups are not set up. Add the backup bucket in Settings → Deploy → Backups first.')
   const clusterId = d.deployment.dbClusterId
   const live = d.deployment.databaseName
   if (d.server.kind === 'local' && !clusterId)
@@ -306,7 +306,7 @@ export async function restoreInto(
   database: string,
 ) {
   const target = await backupTarget()
-  if (!target) throw new JobError('Backups are not set up. Add the Spaces bucket in Settings → Deploy → Backups first.')
+  if (!target) throw new JobError('Backups are not set up. Add the backup bucket in Settings → Deploy → Backups first.')
   const owner = env.DB2_USERNAME!
   await checkUserNameAgent(job, owner)
   await createRestoreCopy(clusterId, owner, database, job.log)

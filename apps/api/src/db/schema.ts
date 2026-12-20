@@ -342,7 +342,7 @@ export const serverTasks = pgTable('server_tasks', {
 export const backupStatus = pgEnum('backup_status', ['running', 'succeeded', 'failed'])
 
 /**
- * A database backup (pg_dump custom format) stored in the Spaces bucket from Settings → Deploy. Kept when its
+ * A database backup (pg_dump custom format) stored in the backup bucket from Settings → Deploy. Kept when its
  * deployment is deleted, so the codename and database name are copied in. A backup of a cluster database that no
  * client uses (made from the DB clusters page) has no codename.
  */

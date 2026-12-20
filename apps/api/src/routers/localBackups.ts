@@ -8,7 +8,7 @@ import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema} from '../db/index.ts'
 import {audit} from '../audit.ts'
 import {startJob} from '../deploy/jobs.ts'
-import {backupTarget, deleteObject, downloadUrl} from '../deploy/spaces.ts'
+import {backupTarget, deleteObject, downloadUrl} from '../deploy/bucket.ts'
 import {isConnected, runCommand} from '../agent/hub.ts'
 import {nightlyConfig} from '../deploy/nightly.ts'
 import {compareVersions} from '../agent/release.ts'
@@ -152,7 +152,7 @@ export const localBackupsRouter = router({
     const r = await startJob(
       {
         serverId: s.id,
-        deploymentId: null,
+        deploymentId: t.deploymentId ?? null,
         kind: 'backup',
         args: {localBackup: {pm2Name: t.pm2Name, database: t.database, reason: 'manual', keepDays: localKeepDays}},
         requestedBy: ctx.user.label,
@@ -173,7 +173,7 @@ export const localBackupsRouter = router({
     if (compareVersions(s.agentVersion ?? '0', LOCAL_BACKUP_AGENT_SINCE) < 0)
       throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Needs agent ${LOCAL_BACKUP_AGENT_SINCE} or later`})
     const r = await startJob(
-      {serverId: s.id, deploymentId: null, kind: 'backup', args: {}, requestedBy: ctx.user.label},
+      {serverId: s.id, deploymentId: b.localDatabaseId ? ((await loadTracked(b.localDatabaseId).catch(() => null))?.deploymentId ?? null) : null, kind: 'backup', args: {}, requestedBy: ctx.user.label},
       (job) => uploadLocalBackup(job, b.id),
     )
     await audit(ctx.user, 'localdb.upload', `server:${s.id}`, {database: b.databaseName, file: b.file, task: r.taskId}, ctx.ip)
@@ -192,7 +192,7 @@ export const localBackupsRouter = router({
       throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Restoring needs agent ${LOCAL_RESTORE_AGENT_SINCE} or later. Update it first.`})
     const {localKeepDays} = await nightlyConfig()
     const r = await startJob(
-      {serverId: s.id, deploymentId: null, kind: 'restore', args: {localDatabase: {action: 'restore', pm2Name: t.pm2Name, database: b.databaseName}}, requestedBy: ctx.user.label},
+      {serverId: s.id, deploymentId: t.deploymentId ?? null, kind: 'restore', args: {localDatabase: {action: 'restore', pm2Name: t.pm2Name, database: b.databaseName}}, requestedBy: ctx.user.label},
       (job) => restoreLocalBackup(job, b.id, ctx.user.label, localKeepDays),
     )
     await audit(ctx.user, 'localdb.restore', `server:${s.id}`, {database: b.databaseName, file: b.file, task: r.taskId}, ctx.ip)
