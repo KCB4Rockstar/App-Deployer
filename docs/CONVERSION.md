@@ -150,8 +150,8 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       Windows PC and the agent reaches it over the LAN (`AGENT_PUBLIC_URL=ws://192.168.0.20:4101/agent/ws`; Node is
       allowed on private networks in Windows Firewall). `install.sh` itself needs nothing for native Ubuntu
       (systemd, amd64/arm64, checksum-checked download).
-- [ ] Setup steps on a local Linux server: Docker, Caddy (local), updates and swap are in place and used. Still to try:
-      `postgres-local.sh`, with the first app that has a database (TTRL).
+- [x] Setup steps on a local Linux server: Docker, Caddy (local), updates and swap are in place and used; the
+      server's own Postgres (`postgres-local`) holds TTRL's database (2026-12-19).
 - [x] Deploy one real app (2026-12-18): NTac 1.0.1 as `ntac-test.fellaguy.in`, image pulled, health checked, routed by
       the local Caddy, published on the tunnel, Firebase config from the deployment's Environment. Still to try with
       an app that has a database (TTRL). Original item: image pulled, Caddy route, local Postgres database, tunnel hostname and DNS record on my
@@ -213,7 +213,7 @@ Local servers were mostly Windows + WSL at client sites (`setup/wsl-mirrored.sh`
       covers app deployments: the agent reads their DATABASE_URL, the components that use the database are the ones
       read and stopped, the deployment page shows its Backups card, and an update with migrations makes a local
       backup first without a bucket (a failed backup stops the update). Tried on TTRL: backup, restore, app healthy.
-- [ ] Off-site copies to R2 (the generic S3 target below): built, waits for an R2 bucket and key.
+- [ ] Off-site copies to R2 (the generic S3 target below): built, not wanted for now (see Decisions made, 2026-12-20).
 - [x] Heartbeat, metrics, logs and alerts show for it (checked 2026-12-19): agent heartbeat, memory/disk usage,
       per-deployment requests and errors from Caddy's log, container logs in the log window, the Errors card. Alerts
       work but are off (Settings → Alerts), so nothing is sent yet. Backup and restore tasks now name their
@@ -242,7 +242,7 @@ DO code: `providers/digitalocean.ts`, used from `routers/providers.ts`, `servers
       (any endpoint and region; none = AWS). A bucket saved before this reads as Spaces.
 - [x] `BackupSettings.vue`: R2 / Spaces / Other S3, with R2's account id filled in from the tunnels' Cloudflare
       account. Saving writes and removes a test object, as before.
-- [ ] Try it against a real R2 bucket: a backup's presigned multipart upload (the agent sends equal-size parts, as
+- [ ] (Not wanted for now, 2026-12-20.) Try it against a real R2 bucket: a backup's presigned multipart upload (the agent sends equal-size parts, as
       R2 requires), a download link, and a restore from it. Needs an R2 bucket and an R2 API token (Object Read &
       Write on that bucket).
 
@@ -327,6 +327,8 @@ listed VEC's shared values).
 - 2026-12-17: No tunnel takeover: none of my machines have hand-installed tunnels.
 - 2026-12-17: Names: package scope `@deployer/*`, agent `deployer-agent`, its frp unit `deployer-tunnel`, dashboard
   unit `app-deployer`, everything the agent puts on a server `deployer` (`/opt/deployer`, containers, network).
+- 2026-12-20: **Everything stays free.** No off-site backups for now (local dumps on the server only); no paid
+  Cloudflare, GitHub or other plans. The R2/S3 backup code stays, unused.
 - 2026-12-17: Node 24 is pinned for this repo in Volta (`package.json` → `volta`), which is ahead of nvm on PATH here.
   tRPC's offered agent skills are denied in `pnpm-workspace.yaml`.
 - 2026-12-18: Dev ports are web 5190, API 4100, agent 4101, and Vite uses `strictPort`. VEC Deploy (5173/4000/4001) and
