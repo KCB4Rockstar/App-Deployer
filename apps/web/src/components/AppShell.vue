@@ -120,6 +120,9 @@ async function signOut() {
             <LogOut class="size-4" />
           </button>
         </div>
+        <p v-if="me.data.value" class="tabular mt-1 text-[11px] text-fg-muted" title="This dashboard's version">
+          App Deployer {{ me.data.value.version ? `v${me.data.value.version}` : '(development)' }}
+        </p>
       </div>
     </aside>
     <div v-if="firstLoads > 0" class="fixed inset-x-0 top-0 z-[60] h-0.5 overflow-hidden" role="progressbar" aria-label="Loading">

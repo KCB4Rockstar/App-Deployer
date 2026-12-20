@@ -1,4 +1,5 @@
 import {desc, eq, sql} from 'drizzle-orm'
+import {env} from '../env.ts'
 import {z} from 'zod'
 import {router, protectedProcedure} from '../trpc.ts'
 import {db, schema, authSchema} from '../db/index.ts'
@@ -64,6 +65,8 @@ export const appRouter = router({
       name: ctx.user.name,
       twoFactorEnabled: !!ctx.user.twoFactorEnabled,
       passkeys,
+      /** The dashboard's own version (from its image); empty when run from a checkout. */
+      version: env.APP_VERSION,
     }
   }),
 
