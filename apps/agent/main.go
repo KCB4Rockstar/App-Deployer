@@ -219,6 +219,7 @@ func session(ctx context.Context, cfg config, log *slog.Logger) error {
 	if err := send(Hello{Type: "hello", Protocol: protocolVersion, AgentVersion: version, Facts: collectFacts(ctx)}); err != nil {
 		return err
 	}
+	resendAfterConnect(send)
 
 	sessCtx, cancelSess := context.WithCancel(ctx)
 	defer cancelSess()

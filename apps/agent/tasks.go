@@ -23,14 +23,10 @@ import (
 // Long-running commands (setup steps, self-update) run outside the connection, so a dropped WebSocket doesn't kill
 // an apt install halfway. Their output and result go to whichever connection is live at the time.
 
-// liveSend points at the current connection's send function, or nil while disconnected.
-var liveSend atomic.Pointer[func(any) error]
-
-func sendLive(v any) {
-	if f := liveSend.Load(); f != nil {
-		_ = (*f)(v)
-	}
-}
+// A task's output and result wait for a connection when there is none (sendqueue.go).
+func (CommandOutput) waitsForConnection() {}
+func (CommandResult) waitsForConnection() {}
+func (r CommandResult) resultID() string  { return r.ID }
 
 // busy allows one long-running command at a time.
 var busy atomic.Bool
@@ -119,7 +115,7 @@ func startDataTask(id string, log *slog.Logger, fn func(out io.Writer) (map[stri
 		if err == nil {
 			r.Data = data
 		}
-		sendLive(r)
+		sendTaskResult(r)
 		if onDone != nil {
 			onDone(err)
 		}

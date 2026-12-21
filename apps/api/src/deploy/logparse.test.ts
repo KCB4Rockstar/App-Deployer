@@ -62,3 +62,27 @@ test('repeats of one error share a fingerprint', () => {
   assert.equal(out.length, 2)
   assert.equal(out[0]!.fingerprint, out[1]!.fingerprint)
 })
+
+test('routine lines of structured and plain logs are not errors', () => {
+  const log = [
+    '{"level":"info","ts":1797865026.08,"msg":"using config from file","file":"/etc/caddy/Caddyfile"}',
+    '{"level":"warn","ts":1797865026.08,"logger":"http","msg":"HTTP/2 skipped because it requires TLS","addr":":3108"}',
+    '{"level":30,"time":1,"msg":"server listening"}',
+    '2026-12-20T05:20:38.042Z WARN [Better Auth]: User not found',
+    'INFO starting up',
+    '(node:1) [FSTDEP022] FastifyWarning: The router options for maxParamLength property access is deprecated.',
+    '{"level":"error","ts":1797865027.1,"logger":"http.handlers.reverse_proxy","msg":"aborting with incomplete response","error":"context canceled"}',
+    '{"level":50,"time":2,"msg":"payment failed","err":{"message":"card declined","stack":"Error: card declined"}}',
+  ].join('\n')
+  const out = parseErrorLog(log, 'pm2')
+  assert.deepEqual(
+    out.map((e) => e.title),
+    ['aborting with incomplete response: context canceled', 'payment failed: card declined'],
+  )
+  assert.match(out[0]!.detail, /reverse_proxy/)
+})
+
+test('a JSON line without a level is kept as it is', () => {
+  const out = parseErrorLog('{"oops":true,"why":"no level"}\n\nTypeError: WARN is not defined\n', 'pm2')
+  assert.equal(out.length, 2)
+})

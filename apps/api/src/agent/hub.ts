@@ -9,7 +9,7 @@ import {env} from '../env.ts'
 import Fastify, {type FastifyInstance} from 'fastify'
 import websocket from '@fastify/websocket'
 import type {WebSocket} from 'ws'
-import {eq, and, lt, notInArray, sql} from 'drizzle-orm'
+import {eq, and, lt, ne, notInArray, sql} from 'drizzle-orm'
 import {AgentMessage, PROTOCOL_VERSION, type CommandArgs, type CommandName, type ServerMessage} from '@deployer/shared'
 import {db, schema} from '../db/index.ts'
 import {hashToken} from '../crypto.ts'
@@ -261,11 +261,13 @@ export async function agentRoutes(app: FastifyInstance) {
               break
             }
             if (!UUID.test(msg.id)) break
-            // Not filtered on status: a setup that outlived a dropped connection reports its real outcome here.
+            // Not filtered on running: a setup that outlived a dropped connection reports its real outcome here. A result
+            // the task already has is skipped: agents (0.40.1+) send recent results again after reconnecting.
+            const status = msg.ok ? 'succeeded' : 'failed'
             const [done] = await db
               .update(schema.serverTasks)
-              .set({status: msg.ok ? 'succeeded' : 'failed', error: msg.error, finishedAt: now})
-              .where(and(eq(schema.serverTasks.id, msg.id), eq(schema.serverTasks.serverId, server.id)))
+              .set({status, error: msg.error, finishedAt: now})
+              .where(and(eq(schema.serverTasks.id, msg.id), eq(schema.serverTasks.serverId, server.id), ne(schema.serverTasks.status, status)))
               .returning()
             // A deploy of the dashboard itself, started by the dashboard this one replaced (see selfDeploy.ts).
             if (done) await finishSelfDeploy(done, msg.ok, msg.error ?? null)

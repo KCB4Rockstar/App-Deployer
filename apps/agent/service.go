@@ -191,8 +191,9 @@ func pointInternal(ctx context.Context, code, component, upstream string) (int, 
 		"automatic_https": map[string]any{"disable": true},
 		"routes": []any{map[string]any{
 			"handle": []map[string]any{{
-				"handler":   "reverse_proxy",
-				"upstreams": []map[string]string{{"dial": upstream}},
+				"handler":            "reverse_proxy",
+				"upstreams":          []map[string]string{{"dial": upstream}},
+				"stream_close_delay": streamCloseDelay,
 			}},
 		}},
 	}

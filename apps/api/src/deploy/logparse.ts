@@ -12,7 +12,35 @@ const PM2_DATE = /^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?: ?(?:Z|[+-]\d\
 /** docker logs --timestamps prefix. */
 const DOCKER_TS = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) /
 const FILE_LINE = /^(?:\/|[A-Za-z]:\\|file:\/\/).*:\d+$/
-const NOISE = /DeprecationWarning|ExperimentalWarning|MaxListenersExceededWarning|^\(Use `node --trace-/
+const NOISE = /DeprecationWarning|ExperimentalWarning|MaxListenersExceededWarning|^\(Use `node --trace-|^\(node:\d+\) (?:\[\w+\] )?\w*Warning:/
+/** A plain-text log line that says it's routine: "INFO …", "2026-12-20T05:20:38Z WARN [Better Auth]: …". */
+const QUIET_TEXT = /^(?:[\d:./TZ+-]+\s+){0,2}\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING)\]?(?:\s|:)/
+
+/**
+ * A structured (JSON) log line, as Caddy, pino, zap or bunyan write them: whether its level says it's routine
+ * (debug, info, warn; pino's numbers below 50), and its message. Servers such as Caddy log everything to stderr, so
+ * the level, not the stream, says what's an error. Null when the line isn't one.
+ */
+export function structuredLine(text: string): {quiet: boolean; message: string} | null {
+  const t = text.trim()
+  if (!t.startsWith('{') || !t.endsWith('}')) return null
+  let o: Record<string, unknown>
+  try {
+    o = JSON.parse(t)
+  } catch {
+    return null
+  }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null
+  const level = o.level ?? o.lvl ?? o.severity ?? o.log_level
+  let quiet = false
+  if (typeof level === 'number') quiet = level < 50
+  else if (typeof level === 'string') quiet = /^(trace|debug|info|notice|warn|warning)$/i.test(level)
+  else return null
+  const msg = [o.msg, o.message].find((m) => typeof m === 'string') as string | undefined
+  const err = typeof o.error === 'string' ? o.error : typeof o.err === 'string' ? o.err : (o.err as {message?: unknown} | undefined)?.message
+  const message = [msg, typeof err === 'string' ? err : undefined].filter(Boolean).join(': ') || t
+  return {quiet, message}
+}
 
 type Line = {text: string; at: Date | null}
 
@@ -109,13 +137,18 @@ export function parseErrorLog(text: string, timestamps: 'docker' | 'pm2'): Parse
       }
       continue
     }
-    if (!meaningful(first) || NOISE.test(first)) {
+    if (!meaningful(first) || NOISE.test(first) || QUIET_TEXT.test(first)) {
+      lead = []
+      continue
+    }
+    const structured = structuredLine(first)
+    if (structured?.quiet) {
       lead = []
       continue
     }
     const all = [...lead, ...b]
     lead = []
-    const title = first.trim().slice(0, 300)
+    const title = (structured?.message ?? first).trim().slice(0, 300)
     let detail = all.map((l) => l.text).join('\n')
     if (detail.length > MAX_DETAIL) detail = detail.slice(0, MAX_DETAIL) + '\n…'
     const kind = classify(title, detail)

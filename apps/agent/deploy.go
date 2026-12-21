@@ -274,6 +274,10 @@ type caddyRoute struct {
 	Terminal bool             `json:"terminal"`
 }
 
+// streamCloseDelay keeps WebSockets through Caddy open when its config changes. By default Caddy closes them at every
+// change, which cut the agents' own connection to a dashboard behind this Caddy whenever a deploy routed a hostname.
+const streamCloseDelay = "1h"
+
 // pointRoute makes the component's route send its hostnames to the given container, adding the route if needed.
 func pointRoute(ctx context.Context, code, component string, hostnames []string, upstream string) error {
 	id := routeID(code, component)
@@ -281,8 +285,9 @@ func pointRoute(ctx context.Context, code, component string, hostnames []string,
 		ID:    id,
 		Match: []map[string]any{{"host": hostnames}},
 		Handle: []map[string]any{{
-			"handler":   "reverse_proxy",
-			"upstreams": []map[string]string{{"dial": upstream}},
+			"handler":            "reverse_proxy",
+			"upstreams":          []map[string]string{{"dial": upstream}},
+			"stream_close_delay": streamCloseDelay,
 		}},
 		Terminal: true,
 	}
