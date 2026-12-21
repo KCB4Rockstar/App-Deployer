@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import {useQuery} from '@tanstack/vue-query'
-import {FileDown, Plus, Settings2} from 'lucide-vue-next'
+import {ArrowUpCircle, FileDown, Plus, Settings2} from 'lucide-vue-next'
 import {downloadAppGuide} from '@/lib/appGuide'
 import {trpc, errorMessage} from '@/lib/trpc'
 import PageHeader from '@/components/PageHeader.vue'
@@ -12,6 +12,7 @@ import Empty from '@/components/ui/Empty.vue'
 import SearchBox from '@/components/SearchBox.vue'
 import {matches, useSearchParam} from '@/lib/search'
 import NewAppDeployment from '@/components/NewAppDeployment.vue'
+import {useComponentVersions} from '@/lib/versions'
 
 // The apps (made deployable from GitHub in Settings → Apps) and where each is deployed.
 const apps = useQuery({queryKey: ['components.apps'], queryFn: () => trpc.components.apps.query()})
@@ -23,14 +24,26 @@ const statusTone = (s: string) => (s === 'healthy' ? 'ok' : s === 'failed' ? 'ba
 const matchesDeployment = (d: Deployment) =>
   matches(search.value, d.displayName, d.codename, d.appName, d.serverName, d.status, d.databaseName, ...d.components.flatMap((c) => [c.name, ...c.hostnames]))
 
+// The newest release of every component that builds an image (GHCR, newest first), to show what's behind.
+const versions = useComponentVersions(() => (apps.data.value ?? []).flatMap((a) => a.components.filter((k) => k.image).map((k) => k.key)))
+const latestOf = (key: string) => versions.data.value?.[key]?.versions[0] ?? null
+/** A running component with a newer release: its newest version, else null. */
+const newerFor = (k: {key: string; version: string | null}) => {
+  const latest = latestOf(k.key)
+  return k.version && latest && latest !== k.version ? latest : null
+}
+const behind = (d: Deployment) => d.components.some((k) => newerFor(k))
+const outdated = computed(() => (deployments.data.value ?? []).filter(behind))
+const onlyOutdated = ref(false)
+
 const cards = computed(() =>
   (apps.data.value ?? [])
     .map((a) => {
       const all = (deployments.data.value ?? []).filter((d) => d.appKey === a.key)
-      const shown = all.filter(matchesDeployment)
+      const shown = all.filter((d) => matchesDeployment(d) && (!onlyOutdated.value || behind(d)))
       return {app: a, all, shown, hit: !search.value || shown.length > 0 || matches(search.value, a.name, a.key)}
     })
-    .filter((c) => c.hit),
+    .filter((c) => c.hit && (!onlyOutdated.value || c.shown.length > 0)),
 )
 
 /** Where a deployment's database is: its server's own Postgres. */
@@ -54,7 +67,21 @@ function deploy(appId?: string) {
     <Button @click="deploy()"><Plus class="size-4" />Deploy</Button>
   </PageHeader>
   <NewAppDeployment v-model:open="deployOpen" :app-id="deployApp" />
-  <div class="mb-4"><SearchBox v-model="search" placeholder="Search apps, deployments, hostnames, servers" /></div>
+  <div class="mb-4 flex flex-wrap items-center gap-3">
+    <div class="min-w-64 flex-1"><SearchBox v-model="search" placeholder="Search apps, deployments, hostnames, servers" /></div>
+    <p v-if="versions.isLoading.value" class="text-sm text-fg-muted">Checking for newer releases…</p>
+    <button
+      v-else-if="outdated.length"
+      type="button"
+      class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm"
+      :class="onlyOutdated ? 'border-warn bg-warn/15 text-warn' : 'border-border text-warn hover:bg-muted'"
+      :title="onlyOutdated ? 'Show every deployment' : 'Show only the deployments with a newer release'"
+      @click="onlyOutdated = !onlyOutdated"
+    >
+      <ArrowUpCircle class="size-4" />{{ outdated.length }} out of date{{ onlyOutdated ? ' · show all' : '' }}
+    </button>
+    <p v-else-if="versions.data.value && deployments.data.value?.length" class="text-sm text-ok">Everything is on its newest release.</p>
+  </div>
 
   <p v-if="apps.error.value || deployments.error.value" class="text-sm text-bad">{{ errorMessage(apps.error.value ?? deployments.error.value) }}</p>
   <Empty
@@ -73,7 +100,14 @@ function deploy(appId?: string) {
       </template>
       <p class="border-b border-border px-4 py-2 text-xs text-fg-muted">
         <template v-if="c.app.components.length">
-          <span v-for="k in c.app.components" :key="k.key" class="mr-3">{{ k.name }} <span class="font-mono">{{ k.image ?? 'no image' }}</span></span>
+          <span v-for="k in c.app.components" :key="k.key" class="mr-3">
+            {{ k.name }} <span class="font-mono">{{ k.image ?? 'no image' }}</span>
+            <template v-if="k.image">
+              · newest
+              <span v-if="versions.data.value?.[k.key]?.error" class="text-bad" :title="versions.data.value[k.key]!.error!">can't tell</span>
+              <span v-else class="font-mono">{{ latestOf(k.key) ?? (versions.isLoading.value ? '…' : 'none yet') }}</span>
+            </template>
+          </span>
         </template>
         <template v-else>No components: its deployer.json lists them (Settings → Apps → Update from GitHub).</template>
       </p>
@@ -105,7 +139,16 @@ function deploy(appId?: string) {
             </td>
             <td class="px-4 py-2.5"><Badge :tone="statusTone(d.status)">{{ d.status }}</Badge></td>
             <td class="px-4 py-2.5 text-xs">
-              <span v-for="k in d.components" :key="k.key" class="mr-3">{{ k.name }} <span class="font-mono text-fg-muted">{{ k.version ?? '—' }}</span></span>
+              <span v-for="k in d.components" :key="k.key" class="mr-3">
+                {{ k.name }} <span class="font-mono text-fg-muted">{{ k.version ?? '—' }}</span>
+                <RouterLink
+                  v-if="newerFor(k)"
+                  :to="{name: 'deployment', params: {codename: d.codename}, query: {app: d.appKey}}"
+                  class="ml-1 font-mono text-warn hover:underline"
+                  :title="`${newerFor(k)} is out: update from the deployment's page (Update to latest)`"
+                  >→ {{ newerFor(k) }}</RouterLink
+                >
+              </span>
             </td>
             <td class="px-4 py-2.5 text-xs">
               <RouterLink v-if="d.serverId" :to="{name: 'server', params: {id: d.serverId}}" class="hover:underline">{{ d.serverName }}</RouterLink>
