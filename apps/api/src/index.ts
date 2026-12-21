@@ -23,7 +23,7 @@ await failOrphanedJobs()
 
 // maxParamLength: batched tRPC calls put every procedure name in one path segment ("a.list,b.versions,…"). Past
 // Fastify's default of 100 characters the route doesn't match, and the page gets a plain 404 it can't read.
-const app = Fastify({logger: {level: 'info'}, trustProxy: true, maxParamLength: 5000})
+const app = Fastify({logger: {level: 'info'}, trustProxy: true, routerOptions: {maxParamLength: 5000}})
 await app.register(cors, {origin: [env.WEB_ORIGIN, ...env.EXTRA_ORIGINS], credentials: true})
 
 app.get('/healthz', async () => {
