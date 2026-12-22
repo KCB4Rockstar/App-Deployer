@@ -425,6 +425,9 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
+	case "pruneImages":
+		// A task: never alongside a deploy, which pulls its image before making its container.
+		startTask(m.ID, log, func(out io.Writer) error { return pruneImages(ctx, out) }, func(error) { sendLive(collectInventory(ctx)) })
 	case "applyTunnel":
 		if m.Args.ApplyTunnel == nil {
 			sendLive(result(m.ID, errors.New("applyTunnel without its arguments")))

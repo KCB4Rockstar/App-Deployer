@@ -3,7 +3,7 @@
 // filesystem to find its biggest folders (browsable, folder by folder) and its biggest files. Only reads.
 import {computed, ref, watch} from 'vue'
 import {useMutation, useQuery} from '@tanstack/vue-query'
-import {RefreshCw, Search, ChevronRight, Folder} from 'lucide-vue-next'
+import {RefreshCw, Search, ChevronRight, Folder, Trash2} from 'lucide-vue-next'
 import type {DiskNode} from '@deployer/shared'
 import {trpc, errorMessage} from '@/lib/trpc'
 import {ago, bytes, dateTime} from '@/lib/format'
@@ -16,8 +16,11 @@ const props = defineProps<{serverId: string}>()
 const q = useQuery({
   queryKey: computed(() => ['servers.disk', props.serverId]),
   queryFn: () => trpc.servers.disk.query({id: props.serverId}),
-  // While a scan runs, look for its answer every few seconds.
-  refetchInterval: (query) => (query.state.data?.disk?.scan?.running ? 4_000 : 120_000),
+  // While a scan or an image removal runs, look for its answer every few seconds.
+  refetchInterval: (query) => {
+    const d = query.state.data?.disk
+    return d?.scan?.running || d?.prune?.status === 'running' ? 4_000 : 120_000
+  },
 })
 const disk = computed(() => q.data.value?.disk ?? null)
 const scanState = computed(() => disk.value?.scan ?? null)
@@ -27,6 +30,26 @@ const start = useMutation({
   mutationFn: (path: string) => trpc.servers.scanDisk.mutate({id: props.serverId, path}),
   onSuccess: () => q.refetch(),
 })
+
+// Images no container uses, and removing them (a task on the server).
+const showImages = ref(false)
+const unused = computed(() => disk.value?.unused.images ?? [])
+const imagesRow = computed(() => disk.value?.docker?.find((d) => d.Type === 'Images') ?? null)
+const pruning = computed(() => disk.value?.prune?.status === 'running')
+const prune = useMutation({
+  mutationFn: () => trpc.servers.pruneImages.mutate({id: props.serverId}),
+  onSuccess: () => q.refetch(),
+})
+function askPrune() {
+  const n = unused.value.length
+  if (
+    confirm(
+      `Remove ${n} image${n === 1 ? '' : 's'} that no container uses? Each deployment's current image and the one it can go back to stay. A removed image is downloaded again if it's ever deployed.`,
+    )
+  )
+    prune.mutate()
+}
+const imageName = (i: {id: string; tags: string[]}) => i.tags[0] ?? `untagged ${i.id.replace(/^sha256:/, '').slice(0, 12)}`
 
 // The folder being looked at: names from the scan's root down.
 const trail = ref<string[]>([])
@@ -142,7 +165,53 @@ const fsPct = (used: number, size: number) => (size ? Math.round((used / size) *
             </tbody>
           </table>
         </div>
-        <p v-else-if="disk.dockerError" class="border-b border-border px-4 py-2 text-xs text-fg-muted">Docker: {{ disk.dockerError }}</p>
+        <div v-if="disk.docker?.length || unused.length" class="border-b border-border px-4 py-3 text-sm">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="min-w-0 flex-1">
+              <p>
+                <span class="font-medium">{{ unused.length }} unused image{{ unused.length === 1 ? '' : 's' }}</span>
+                <span v-if="imagesRow" class="text-fg-muted"> · {{ imagesRow.Reclaimable }} can be freed</span>
+              </p>
+              <p class="text-xs text-fg-muted">
+                Images no container uses, running or stopped. Each deployment keeps its current image and the previous release's, for going back.
+              </p>
+            </div>
+            <Button
+              v-if="disk.canPrune"
+              size="sm"
+              variant="secondary"
+              :disabled="!unused.length || pruning"
+              :loading="prune.isPending.value || pruning"
+              @click="askPrune"
+            >
+              <Trash2 class="size-3.5" /> Remove unused images
+            </Button>
+            <span v-else class="text-xs text-fg-muted">Removing them needs agent {{ disk.pruneSince }}.</span>
+          </div>
+          <p v-if="prune.error.value" class="mt-2 text-xs text-bad">{{ errorMessage(prune.error.value) }}</p>
+          <p v-if="disk.prune" class="mt-2 text-xs" :class="disk.prune.status === 'failed' ? 'text-bad' : 'text-fg-muted'">
+            <template v-if="disk.prune.status === 'running'">Removing images, started {{ ago(disk.prune.createdAt) }}…</template>
+            <template v-else-if="disk.prune.status === 'failed'">Removing images failed {{ ago(disk.prune.finishedAt) }}: {{ disk.prune.error }}</template>
+            <template v-else>
+              Last removal {{ ago(disk.prune.finishedAt) }}: {{ disk.prune.removed }} image{{ disk.prune.removed === 1 ? '' : 's' }}, {{ disk.prune.reclaimed ?? '0B' }} freed.
+            </template>
+          </p>
+          <p v-if="disk.unused.error" class="mt-2 text-xs text-bad">Couldn't list the images: {{ disk.unused.error }}</p>
+          <template v-if="unused.length">
+            <button class="mt-2 text-xs text-fg-muted hover:underline" @click="showImages = !showImages">
+              {{ showImages ? 'Hide them' : 'Show them' }}
+            </button>
+            <ul v-if="showImages" class="mt-1 space-y-1">
+              <li v-for="i in unused" :key="i.id" class="flex items-baseline gap-3 text-xs">
+                <span class="tabular w-16 shrink-0 text-right font-medium">{{ bytes(i.sizeBytes) }}</span>
+                <span class="min-w-0 flex-1 truncate font-mono" :title="i.tags.join(', ') || i.id">{{ imageName(i) }}</span>
+                <span class="shrink-0 text-fg-muted">built {{ ago(i.created) }}</span>
+              </li>
+            </ul>
+            <p v-if="showImages && unused.length > 1" class="mt-1 text-xs text-fg-muted">Images share layers, so these sizes add up to more than removing them frees.</p>
+          </template>
+        </div>
+        <p v-if="disk.dockerError" class="border-b border-border px-4 py-2 text-xs text-fg-muted">Docker: {{ disk.dockerError }}</p>
 
         <p v-if="start.error.value" class="px-4 py-3 text-sm text-bad">{{ errorMessage(start.error.value) }}</p>
         <div v-if="scanState?.running" class="px-4 py-3 text-sm text-fg-muted">

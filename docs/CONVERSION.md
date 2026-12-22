@@ -327,7 +327,10 @@ listed VEC's shared values).
       (and inodes when over half used), `docker system df`, and "Find what's big": a background scan of one
       filesystem (up to 4 minutes, never into another filesystem) that returns its big folders as a browsable tree
       and its 40 biggest files. The last scan is kept in the API's memory per server, not in the database. Only
-      reads; cleaning up (pruning Docker, trimming the journal) is still done by hand.
+      reads. Trimming the journal and `apt clean` are still done by hand.
+- [x] "Remove unused images" on the Disk card (2026-12-22, agent 0.42.0 `pruneImages`, a task): lists the images
+      no container uses (from `listImages`) with Docker's reclaimable figure, and removes them with
+      `docker image prune --all`. Rollback is safe: the previous release's stopped container keeps its image.
 
 ### Bringing up the dashboard (do alongside 1–4)
 - [x] New Postgres database, new `.env` (new `MASTER_KEY`, `BETTER_AUTH_SECRET`), `pnpm db:migrate`, create my user

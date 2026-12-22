@@ -5,7 +5,7 @@ import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {serverClients} from '../deploy/usage.ts'
 import {POSTGRES_AGENT_SINCE, postgresBlocker, readServerPostgres} from '../deploy/serverPostgres.ts'
-import {DISK_AGENT_SINCE, diskBlocker, readServerDisk, startDiskScan} from '../deploy/serverDisk.ts'
+import {DISK_AGENT_SINCE, PRUNE_AGENT_SINCE, diskBlocker, readServerDisk, startDiskScan} from '../deploy/serverDisk.ts'
 import {db, schema} from '../db/index.ts'
 import {hashToken, newAgentToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
@@ -273,6 +273,20 @@ export const serversRouter = router({
     } catch (e) {
       throw new TRPCError({code: 'CONFLICT', message: (e as Error).message})
     }
+  }),
+
+  /**
+   * Removes the Docker images no container uses (running or stopped) as a task, so it never runs beside a deploy.
+   * Each deployment's current image and its previous release's (kept, stopped, for going back) stay.
+   */
+  pruneImages: protectedProcedure.input(z.object({id: z.string().uuid()})).mutation(async ({ctx, input}) => {
+    const [s] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.id))
+    if (!s) throw new TRPCError({code: 'NOT_FOUND'})
+    if (compareVersions(s.agentVersion ?? '0', PRUNE_AGENT_SINCE) < 0)
+      throw new TRPCError({code: 'PRECONDITION_FAILED', message: `Removing images needs agent ${PRUNE_AGENT_SINCE} or later on ${s.name}.`})
+    const {taskId} = await startAgentTask({serverId: s.id, kind: 'pruneImages', command: 'pruneImages', args: {}, requestedBy: ctx.user.label})
+    await audit(ctx.user, 'server.prune_images', `server:${s.id}`, {task: taskId}, ctx.ip)
+    return {taskId}
   }),
 
   runSetup: protectedProcedure

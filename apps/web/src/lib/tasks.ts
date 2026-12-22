@@ -14,6 +14,7 @@ const KIND_LABELS: Record<string, string> = {
   migration: 'Migration',
   move: 'Move to another server',
   provision: 'New deployment',
+  pruneImages: 'Remove unused images',
   removeDeployment: 'Remove deployment',
   reportSync: 'Sync reports',
   restore: 'Restore',

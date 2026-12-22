@@ -822,7 +822,8 @@
               "moveDatabase",
               "deleteLocalDump",
               "readPostgres",
-              "readDiskUsage"
+              "readDiskUsage",
+              "pruneImages"
             ]
           },
           "args": {

@@ -266,6 +266,7 @@ export const CommandName = z.enum([
   'deleteLocalDump',
   'readPostgres',
   'readDiskUsage',
+  'pruneImages',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -442,6 +443,11 @@ export const DockerImage = z.object({
   containers: z.array(z.object({name: z.string(), state: z.string()})),
 })
 export type DockerImage = z.infer<typeof DockerImage>
+
+/**
+ * pruneImages (agents from 0.42.0): a task that removes the Docker images no container uses (running or stopped). No
+ * arguments. Its output is Docker's own, ending with "Total reclaimed space".
+ */
 
 /**
  * readRequestStats (agents from 0.9.0): per-minute request counts per hostname from Caddy's and nginx's access logs

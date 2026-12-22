@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -122,4 +123,15 @@ func unique(xs []string) []string {
 		}
 	}
 	return out
+}
+
+// pruneImages (agents from 0.42.0): removes the Docker images no container uses, running or stopped, so each
+// deployment's current image and the previous release's (kept, stopped, for going back) stay. It runs as a task, so it
+// never overlaps a deploy (which pulls its image before making its container). Docker's own output is the task's
+// output; its last line is "Total reclaimed space".
+func pruneImages(ctx context.Context, out io.Writer) error {
+	fmt.Fprintln(out, "Removing Docker images that no container uses (running or stopped)...")
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	return docker(ctx, out, "image", "prune", "--all", "--force")
 }
