@@ -323,6 +323,11 @@ listed VEC's shared values).
       come from each server's Postgres. Old bucket backups stay listed on Backups (download, delete).
 - [x] The app guide downloads from Settings → Apps and the Apps page (built into the web app). CLAUDE.md: update it
       whenever apps would need to change.
+- [x] Disk card on the server page (2026-12-21, agent 0.41.0 `readDiskUsage`): each disk's size, used and free
+      (and inodes when over half used), `docker system df`, and "Find what's big": a background scan of one
+      filesystem (up to 4 minutes, never into another filesystem) that returns its big folders as a browsable tree
+      and its 40 biggest files. The last scan is kept in the API's memory per server, not in the database. Only
+      reads; cleaning up (pruning Docker, trimming the journal) is still done by hand.
 
 ### Bringing up the dashboard (do alongside 1–4)
 - [x] New Postgres database, new `.env` (new `MASTER_KEY`, `BETTER_AUTH_SECRET`), `pnpm db:migrate`, create my user

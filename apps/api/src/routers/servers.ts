@@ -5,6 +5,7 @@ import {TRPCError} from '@trpc/server'
 import {router, protectedProcedure} from '../trpc.ts'
 import {serverClients} from '../deploy/usage.ts'
 import {POSTGRES_AGENT_SINCE, postgresBlocker, readServerPostgres} from '../deploy/serverPostgres.ts'
+import {DISK_AGENT_SINCE, diskBlocker, readServerDisk, startDiskScan} from '../deploy/serverDisk.ts'
 import {db, schema} from '../db/index.ts'
 import {hashToken, newAgentToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
@@ -241,6 +242,36 @@ export const serversRouter = router({
           return {...d, deployment: o ? {codename: o.codename, app: o.appName} : null, backups: b?.n ?? 0, lastBackup: b?.last ?? null}
         }),
       },
+    }
+  }),
+
+  /**
+   * The server's disks, read now through its agent: each filesystem's size, used and free, what Docker takes, and the
+   * last scan of a filesystem (its biggest folders and files), or the one running now. Read-only.
+   */
+  disk: protectedProcedure.input(z.object({id: z.string().uuid()})).query(async ({input}) => {
+    const [s] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.id))
+    if (!s) throw new TRPCError({code: 'NOT_FOUND'})
+    const blocked = diskBlocker(s)
+    if (blocked) return {blocked, since: DISK_AGENT_SINCE, error: null, disk: null}
+    try {
+      return {blocked: null, since: DISK_AGENT_SINCE, error: null, disk: await readServerDisk(s)}
+    } catch (e) {
+      return {blocked: null, since: DISK_AGENT_SINCE, error: (e as Error).message, disk: null}
+    }
+  }),
+
+  /** Starts a scan of one of the server's filesystems (only reads; up to 4 minutes). `disk` shows it when done. */
+  scanDisk: protectedProcedure.input(z.object({id: z.string().uuid(), path: z.string().min(1).max(4096)})).mutation(async ({input}) => {
+    const [s] = await db.select().from(schema.servers).where(eq(schema.servers.id, input.id))
+    if (!s) throw new TRPCError({code: 'NOT_FOUND'})
+    const blocked = diskBlocker(s)
+    if (blocked) throw new TRPCError({code: 'PRECONDITION_FAILED', message: blocked})
+    try {
+      const st = startDiskScan(s, input.path)
+      return {path: st.path, startedAt: st.startedAt}
+    } catch (e) {
+      throw new TRPCError({code: 'CONFLICT', message: (e as Error).message})
     }
   }),
 

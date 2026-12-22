@@ -265,6 +265,7 @@ export const CommandName = z.enum([
   'moveDatabase',
   'deleteLocalDump',
   'readPostgres',
+  'readDiskUsage',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -678,6 +679,57 @@ export type PostgresInfo = z.infer<typeof PostgresInfo>
 export const PostgresStatement = z.object({id: z.string(), database: z.string(), calls: z.number(), totalMs: z.number(), query: z.string()})
 export type PostgresStatement = z.infer<typeof PostgresStatement>
 
+/**
+ * readDiskUsage (agents from 0.41.0): how full the machine's disks are and what takes the space. Only reads. Answers
+ * `filesystems` (DiskFilesystem[] as JSON), `docker` (`docker system df` rows as JSON) or `dockerError`, and, given a
+ * filesystem's mount point in `path`, `scan` (DiskScan as JSON): that filesystem walked (never into another one),
+ * as a tree of its big folders plus its biggest files. A scan takes up to 4 minutes and only one runs at a time.
+ */
+export const ReadDiskUsage = z.object({path: z.string().max(4096).optional()})
+
+export const DiskFilesystem = z.object({
+  mount: z.string(),
+  device: z.string(),
+  type: z.string(),
+  size: z.number(),
+  used: z.number(),
+  free: z.number(),
+  inodes: z.number(),
+  inodesUsed: z.number(),
+})
+export type DiskFilesystem = z.infer<typeof DiskFilesystem>
+
+/** A folder: `s` its size, `f` files under it, `h` what sits directly in it, `o`/`on` the smaller folders folded in. */
+export type DiskNode = {n: string; s: number; f: number; h?: number; o?: number; on?: number; k?: DiskNode[]}
+export const DiskNode: z.ZodType<DiskNode> = z.lazy(() =>
+  z.object({
+    n: z.string(),
+    s: z.number(),
+    f: z.number(),
+    h: z.number().optional(),
+    o: z.number().optional(),
+    on: z.number().optional(),
+    k: z.array(DiskNode).optional(),
+  }),
+)
+
+export const DiskScan = z.object({
+  path: z.string(),
+  tree: DiskNode,
+  biggest: z.array(z.object({path: z.string(), size: z.number(), modified: z.number()})).nullable(),
+  ms: z.number(),
+  /** Folders or files it wasn't allowed to read. */
+  unread: z.number(),
+  /** Other filesystems mounted inside it, left out. */
+  mounts: z.array(z.string()).nullable(),
+  /** It ran out of time: the figures are what it read so far. */
+  stopped: z.boolean(),
+  scannedAt: z.string(),
+})
+export type DiskScan = z.infer<typeof DiskScan>
+
+export const DockerDiskRow = z.object({Type: z.string(), TotalCount: z.coerce.string(), Active: z.coerce.string(), Size: z.string(), Reclaimable: z.string()})
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -720,6 +772,7 @@ export const CommandArgs = z.object({
   readTableSizes: ReadTableSizes.optional(),
   deleteLocalDump: DeleteLocalDump.optional(),
   readPostgres: ReadPostgres.optional(),
+  readDiskUsage: ReadDiskUsage.optional(),
   /**
    * setLocalName (agents from 0.19.0): renames the machine if the name differs and makes sure avahi answers
    * <name>.local on its network (installs it if needed, lets mDNS through ufw). Not on WSL: Windows' name counts there.

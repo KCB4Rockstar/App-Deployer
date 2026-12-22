@@ -821,7 +821,8 @@
               "setLocalName",
               "moveDatabase",
               "deleteLocalDump",
-              "readPostgres"
+              "readPostgres",
+              "readDiskUsage"
             ]
           },
           "args": {
@@ -1763,6 +1764,16 @@
                   "port",
                   "slowMs"
                 ],
+                "additionalProperties": false
+              },
+              "readDiskUsage": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                },
                 "additionalProperties": false
               },
               "setLocalName": {

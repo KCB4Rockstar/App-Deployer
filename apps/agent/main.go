@@ -387,6 +387,19 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
+	case "readDiskUsage":
+		// Reads only. A scan can take minutes on a big disk, but it doesn't take the task slot: one scan at a time,
+		// and it never blocks a deploy.
+		go func() {
+			var spec diskUsageSpec
+			if m.Args.ReadDiskUsage != nil {
+				spec = *m.Args.ReadDiskUsage
+			}
+			data, err := readDiskUsage(ctx, spec)
+			r := result(m.ID, err)
+			r.Data = data
+			sendLive(r)
+		}()
 	case "setControlUrls":
 		go func() {
 			r := result(m.ID, setControlURLs(cfg.Token, m.Args.ControlURLs))
