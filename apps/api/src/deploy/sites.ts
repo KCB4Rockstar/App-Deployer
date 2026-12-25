@@ -1,4 +1,4 @@
-// Uploaded static sites (agent 0.43.0): a zip from the browser, served by Caddy on a server from disk under one
+// Uploaded static sites (agent 0.43.1): a zip from the browser, served by Caddy on a server from disk under one
 // hostname (<name>.<zone>, or the zone itself). A deploy unpacks a new release on the server (r1, r2, …); going back
 // points the route at the release before, still there. Hostnames go through the same checks as deployments'
 // (deploy/hostnames.ts) and are published the same way: a local server's Cloudflare Tunnel, or an A record for a
@@ -13,7 +13,8 @@ import {baseZone, dnsJobError, ensureDns} from './deployments.ts'
 import {applyCloudflareTunnel, cloudflareBaseZone} from './cftunnel.ts'
 import {agentDownload, dropUpload, finishedUpload} from './siteUploads.ts'
 
-export const SITES_AGENT_SINCE = '0.43.0'
+/** 0.43.0 wanted the zip's whole URL and refused it when it reached the dashboard another way. */
+export const SITES_AGENT_SINCE = '0.43.1'
 
 type Server = typeof schema.servers.$inferSelect
 export type Site = typeof schema.sites.$inferSelect

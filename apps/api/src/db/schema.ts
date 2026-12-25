@@ -201,7 +201,7 @@ export const deployments = pgTable(
 )
 
 /**
- * A static site uploaded as a zip (agent 0.43.0): Caddy on its server serves it from disk under its hostname, no
+ * A static site uploaded as a zip (agent 0.43.1): Caddy on its server serves it from disk under its hostname, no
  * container. Its releases (r1, r2, …) are on the server; the last two are kept there, the zip isn't kept here.
  */
 export const sites = pgTable(

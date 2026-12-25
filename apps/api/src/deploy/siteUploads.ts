@@ -11,7 +11,6 @@ import type {FastifyInstance, FastifyRequest} from 'fastify'
 import {fromNodeHeaders} from 'better-auth/node'
 import {z} from 'zod'
 import {auth} from '../auth.ts'
-import {env} from '../env.ts'
 import {analyzeSite, zipEntries, zipText, type SiteAnalysis} from './siteZip.ts'
 
 export const SITE_CHUNK = 16 * 1024 * 1024
@@ -54,12 +53,14 @@ export function finishedUpload(id: string, userId: string) {
   return u
 }
 
-/** A download address for the agent, good until the upload is dropped. */
+/**
+ * Where the agent downloads it, good until the upload is dropped: a path, which the agent fetches from the address it's
+ * connected to this dashboard through (agents reach it in different ways, a local address or the public one).
+ */
 export function agentDownload(u: Upload) {
   const token = randomBytes(32).toString('hex')
   u.tokenHash = sha(token)
-  const base = env.AGENT_PUBLIC_URL.replace(/^ws/, 'http').replace(/\/agent\/ws$/, '')
-  return {url: `${base}/agent/site-zip/${u.id}/${token}`, sha256: u.sha256!, size: u.size}
+  return {url: `/agent/site-zip/${u.id}/${token}`, sha256: u.sha256!, size: u.size}
 }
 
 export async function dropUpload(id: string) {

@@ -35,7 +35,7 @@ var (
 type deploySiteSpec struct {
 	Code    string `json:"code"`
 	Release string `json:"release"`
-	// The zip, from the control plane. Empty: the release is already on the machine.
+	// The zip's path on the control plane (/agent/site-zip/...). Empty: the release is already on the machine.
 	URL    string `json:"url"`
 	Sha256 string `json:"sha256"`
 	Size   int64  `json:"size"`
@@ -78,8 +78,9 @@ func (s deploySiteSpec) validate(controlURL string) error {
 		}
 	}
 	if s.URL != "" {
-		base := "http" + strings.TrimPrefix(strings.TrimSuffix(controlURL, "/agent/ws"), "ws")
-		if !strings.HasPrefix(s.URL, base+"/agent/site-zip/") {
+		// Only a path on the control plane: it's fetched from the address this agent is connected through (from
+		// 0.43.1; 0.43.0 wanted a whole URL, which failed when the agent reaches the dashboard another way).
+		if !strings.HasPrefix(s.URL, "/agent/site-zip/") || strings.ContainsAny(s.URL, "?#\\") || strings.Contains(s.URL, "..") {
 			return errors.New("a site's zip only comes from this agent's own control plane")
 		}
 		if len(s.Sha256) != 64 || s.Size <= 0 || s.Size > siteMaxZip {
@@ -104,6 +105,7 @@ func deploySite(ctx context.Context, controlURL string, s deploySiteSpec, out io
 		return err
 	}
 	if s.URL != "" {
+		s.URL = "http" + strings.TrimPrefix(strings.TrimSuffix(controlURL, "/agent/ws"), "ws") + s.URL
 		if err := fetchSite(ctx, s, base, dir, out); err != nil {
 			return err
 		}

@@ -739,8 +739,8 @@ export type DiskScan = z.infer<typeof DiskScan>
 export const DockerDiskRow = z.object({Type: z.string(), TotalCount: z.coerce.string(), Active: z.coerce.string(), Size: z.string(), Reclaimable: z.string()})
 
 /**
- * deploySite (agents from 0.43.0): a task that serves an uploaded static site with Caddy from a new release (`url`:
- * the zip on this agent's own control plane, checked against `sha256` and `size`; only `root`'s files are taken) or,
+ * deploySite (agents from 0.43.1): a task that serves an uploaded static site with Caddy from a new release (`url`:
+ * the zip's path on this agent's own control plane, checked against `sha256` and `size`; only `root`'s files are taken) or,
  * without `url`, from a release still on the machine (going back). `entry` is the file "/" serves, at the top of
  * `root`. With `spa`, paths that aren't files get `entry` (a built single-page app's own routes); without, they try
  * <path>/ and <path>.html. Keeps the last two releases.
@@ -749,7 +749,8 @@ const SitePath = z.string().regex(/^[A-Za-z0-9._ ()@+-]+(\/[A-Za-z0-9._ ()@+-]+)
 export const DeploySite = z.object({
   code: Codename,
   release: z.string().regex(/^r[0-9]{1,6}$/),
-  url: z.string().url().optional(),
+  /** From 0.43.1, a path on the control plane (/agent/site-zip/…), fetched from the address the agent is connected through. */
+  url: z.string().startsWith('/agent/site-zip/').optional(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   size: z.number().int().positive().optional(),
   root: z.union([SitePath, z.literal('')]),

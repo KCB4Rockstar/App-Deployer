@@ -1792,7 +1792,8 @@
                   },
                   "url": {
                     "type": "string",
-                    "format": "uri"
+                    "format": "starts_with",
+                    "pattern": "^\\/agent\\/site-zip\\/.*"
                   },
                   "sha256": {
                     "type": "string",

@@ -69,4 +69,5 @@ export const AGENT_CHANGES: {version: string; adds: string}[] = [
   {version: '0.41.0', adds: 'Disk usage for the server page: how full each disk is, what Docker’s images, containers, volumes and build cache take, and a scan of a disk that finds its biggest folders and files (only reads; up to 4 minutes, one at a time).'},
   {version: '0.42.0', adds: 'Removes the Docker images no container uses (running or stopped) when asked from the Disk card, as a task, so it never runs beside a deploy. Each deployment’s current image and the previous release’s stay.'},
   {version: '0.43.0', adds: 'Uploaded static sites (the Sites page): downloads a site’s zip from the dashboard, unpacks its folder into a new release that Caddy serves straight from disk (single-page apps get their start file for every path that isn’t a file), keeps the release before it to go back to, and removes a site.'},
+  {version: '0.43.1', adds: 'Uploaded sites deploy when the agent reaches the dashboard through another address than its public one (0.43.0 refused the zip with “a site’s zip only comes from this agent’s own control plane”).'},
 ]
