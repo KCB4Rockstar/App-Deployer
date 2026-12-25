@@ -66,20 +66,23 @@ export async function cloudflaredRelease(arch: string) {
   return {version: release.version, ...a}
 }
 
-/** Every app hostname under the base zone of deployments on a server (VEC's tunnel names are frp's). */
+/** Every app hostname under the base zone of deployments and uploaded sites on a server (VEC's tunnel names are frp's). */
 export async function serverAppHostnames(serverId: string, zoneDomain: string) {
   const rows = await db
     .select({hostnames: schema.deploymentComponents.hostnames})
     .from(schema.deploymentComponents)
     .innerJoin(schema.deployments, eq(schema.deployments.id, schema.deploymentComponents.deploymentId))
     .where(eq(schema.deployments.serverId, serverId))
-  return [...new Set(rows.flatMap((r) => r.hostnames).filter((h) => inZone(h, zoneDomain)))].sort()
+  // Uploaded static sites on the server are served by the same Caddy.
+  const sites = await db.select({hostnames: schema.sites.hostnames}).from(schema.sites).where(eq(schema.sites.serverId, serverId))
+  return [...new Set([...rows, ...sites].flatMap((r) => r.hostnames).filter((h) => inZone(h, zoneDomain)))].sort()
 }
 
-/** Hostnames deployments on a server were allowed to take over (their existing records replaced, see hostnames.ts). */
+/** Hostnames deployments and sites on a server were allowed to take over (their existing records replaced, see hostnames.ts). */
 async function serverTakeOvers(serverId: string) {
   const rows = await db.select({takeOver: schema.deployments.takeOver}).from(schema.deployments).where(eq(schema.deployments.serverId, serverId))
-  return new Set(rows.flatMap((r) => r.takeOver))
+  const sites = await db.select({takeOver: schema.sites.takeOver}).from(schema.sites).where(eq(schema.sites.serverId, serverId))
+  return new Set([...rows, ...sites].flatMap((r) => r.takeOver))
 }
 
 const slug = (s: string) =>

@@ -31,11 +31,12 @@ export type TakeOver = {hostname: string; now: string[]}
  * their own (A, AAAA, CNAME) or an nginx site on a server go in `takeOver` instead: a deploy replaces those records
  * with the tunnel's when the user agrees (nginx keeps its site, but no longer gets the name's traffic). A name another
  * record points at (an SRV for a game server, an MX) or another deployment uses is never taken over.
- * `exceptDeploymentId`: a deployment whose own names don't count (when adding a component to it).
+ * `exceptDeploymentId`: a deployment whose own names don't count (when adding a component to it); `exceptSiteId` the
+ * same for an uploaded site.
  */
 export async function hostnameProblems(
   hosts: string[],
-  opts: {zone: {domain: string; providerId: string}; server: {kind: string}; exceptDeploymentId?: string},
+  opts: {zone: {domain: string; providerId: string}; server: {kind: string}; exceptDeploymentId?: string; exceptSiteId?: string},
 ): Promise<{problems: string[]; takeOver: TakeOver[]}> {
   const problems: string[] = []
   const hard = new Set<string>()
@@ -61,9 +62,15 @@ export async function hostnameProblems(
     .select({hostname: schema.domainAliases.hostname})
     .from(schema.domainAliases)
     .where(opts.exceptDeploymentId ? ne(schema.domainAliases.deploymentId, opts.exceptDeploymentId) : undefined)
+  const sites = await db
+    .select({hostnames: schema.sites.hostnames, code: schema.sites.code})
+    .from(schema.sites)
+    .where(opts.exceptSiteId ? ne(schema.sites.id, opts.exceptSiteId) : undefined)
   for (const h of hosts) {
     const owner = links.find((l) => l.hostnames.includes(h))
+    const site = sites.find((l) => l.hostnames.includes(h))
     if (owner) fail(h, `${h} is already used by ${owner.codename}`)
+    else if (site) fail(h, `${h} is already used by the site ${site.code}`)
     else if (aliases.some((a) => a.hostname === h)) fail(h, `${h} is already a custom domain of another deployment`)
   }
 

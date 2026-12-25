@@ -2,7 +2,7 @@
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {useIsFetching, useQuery} from '@tanstack/vue-query'
-import {LayoutDashboard, Boxes, Server, Settings, ScrollText, LogOut, ShieldAlert, Bell, ChartLine, Bug, ListChecks, Search, Menu, X, Tag, Archive} from 'lucide-vue-next'
+import {LayoutDashboard, Boxes, Server, Settings, ScrollText, LogOut, ShieldAlert, Bell, ChartLine, Bug, ListChecks, Search, Menu, X, Tag, Archive, Globe} from 'lucide-vue-next'
 import {trpc} from '@/lib/trpc'
 import {authClient} from '@/lib/auth'
 import QuickJump from '@/components/QuickJump.vue'
@@ -17,6 +17,7 @@ const firing = useQuery({queryKey: ['alerts.firing'], queryFn: () => trpc.alerts
 const nav = [
   {to: '/', label: 'Overview', icon: LayoutDashboard, exact: true},
   {to: '/apps', label: 'Apps', icon: Boxes},
+  {to: '/sites', label: 'Sites', icon: Globe},
   {to: '/servers', label: 'Servers', icon: Server},
   {to: '/alerts', label: 'Alerts', icon: Bell},
   {to: '/tasks', label: 'Tasks', icon: ListChecks},

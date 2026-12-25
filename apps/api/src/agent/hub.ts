@@ -15,6 +15,7 @@ import {db, schema} from '../db/index.ts'
 import {hashToken} from '../crypto.ts'
 import {audit} from '../audit.ts'
 import {finishSelfDeploy} from '../deploy/selfDeploy.ts'
+import {siteZipAgentRoute} from '../deploy/siteUploads.ts'
 
 const HEARTBEAT_SECONDS = 15
 const INVENTORY_SECONDS = 120
@@ -32,7 +33,7 @@ export type CommandOutcome = {ok: boolean; error: string | null; data?: Record<s
 const pending = new Map<string, {taskId: string; resolve: (r: CommandOutcome) => void}>()
 
 /** Task kinds run by the control plane itself (they call agent commands along the way). */
-export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment', 'backup', 'restore', 'migration', 'domain', 'move', 'dbmove', 'cfTunnel'] as const
+export const JOB_KINDS = ['provision', 'deploy', 'componentAction', 'removeDeployment', 'backup', 'restore', 'migration', 'domain', 'move', 'dbmove', 'cfTunnel', 'site'] as const
 
 /**
  * Runs an agent command as one step of a job and waits for its result. The command's output goes into the job's
@@ -164,6 +165,8 @@ export async function agentRoutes(app: FastifyInstance) {
     if (start >= bin.length || start > end) return reply.code(416).header('content-range', `bytes */${bin.length}`).send()
     return reply.code(206).header('content-range', `bytes ${start}-${end}/${bin.length}`).send(bin.subarray(start, end + 1))
   })
+  // Uploaded sites' zips, for the agent that deploys them (deploy/siteUploads.ts).
+  siteZipAgentRoute(app)
   app.get<{Params: {arch: string}}>('/agent/sha256/:arch', async (req, reply) => {
     const sha = (await agentRelease())?.sha256[req.params.arch as 'amd64' | 'arm64']
     if (!sha) return reply.code(404).send()

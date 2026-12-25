@@ -200,6 +200,44 @@ export const deployments = pgTable(
   (t) => [uniqueIndex('deployments_codename').on(t.codename)],
 )
 
+/**
+ * A static site uploaded as a zip (agent 0.43.0): Caddy on its server serves it from disk under its hostname, no
+ * container. Its releases (r1, r2, …) are on the server; the last two are kept there, the zip isn't kept here.
+ */
+export const sites = pgTable(
+  'sites',
+  {
+    id: id(),
+    /** Its short name: the page's URL, the folder and route names on the server, and by default its hostname. */
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    serverId: uuid('server_id')
+      .notNull()
+      .references(() => servers.id, {onDelete: 'restrict'}),
+    hostnames: text('hostnames')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** Names whose own A/AAAA/CNAME records the user agreed to replace (see deploy/hostnames.ts). */
+    takeOver: text('take_over')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** The file "/" serves, at the top of the site's folder. */
+    entry: text('entry').notNull().default('index.html'),
+    /** A built single-page app: paths that aren't files get the start file. */
+    spa: boolean('spa').notNull().default(false),
+    /** The release served now and the one before it; `uploads` counts releases, for the next one's number. */
+    release: text('release'),
+    previousRelease: text('previous_release'),
+    uploads: integer('uploads').notNull().default(0),
+    status: text('status', {enum: ['deploying', 'live', 'failed', 'removing']}).notNull().default('deploying'),
+    deployedAt: timestamp('deployed_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('sites_code').on(t.code)],
+)
+
 export const deploymentComponents = pgTable(
   'deployment_components',
   {

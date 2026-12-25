@@ -15,6 +15,7 @@ const KIND_LABELS: Record<string, string> = {
   move: 'Move to another server',
   provision: 'New deployment',
   pruneImages: 'Remove unused images',
+  site: 'Site',
   removeDeployment: 'Remove deployment',
   reportSync: 'Sync reports',
   restore: 'Restore',
@@ -43,6 +44,11 @@ export function taskLabel(t: {kind: string; args: CommandArgs | null}) {
       return `Deploy ${a.deploy?.component ?? ''} ${a.deploy?.version ?? ''}`.trim()
     case 'componentAction':
       return `${capitalize(a.componentAction?.action ?? 'action')} ${a.componentAction?.component ?? ''}`.trim()
+    case 'site': {
+      const d = (a as {deploySite?: {code: string; release: string}}).deploySite
+      const r = (a as {removeSite?: {code: string}}).removeSite
+      return d ? `Site ${d.code}: serve ${d.release}` : r ? `Remove the site ${r.code}` : 'Site'
+    }
     case 'reportSync':
       return 'Sync the seeded reports'
     case 'removeDeployment':

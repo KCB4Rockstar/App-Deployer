@@ -17,6 +17,8 @@ export const router = createRouter({
         {path: 'clients', redirect: '/apps'},
         {path: 'clients/:codename', redirect: (to) => ({path: `/deployments/${to.params.codename}`, query: to.query})},
         {path: 'deployments/:codename', name: 'deployment', component: () => import('@/pages/ClientDetail.vue'), props: true},
+        {path: 'sites', name: 'sites', component: () => import('@/pages/Sites.vue')},
+        {path: 'sites/:code', name: 'site', component: () => import('@/pages/SiteDetail.vue'), props: true},
         {path: 'servers', name: 'servers', component: () => import('@/pages/Servers.vue')},
         {path: 'servers/:id', name: 'server', component: () => import('@/pages/ServerDetail.vue'), props: true},
         {path: 'analytics', name: 'analytics', component: () => import('@/pages/Analytics.vue')},

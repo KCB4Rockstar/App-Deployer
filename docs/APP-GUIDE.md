@@ -7,6 +7,11 @@
 > secrets, no committed `.env`). When you're done, report back with the checklist at the end. You can delete this
 > file from the project afterwards; it's a guide, not part of the app.
 
+> **A static site doesn't need any of this.** If the project is only HTML, CSS and JavaScript (or a built
+> single-page app: a Vite or React `dist` folder) with no server code of its own, don't convert it: zip the site (or
+> the build's output folder) and upload it on the dashboard's **Sites** page, which serves it straight from the
+> server's disk under its own address. Tell the owner that instead of making the changes below.
+
 ## How App Deployer runs an app
 
 App Deployer runs each app as one or more **Docker containers** on the owner's servers, from images in the GitHub

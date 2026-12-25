@@ -332,6 +332,16 @@ listed VEC's shared values).
       no container uses (from `listImages`) with Docker's reclaimable figure, and removes them with
       `docker image prune --all`. Rollback is safe: the previous release's stopped container keeps its image.
 
+- [x] Sites: static sites uploaded as a zip (2026-12-25, agent 0.43.0 `deploySite`/`removeSite`, table `sites`,
+      migration 0052). The browser uploads in 16 MB parts (`/api/site-uploads`, under Cloudflare's 100 MB request
+      limit); the zip is kept in the dashboard's temp folder until deployed (12 hours at most) and the agent fetches it
+      from `/agent/site-zip/<id>/<token>` with a one-off token. The dashboard reads the zip's file list to suggest the
+      site's folder (top level, or up to two folders down such as `my-app/dist`), its start file, and whether it's a
+      built single-page app (`spa`: every path that isn't a file gets the start file). Caddy serves releases from
+      `/opt/deployer/frontends/_sites/<code>/r<n>`; the last two are kept, so going back is instant. Hostnames go
+      through the same checks as deployments and the same Cloudflare Tunnel or A record. Only static files: PHP and
+      apps that need a server of their own (`npm start`) aren't served; those go the app way (deployer.json).
+
 ### Bringing up the dashboard (do alongside 1–4)
 - [x] New Postgres database, new `.env` (new `MASTER_KEY`, `BETTER_AUTH_SECRET`), `pnpm db:migrate`, create my user
       (2026-12-18; the API creates `admin` on first start). Runs at http://localhost:5190.

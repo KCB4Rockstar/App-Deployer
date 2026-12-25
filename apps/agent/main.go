@@ -425,6 +425,21 @@ func handleCommand(ctx context.Context, cfg config, log *slog.Logger, m serverMe
 			r.Data = data
 			sendLive(r)
 		}()
+	case "deploySite", "removeSite":
+		// Tasks: they change what Caddy serves, so never alongside a deploy.
+		var fn func(out io.Writer) error
+		switch {
+		case m.Name == "deploySite" && m.Args.DeploySite != nil:
+			spec := *m.Args.DeploySite
+			fn = func(out io.Writer) error { return deploySite(ctx, cfg.URL, spec, out) }
+		case m.Name == "removeSite" && m.Args.RemoveSite != nil:
+			spec := *m.Args.RemoveSite
+			fn = func(out io.Writer) error { return removeSite(ctx, spec, out) }
+		default:
+			sendLive(result(m.ID, fmt.Errorf("%s without its arguments", m.Name)))
+			return
+		}
+		startTask(m.ID, log, fn, nil)
 	case "pruneImages":
 		// A task: never alongside a deploy, which pulls its image before making its container.
 		startTask(m.ID, log, func(out io.Writer) error { return pruneImages(ctx, out) }, func(error) { sendLive(collectInventory(ctx)) })

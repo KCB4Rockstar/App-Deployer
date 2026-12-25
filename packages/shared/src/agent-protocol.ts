@@ -267,6 +267,8 @@ export const CommandName = z.enum([
   'readPostgres',
   'readDiskUsage',
   'pruneImages',
+  'deploySite',
+  'removeSite',
 ])
 export type CommandName = z.infer<typeof CommandName>
 
@@ -736,6 +738,29 @@ export type DiskScan = z.infer<typeof DiskScan>
 
 export const DockerDiskRow = z.object({Type: z.string(), TotalCount: z.coerce.string(), Active: z.coerce.string(), Size: z.string(), Reclaimable: z.string()})
 
+/**
+ * deploySite (agents from 0.43.0): a task that serves an uploaded static site with Caddy from a new release (`url`:
+ * the zip on this agent's own control plane, checked against `sha256` and `size`; only `root`'s files are taken) or,
+ * without `url`, from a release still on the machine (going back). `entry` is the file "/" serves, at the top of
+ * `root`. With `spa`, paths that aren't files get `entry` (a built single-page app's own routes); without, they try
+ * <path>/ and <path>.html. Keeps the last two releases.
+ */
+const SitePath = z.string().regex(/^[A-Za-z0-9._ ()@+-]+(\/[A-Za-z0-9._ ()@+-]+)*$/)
+export const DeploySite = z.object({
+  code: Codename,
+  release: z.string().regex(/^r[0-9]{1,6}$/),
+  url: z.string().url().optional(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  size: z.number().int().positive().optional(),
+  root: z.union([SitePath, z.literal('')]),
+  entry: z.string().regex(/^[A-Za-z0-9._ ()@+-]+$/),
+  spa: z.boolean(),
+  hostnames: z.array(z.string()).min(1),
+})
+export type DeploySite = z.infer<typeof DeploySite>
+/** removeSite (agents from 0.43.0): a task that takes a site's route and files away. */
+export const RemoveSite = z.object({code: Codename})
+
 export const CommandArgs = z.object({
   /** runSetup: the steps to run, in order; it stops at the first failure. */
   steps: z.array(SetupStep).optional(),
@@ -779,6 +804,8 @@ export const CommandArgs = z.object({
   deleteLocalDump: DeleteLocalDump.optional(),
   readPostgres: ReadPostgres.optional(),
   readDiskUsage: ReadDiskUsage.optional(),
+  deploySite: DeploySite.optional(),
+  removeSite: RemoveSite.optional(),
   /**
    * setLocalName (agents from 0.19.0): renames the machine if the name differs and makes sure avahi answers
    * <name>.local on its network (installs it if needed, lets mDNS through ufw). Not on WSL: Windows' name counts there.

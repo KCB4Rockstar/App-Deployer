@@ -146,6 +146,8 @@ type commandArgs struct {
 	DeleteLocalDump  *deleteDumpSpec        `json:"deleteLocalDump"`
 	ReadPostgres     *readPostgresSpec      `json:"readPostgres"`
 	ReadDiskUsage    *diskUsageSpec         `json:"readDiskUsage"`
+	DeploySite       *deploySiteSpec        `json:"deploySite"`
+	RemoveSite       *removeSiteSpec        `json:"removeSite"`
 	ControlURLs      []string               `json:"controlUrls"` // setControlUrls
 }
 

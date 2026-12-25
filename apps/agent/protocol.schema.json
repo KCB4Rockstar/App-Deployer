@@ -823,7 +823,9 @@
               "deleteLocalDump",
               "readPostgres",
               "readDiskUsage",
-              "pruneImages"
+              "pruneImages",
+              "deploySite",
+              "removeSite"
             ]
           },
           "args": {
@@ -1775,6 +1777,80 @@
                     "maxLength": 4096
                   }
                 },
+                "additionalProperties": false
+              },
+              "deploySite": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  },
+                  "release": {
+                    "type": "string",
+                    "pattern": "^r[0-9]{1,6}$"
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "root": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._ ()@+-]+(\\/[A-Za-z0-9._ ()@+-]+)*$"
+                      },
+                      {
+                        "type": "string",
+                        "const": ""
+                      }
+                    ]
+                  },
+                  "entry": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._ ()@+-]+$"
+                  },
+                  "spa": {
+                    "type": "boolean"
+                  },
+                  "hostnames": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "code",
+                  "release",
+                  "root",
+                  "entry",
+                  "spa",
+                  "hostnames"
+                ],
+                "additionalProperties": false
+              },
+              "removeSite": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,30}$"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
                 "additionalProperties": false
               },
               "setLocalName": {

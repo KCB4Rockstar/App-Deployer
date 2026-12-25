@@ -18,6 +18,7 @@ import {startMetrics} from './deploy/metrics.ts'
 import {startBackendEvents} from './deploy/backendEvents.ts'
 import {startRequestStats} from './deploy/requests.ts'
 import {pool} from './db/index.ts'
+import {siteUploadRoutes} from './deploy/siteUploads.ts'
 
 await failOrphanedJobs()
 
@@ -31,6 +32,7 @@ app.get('/healthz', async () => {
   return {ok: true, ...(env.APP_VERSION ? {version: env.APP_VERSION} : {})}
 })
 handoverRoutes(app)
+siteUploadRoutes(app)
 // AGENT_PORT=0: agents connect on this same port (the dashboard's image, behind one hostname).
 if (env.AGENT_PORT === 0) await agentRoutes(app)
 
